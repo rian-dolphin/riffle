@@ -1,0 +1,175 @@
+/// Every interleaving of a few keys and modifiers, including events the tap never saw.
+namespace keys
+
+@derive(Eq, Hash)
+priv struct Keyboard { m: Machine, mods: u8 = 0, down: u8 = 0, dropped: u8 = 0, search: bool = false, may_stick: bool = false, split: bool = false }
+
+priv const WATCHED: u64 = 4
+
+priv fn watched(i: u64) -> u16 {
+    match i {
+        0 => KEY_TAB,
+        1 => KEY_GRAVE,
+        2 => KEY_ESCAPE,
+        _ => 0x01,
+    }
+}
+
+priv fn modifier(i: u64) -> u8 {
+    match i {
+        0 => ALT,
+        1 => SHIFT,
+        _ => CMD,
+    }
+}
+
+@derive(Copy, Eq)
+priv enum Act {
+    Press(u64)
+    Repeat(u64)
+    Release(u64)
+    Modifier(u64)
+    /// Changes the tap missed: it was disabled for a while.
+    MissedPress(u64)
+    MissedRelease(u64)
+    MissedModifier(u64)
+    Tick
+    OpenWithoutKeys
+    Click
+}
+
+priv struct SwitcherModel { b: Bindings }
+
+/// `dropped` holds the keys whose press the tap swallowed; the app must see nothing more of them.
+priv fn deliver(b: Bindings, mut k: Keyboard, input: Input) -> Reaction {
+    let out = k.m.handle(b, input, Facts { search: k.search })
+    apply(mut k, out)
+    out
+}
+
+priv fn apply(mut k: Keyboard, out: Reaction) {
+    for c in [out.first, out.second] {
+        let .Some(command) = c else { continue }
+        match command {
+            .Open { search, .. } => {
+                k.search = search
+                k.may_stick = k.may_stick || search
+            }
+            .ToggleSearch => {
+                k.search = !k.search
+                k.may_stick = true
+            }
+            .Commit | .Cancel => {
+                k.search = false
+                k.may_stick = false
+            }
+            _ => {}
+        }
+    }
+}
+
+priv fn mask(i: u64) -> u8 { 1u8 << i.to_u8() }
+
+impl verify.Model<Keyboard, Act> for SwitcherModel {
+    fn init(m: Self, mut out: Vec<Keyboard>) { out.push(Keyboard { m: Machine.new() }) }
+
+    fn actions(m: Self, s: Keyboard, mut out: Vec<Act>) {
+        for i in 0..WATCHED {
+            if s.down & mask(i) == 0 {
+                out.push(.Press(i))
+                out.push(.MissedPress(i))
+            } else {
+                out.push(.Repeat(i))
+                out.push(.Release(i))
+                out.push(.MissedRelease(i))
+            }
+        }
+        for i in 0..3 {
+            out.push(.Modifier(i))
+            out.push(.MissedModifier(i))
+        }
+        out.push(.Tick)
+        out.push(.OpenWithoutKeys)
+        out.push(.Click)
+    }
+
+    fn step(m: Self, s: Keyboard, a: Act) -> Option<Keyboard> {
+        let k = Keyboard { m: s.m, mods: s.mods, down: s.down, dropped: s.dropped, search: s.search, may_stick: s.may_stick, split: s.split }
+        match a {
+            .Press(i) => {
+                k.down |= mask(i)
+                let out = deliver(m.b, mut k, .KeyDown { key: watched(i), mods: Mods.of(k.mods), ch: 'a' })
+                k.dropped = if out.swallow { k.dropped | mask(i) } else { k.dropped & ~mask(i) }
+            }
+            .Repeat(i) => {
+                let out = deliver(m.b, mut k, .KeyDown { key: watched(i), mods: Mods.of(k.mods), repeat: true, ch: 'a' })
+                if out.swallow != (k.dropped & mask(i) != 0) { k.split = true }
+            }
+            .Release(i) => {
+                k.down &= ~mask(i)
+                let out = deliver(m.b, mut k, .KeyUp { key: watched(i), mods: Mods.of(k.mods) })
+                if out.swallow != (k.dropped & mask(i) != 0) { k.split = true }
+                k.dropped &= ~mask(i)
+            }
+            .Modifier(i) => {
+                k.mods ^= modifier(i)
+                let _ = deliver(m.b, mut k, .Flags { mods: Mods.of(k.mods) })
+            }
+            .MissedPress(i) => {
+                // Re-enabling the tap reports the keys that are up.
+                k.m.lost_key_up(watched(i))
+                k.down |= mask(i)
+                k.dropped &= ~mask(i)
+            }
+            .MissedRelease(i) => {
+                k.down &= ~mask(i)
+                k.dropped &= ~mask(i)
+            }
+            .MissedModifier(i) => { k.mods ^= modifier(i) }
+            .Tick => {
+                let out = k.m.tick(m.b, 417, Mods.of(k.mods))
+                apply(mut k, out)
+            }
+            .OpenWithoutKeys => {
+                let out = k.m.open_external(m.b, 0)
+                apply(mut k, out)
+                k.may_stick = true
+            }
+            .Click => {
+                k.m.close()
+                k.search = false
+                k.may_stick = false
+            }
+        }
+        // The clock stands still, so the timer's deadline doesn't make every state new.
+        k.m.shown(m.b, 0)
+        .Some(k)
+    }
+
+    fn check(m: Self, s: Keyboard, mut broken: Vec<verify.FailureId>) {
+        if s.split {
+            broken.push(verify.FailureId.invariant("key-up", .Custom("half a keystroke reached the app")))
+        }
+        // Let go of everything, through the tap.
+        let k = Keyboard { m: s.m, mods: s.mods, down: s.down, dropped: s.dropped, search: s.search, may_stick: s.may_stick }
+        for i in 0..WATCHED {
+            if k.down & mask(i) == 0 { continue }
+            let out = deliver(m.b, mut k, .KeyUp { key: watched(i), mods: Mods.of(k.mods) })
+            if out.swallow != (k.dropped & mask(i) != 0) {
+                broken.push(verify.FailureId.invariant("release-all", .Custom("release not swallowed like its press")))
+            }
+        }
+        let _ = deliver(m.b, mut k, .Flags { mods: Mods {} })
+        if k.m.session().is_some() && !k.may_stick {
+            broken.push(verify.FailureId.invariant("release-all", .Custom("session left open")))
+        }
+    }
+}
+
+test "release everything: no session stays open, and no keystroke is split" {
+    let p = prefs.Prefs.new()
+    p.shortcuts[1].hold = "cmd"
+    let model = SwitcherModel { b: Bindings.from_prefs(p) }
+    let space = verify.spec<SwitcherModel, Keyboard, Act>(model).explore(.{ name: "switcher", deadlock: true, max_states: .Some(3_000_000) })
+    assert space.states_len() > 1000
+}
