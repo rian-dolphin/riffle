@@ -126,7 +126,7 @@ pub fn Selection.refresh(mut s: Selection, shown: Shown) {
 /// The typed text changed; `shown` is the result of searching for it. New text selects the best
 /// match, and clearing it restores the default pick.
 pub fn Selection.searched(mut s: Selection, shown: Shown, text: str) {
-    let key = Query.new(text).text_key()
+    let key = query_key(text)
     if key == s.query {
         s.refresh(shown)
         return

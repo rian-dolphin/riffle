@@ -1,15 +1,15 @@
 namespace pick
 
 priv fn tier(query: str, text: str) -> u64 {
-    if match_text(Query.new(query), text) is .Some(m) { m.tier } else { 0 }
+    if match_text(parse(query), text) is .Some(m) { m.tier } else { 0 }
 }
 
 priv fn score(query: str, text: str) -> u64 {
-    if match_text(Query.new(query), text) is .Some(m) { m.score } else { 0 }
+    if match_text(parse(query), text) is .Some(m) { m.score } else { 0 }
 }
 
 priv fn spans(query: str, text: str) -> Vec<Span> {
-    if match_text(Query.new(query), text) is .Some(m) { m.spans.clone() } else { [] }
+    if match_text(parse(query), text) is .Some(m) { m.spans.clone() } else { [] }
 }
 
 test "exact ignores case and spaces" {

@@ -59,12 +59,12 @@ priv fn units(text: str) -> Vec<Unit> {
 }
 
 /// Typed text, prepared once and matched against every window.
-pub struct Query {
+priv struct Query {
     priv units: Vec<Unit>
     priv has_upper: bool
 }
 
-pub fn Query.new(text: str) -> Query {
+priv fn parse(text: str) -> Query {
     let us = units(text)
     let has_upper = false
     for u in us {
@@ -73,12 +73,9 @@ pub fn Query.new(text: str) -> Query {
     Query { units: us, has_upper: has_upper }
 }
 
-pub fn Query.is_empty(q: Query) -> bool {
-    q.units.len() == 0
-}
-
 /// The text that decides what matches: two queries with equal keys match the same things.
-pub fn Query.text_key(q: Query) -> str {
+priv fn query_key(text: str) -> str {
+    let q = parse(text)
     let out = std.bytes.Bytes.new()
     for u in q.units {
         out.push_u64(u.c.to_u64())
@@ -87,11 +84,11 @@ pub fn Query.text_key(q: Query) -> str {
     out.to_str() ?? ""
 }
 
-pub struct Match {
-    pub score: u64
+priv struct Match {
+    priv score: u64
     /// 1 (exact) to 6 (typo).
-    pub tier: u64
-    pub spans: Vec<Span>
+    priv tier: u64
+    priv spans: Vec<Span>
 }
 
 /// A range of unit indexes `[from, to)`.
@@ -236,7 +233,7 @@ priv fn typo(t: [Unit], q: Query) -> Option<Match> {
 }
 
 /// The best match of `q` in `text`, or `None`. An empty query matches nothing.
-pub fn match_text(q: Query, text: str) -> Option<Match> {
+priv fn match_text(q: Query, text: str) -> Option<Match> {
     let us = units(text)
     let t: [Unit] = us.view_of()
     let needle: [Unit] = q.units.view_of()
@@ -272,9 +269,9 @@ priv struct Ranked {
 /// `shown` narrowed to the rows matching `text`, best first and then most recently focused, with
 /// the matched ranges filled in. Text with nothing to search for returns `shown` unchanged.
 pub fn search(shown: Shown, windows: [model.Window], apps: [model.App], text: str) -> Shown {
-    let q = Query.new(text)
+    let q = parse(text)
     let out = Shown { current_drawn: shown.current_drawn, pick_recent: shown.pick_recent }
-    if q.is_empty() {
+    if q.units.len() == 0 {
         for r in shown.rows {
             out.rows.push(r.clone())
         }
