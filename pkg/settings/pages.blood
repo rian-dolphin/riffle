@@ -19,6 +19,8 @@ priv fn general_page(mut v: ui.View<Msg>, s: State, c: Palette) {
     let menubar: [Field; 2] = [.MenubarShown, .MenubarIcon]
     section_title(mut v, "menubar-title", l10n.text(s.lang, .MenuBarSection), c)
     setting_card(mut v, "menubar", s, menubar, 0, c)
+    let language: [Field; 1] = [.Language]
+    setting_card(mut v, "language", s, language, 0, c)
     section_title(mut v, "file-title", l10n.text(s.lang, .SettingsFileSection), c)
     card(mut v, "file", c) { mut v =>
         let path = s.config_path.clone()
@@ -242,7 +244,8 @@ priv fn exceptions_page(mut v: ui.View<Msg>, s: State, c: Palette) {
                         label(mut v, "name", name, c.text, 13.0, if open { ui.FACE_SEMIBOLD } else { 0 })
                         label(mut v, "summary", summary, c.muted, 11.0)
                     }
-                    v.system_symbol("chevron", if open { "chevron.down" } else { "chevron.right" }, 16.0, 10.0, 3, .Color(c.muted))
+                    let closed: str = if v.rtl() { "chevron.left" } else { "chevron.right" }
+                    v.system_symbol("chevron", if open { "chevron.down" } else { closed }, 16.0, 10.0, 3, .Color(c.muted))
                 }
                 if open { exception_editor(mut v, s, i, c) }
             }

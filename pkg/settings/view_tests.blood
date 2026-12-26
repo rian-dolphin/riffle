@@ -122,3 +122,27 @@ test "clicking a recorder focuses it, and held modifiers are recorded on release
     modifiers(mut h, mut s, 0)
     assert s.recording.is_none() && s.prefs.shortcuts[0].hold == "alt+cmd"
 }
+
+test "choosing a language changes the window's at once" {
+    let s = State.new(prefs.Prefs.new())
+    update(mut s, .Set { field: .Language, at: 0, value: 2 })
+    assert s.prefs.general.language == .Some(.German) && s.lang == .German && s.dirty
+    s.preferred = ["ko-KR"]
+    update(mut s, .Set { field: .Language, at: 0, value: 0 })
+    assert s.prefs.general.language == .None && s.lang == .Korean
+}
+
+test "a right-to-left language mirrors the window" {
+    let s = State.new(prefs.Prefs.new())
+    s.lang = .Hebrew
+    let h = harness(s)
+    click(mut h, mut s, WINDOW_W - SWITCH_X, SWITCH_Y)
+    assert !s.prefs.general.start_at_login
+    click(mut h, mut s, WINDOW_W - 80.0, 178.0)
+    assert s.page == .Appearance
+}
+
+test "a mirrored slider counts from the right" {
+    assert slider_value(0.0, 0.0, 2000, 10, true) == 2000
+    assert slider_value(200.0, 0.0, 2000, 10, true) == 0
+}

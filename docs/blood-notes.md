@@ -60,6 +60,9 @@ It fetches at the toolchain's tag and builds first time (`Dep { name: "ui", sour
 - Cmd chords owned by the menu bar (Q, W, H, M) never reach the app.
 - `ui.kit.slider` takes `ui.tokens` colors (its dark accent is red), so it doesn't fit a Mac-looking window.
 - `blood build -o DIR` where `DIR` is an existing directory fails with only `native link failed ... errno 21`.
+- Right-to-left: a text leaf under `direction: .RightToLeft` is given `text_align: .Right`, and wrapped text
+  aligned that way draws only its first line (the box still has room for all of them). Setting
+  `text_align: .Some(.Left)` draws every line, and CoreText still puts Hebrew and Arabic flush right.
 
 ## AppKit from Blood (`pkg/panel`)
 

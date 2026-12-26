@@ -1,8 +1,10 @@
 /// The controls, drawn to look like the Mac's.
 namespace settings
 
+/// The alignment is spelled out because `ui` otherwise makes mirrored text `.Right`, and then draws
+/// only the first line of text that wraps. Right-to-left paragraphs still come out flush right.
 priv fn text_style(mut v: ui.View<Msg>, color: ui.Color, size: f32, face: u8) -> ui.StyleId {
-    v.style(ui.Style { color: .Some(color), font: ui.Font.sized(size, face) })
+    v.style(ui.Style { color: .Some(color), font: ui.Font.sized(size, face), text_align: .Some(.Left) })
 }
 
 fn label(mut v: ui.View<Msg>, key: str, text: str, color: ui.Color, size: f32 = 13.0, face: u8 = 0) {
@@ -149,8 +151,10 @@ priv const SLIDER_W: f32 = 200.0
 priv const KNOB: f32 = 18.0
 
 /// The value under a pointer at `x` in a slider whose frame starts at `left`, in steps of `step`.
-pub fn slider_value(x: f32, left: f32, max: u64, step: u64) -> u64 {
-    let ratio = ui.clamp01((x - left - KNOB * 0.5) / (SLIDER_W - KNOB))
+/// A mirrored slider counts from the right.
+pub fn slider_value(x: f32, left: f32, max: u64, step: u64, mirrored: bool = false) -> u64 {
+    let from_left = ui.clamp01((x - left - KNOB * 0.5) / (SLIDER_W - KNOB))
+    let ratio = if mirrored { 1.0 - from_left } else { from_left }
     let raw = (ratio * max.to_f32()).to_u64()
     std.num.min<u64>(max, (raw + step / 2) / step * step)
 }
@@ -158,6 +162,9 @@ pub fn slider_value(x: f32, left: f32, max: u64, step: u64) -> u64 {
 fn slider(mut v: ui.View<Msg>, key: str, title: str, value: u64, max: u64, step: u64, c: Palette, pick: |u64| -> Msg) {
     let ratio = ui.clamp01(value.to_f32() / max.to_f32())
     let knob_x = ratio * (SLIDER_W - KNOB)
+    let mirrored = v.rtl()
+    let less = if value < step { 0 } else { value - step }
+    let more = std.num.min<u64>(max, value + step)
     v.stack(key, ui.Box { w: .Fixed(SLIDER_W), h: .Fixed(22.0) }) { mut v =>
         let clear = v.style(ui.Style {
             bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), pad: ui.Insets.zero(), font: ui.Font.sized(1.0, 0),
@@ -165,11 +172,11 @@ fn slider(mut v: ui.View<Msg>, key: str, title: str, value: u64, max: u64, step:
         v.button_box("hit", title, .Fill, .Fill, clear, .Ignore)
         v.on_drag { e =>
             if e.kind is .Cancel { return .None }
-            let next = slider_value(e.x, e.rect.x, max, step)
+            let next = slider_value(e.x, e.rect.x, max, step, mirrored)
             if next == value { .None } else { .Some(pick(next)) }
         }
-        v.on_key(.Left, ui.Mods {}, pick(if value < step { 0 } else { value - step }))
-        v.on_key(.Right, ui.Mods {}, pick(std.num.min<u64>(max, value + step)))
+        v.on_key(.Left, ui.Mods {}, pick(if mirrored { more } else { less }))
+        v.on_key(.Right, ui.Mods {}, pick(if mirrored { less } else { more }))
         v.row("track", ui.Box { h: .Fill, align: .Center }) { mut v =>
             v.decorative()
             let filled = v.style(ui.Style { bg: .Some(c.accent), corners: .Capsule })

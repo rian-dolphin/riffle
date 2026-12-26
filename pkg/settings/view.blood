@@ -10,6 +10,10 @@ priv const TITLE_BAR: f32 = 52.0
 /// The node the recorder focuses to receive keys.
 pub fn capture_id() -> ui.Id { ui.key("root").child("capture") }
 
+priv fn direction_of(lang: l10n.Lang) -> ui.Direction {
+    if lang.rtl() { .RightToLeft } else { .LeftToRight }
+}
+
 priv fn tile_color(p: Page) -> u32 {
     match p {
         .General => 0x8e8e93
@@ -114,15 +118,19 @@ priv fn popup_menu(mut v: ui.View<Msg>, s: State, p: Popup, c: Palette) {
     let vp = v.vp()
     let n = entries.len()
     let h = std.num.min<f32>(n.to_f32() * ITEM_H + 12.0, MENU_MAX_H)
-    let x = std.num.max<f32>(8.0, std.num.min<f32>(p.anchor.x + p.anchor.w - w, vp.w - w - 8.0))
+    // The menu lines up with the control's trailing edge.
+    let edge = if s.lang.rtl() { p.anchor.x } else { p.anchor.x + p.anchor.w - w }
+    let x = std.num.max<f32>(8.0, std.num.min<f32>(edge, vp.w - w - 8.0))
     let below = p.anchor.y + p.anchor.h + 4.0
     let y = if below + h <= vp.h - 8.0 { below } else { std.num.max<f32>(8.0, p.anchor.y - h - 4.0) }
-    v.col("popup", ui.Box { style: v.style(ui.Style { overlay: true, pad: ui.Insets { left: x, top: y } }), h: .Fill }) { mut v =>
+    // Placed in window coordinates, so never mirrored; what is in the menu is.
+    v.col("popup", ui.Box { style: v.style(ui.Style { overlay: true, pad: ui.Insets { left: x, top: y }, direction: .LeftToRight }), h: .Fill }) { mut v =>
         v.on_click(.CloseMenu)
         v.key(.Escape, ui.Mods {}, .CloseMenu)
         let panel = v.style(ui.Style {
             overlay: true, bg: .Some(c.card), border: .Some(c.line), border_w: 1.0, radius: 8.0,
             pad: ui.Insets.all(5.0), shadow_blur: 18.0, shadow_dy: 6.0, shadow_alpha: 0.3, clip_children: true,
+            direction: direction_of(s.lang),
         })
         v.col("panel", ui.Box { style: panel, w: .Fixed(w), h: .Fixed(h) }) { mut v =>
             v.scroll("items", ui.Box { h: .Fill }) { mut v =>
@@ -160,7 +168,7 @@ priv fn menu_item(mut v: ui.View<Msg>, i: u64, text: str, ticked: bool, st: ui.S
 
 pub fn draw(s: State, mut v: ui.View<Msg>) {
     let c = palette(s.dark)
-    let st = v.style(ui.Style { bg: .Some(c.window) })
+    let st = v.style(ui.Style { bg: .Some(c.window), direction: direction_of(s.lang) })
     v.stack("root", ui.Box { style: st, h: .Fill }) { mut v =>
         v.row("main", ui.Box { h: .Fill }) { mut v =>
             sidebar(mut v, s, c)

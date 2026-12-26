@@ -40,6 +40,7 @@ test "per-shortcut fields act on the chosen shortcut or the gesture" {
 test "an override offers the global value first" {
     let p = prefs.Prefs.new()
     p.appearance.style = .Titles
+    assert options_of(p, .PreviewOverride, .English)[0] == "Same as global (Off)"
     assert options_of(p, .StyleOverride, .English)[0] == "Same as global (Titles)"
     assert access(mut p, .StyleOverride, 0, .Some(2)) == 2
     assert p.shortcuts[0].style == .Some(.AppIcons)

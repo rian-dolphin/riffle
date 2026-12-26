@@ -9,6 +9,7 @@ pub enum Field {
     MenubarShown
     MenubarIcon
     CaptureInBackground
+    Language
     Style
     Size
     Theme
@@ -52,7 +53,7 @@ pub enum Field {
 /// Every field, in the order the pages and search results list them.
 pub fn all_fields() -> Vec<Field> {
     [
-        .StartAtLogin, .MenubarShown, .MenubarIcon, .CaptureInBackground,
+        .StartAtLogin, .MenubarShown, .MenubarIcon, .CaptureInBackground, .Language,
         .Style, .Size, .Theme, .ShowOnScreen, .ShowTitles, .TitleTruncation, .DisplayDelay,
         .PreviewSelected, .PreviewFadeIn, .FadeOut, .HideColoredCircles, .HideSpaceNumbers,
         .HideStatusIcons,
@@ -105,6 +106,8 @@ pub fn info(f: Field) -> Info {
         .MenubarIcon => info_choice(.General, .Menu, .MenubarIcon,
             [.IconOutlined, .IconFilled, .IconColored, .IconClassicOutlined, .IconClassicFilled, .IconClassicColored])
         .CaptureInBackground => info_switch(.General, .CaptureInBackground, .Some(.CaptureInBackgroundHelp))
+        // The choices are the languages' own names; `options_of` lists them.
+        .Language => info_choice(.General, .Menu, .LanguageLabel, [])
         .Style => info_choice(.Appearance, .Segmented, .Style, styles)
         .Size => info_choice(.Appearance, .Segmented, .Size, sizes)
         .Theme => info_choice(.Appearance, .Segmented, .Theme, themes)
@@ -176,9 +179,15 @@ pub fn override_of(f: Field) -> Option<Field> {
 /// The choices a control for `f` shows, the override's "same as" entry naming the global value.
 pub fn options_of(p: prefs.Prefs, f: Field, lang: l10n.Lang) -> Vec<str> {
     let list: Vec<str> = []
+    if f == .Language {
+        list.push(l10n.text(lang, .SystemDefault))
+        for l in l10n.languages() { list.push(l.name()) }
+        return list
+    }
     if override_of(f) is .Some(global) {
         let current = get(p, global, 0)
-        let names = info(global).options
+        let g = info(global)
+        let names: Vec<l10n.Key> = if g.control == .Switch { [.Off, .On] } else { g.options }
         let name: str = if current < names.len() { l10n.text(lang, names[current]) } else { "" }
         list.push(l10n.fill(lang, .SameAsGlobal, [("value", name)]))
     }
@@ -214,6 +223,11 @@ priv fn overriding<T: std.Copy + std.Eq>(mut slot: Option<T>, values: [T], set: 
 priv fn general_access(mut g: prefs.General, f: Field, set: Option<u64>) -> u64 {
     let icons: [prefs.MenubarIcon; 6] = [.Outlined, .Filled, .Colored, .LegacyOutlined, .LegacyFilled, .LegacyColored]
     match f {
+        .Language => {
+            let languages: Vec<Option<l10n.Lang>> = [.None]
+            for l in l10n.languages() { languages.push(.Some(l)) }
+            choice(mut g.language, languages.view_of(), set)
+        }
         .StartAtLogin => flag(mut g.start_at_login, set)
         .MenubarShown => flag(mut g.menubar_icon_shown, set)
         .MenubarIcon => choice(mut g.menubar_icon, icons, set)
@@ -328,7 +342,7 @@ pub fn access(mut p: prefs.Prefs, f: Field, at: u64, set: Option<u64>) -> u64 {
             if at >= p.exceptions.len() { return 0 }
             exception_access(mut p.exceptions[at], f, set)
         }
-        .StartAtLogin | .MenubarShown | .MenubarIcon | .CaptureInBackground => general_access(mut p.general, f, set)
+        .StartAtLogin | .MenubarShown | .MenubarIcon | .CaptureInBackground | .Language => general_access(mut p.general, f, set)
         .OnRelease | .ShowSearchHint | .ArrowKeys | .VimKeys | .MouseHover | .CursorFollow | .Haptic =>
             controls_access(mut p.controls, f, set)
         _ => appearance_access(mut p.appearance, f, set)

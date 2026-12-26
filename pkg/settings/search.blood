@@ -40,6 +40,12 @@ priv fn haystack(t: Target, lang: l10n.Lang) -> str {
                 text.push(" ")
                 text.push(l10n.text(lang, k))
             }
+            if f == .Language {
+                for l in l10n.languages() {
+                    text.push(" ")
+                    text.push(l.name())
+                }
+            }
             text
         }
         .Keys(slot) => {

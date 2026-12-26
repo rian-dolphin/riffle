@@ -94,10 +94,15 @@ pub enum Msg {
 
 pub fn State.new(move p: prefs.Prefs) -> State { State { prefs: p } }
 
+/// Follows the language setting, or the system when there is none.
+priv fn State.relang(mut s: State) {
+    s.lang = l10n.choose(s.prefs.general.language, s.preferred.view_of())
+}
+
 /// Takes settings read from disk, keeping the selection where it still exists.
 pub fn State.reload(mut s: State, move p: prefs.Prefs) {
     s.prefs = p
-    s.lang = l10n.choose(.None, s.preferred.view_of())
+    s.relang()
     s.dirty = false
     s.popup = .None
     s.recording = .None
@@ -133,6 +138,7 @@ pub fn update(mut s: State, move msg: Msg) {
         .Set { field, at, value } => {
             let before = get(s.prefs, field, at)
             if access(mut s.prefs, field, at, .Some(value)) != before { s.dirty = true }
+            if field == .Language { s.relang() }
             s.popup = .None
         }
         .OpenMenu { kind, anchor } => {

@@ -1,5 +1,6 @@
 /// A development tool. It draws every page, light and dark, into PNGs without opening a window:
-/// `blood build settings.shots.main -o shots && ./shots OUT_DIR [CONFIG]`.
+/// `blood build settings.shots.main -o shots && ./shots OUT_DIR [CONFIG]`. The config's language
+/// picks the language drawn.
 /// `./shots --window CONFIG` opens the real window, which closes itself after three seconds.
 namespace settings.shots
 
@@ -34,7 +35,8 @@ pub fn main() -> u8 {
         } else { prefs.Prefs.new() }
         for dark in [false, true] {
             let mode = if dark { "dark" } else { "light" }
-            let s = settings.State { prefs: p.clone(), dark, version: "0.1.0", config_path: "~/.config/alttab/config.toml" }
+            let lang = l10n.choose(p.general.language, [])
+            let s = settings.State { prefs: p.clone(), lang, dark, version: "0.1.0", config_path: "~/.config/alttab/config.toml" }
             for page in settings.all_pages() {
                 settings.update(mut s, .Show(page))
                 if !shoot(mut s, "$dir/${l10n.text(.English, settings.page_title(page))}-$mode.png") { return 1 }
@@ -42,7 +44,8 @@ pub fn main() -> u8 {
                 if !shoot(mut s, "$dir/${l10n.text(.English, settings.page_title(page))}-full-$mode.png", 1900.0) { return 1 }
             }
             settings.update(mut s, .Show(.Appearance))
-            let anchor = settings.Anchor { x: 660.0, y: 328.0, w: 160.0, h: 24.0 }
+            let x: f32 = if lang.rtl() { 40.0 } else { 660.0 }
+            let anchor = settings.Anchor { x, y: 328.0, w: 160.0, h: 24.0 }
             settings.update(mut s, .OpenMenu { kind: .Choice { field: .ShowTitles, at: 0 }, anchor })
             if !shoot(mut s, "$dir/menu-$mode.png") { return 1 }
             settings.update(mut s, .Search("window"))
@@ -63,7 +66,7 @@ pub fn main() -> u8 {
             s.running = [model.App { pid: 1, bundle_id: "com.apple.Safari", name: "Safari" }, model.App { pid: 2, bundle_id: "com.apple.mail", name: "Mail" }]
             settings.update(mut s, .Set { field: .ExceptionHide, at: 0, value: 3 })
             settings.update(mut s, .AddTitle(0))
-            settings.update(mut s, .OpenMenu { kind: .AddException, anchor: settings.Anchor { x: 747.0, y: 69.0, w: 93.0, h: 24.0 } })
+            settings.update(mut s, .OpenMenu { kind: .AddException, anchor: settings.Anchor { x: if lang.rtl() { 20.0 } else { 747.0 }, y: 69.0, w: 93.0, h: 24.0 } })
             if !shoot(mut s, "$dir/add-$mode.png") { return 1 }
         }
         0
