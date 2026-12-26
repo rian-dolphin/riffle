@@ -63,7 +63,7 @@ priv fn make_menu(target: Obj, lang: l10n.Lang) -> Obj needs { Kit } {
     menu
 }
 
-priv const WIDTH: f64 = 460.0
+priv const WIDTH: f64 = 560.0
 priv const ROW: f64 = 84.0
 
 /// What macOS lets AltTab do.
@@ -126,13 +126,13 @@ priv fn permission_row(view: Obj, target: Obj, y: f64, lang: l10n.Lang, symbol: 
         Kit.add_subview(view, v)
     }
     put_text(view, l10n.text(lang, name), 13.0, 0.3, false, Box4 { x: 70.0, y: y + 52.0, w: 230.0, h: 18.0 })
-    put_text(view, l10n.text(lang, why), 11.0, 0.0, true, Box4 { x: 70.0, y: y + 4.0, w: 240.0, h: 46.0 })
+    put_text(view, l10n.text(lang, why), 11.0, 0.0, true, Box4 { x: 70.0, y: y + 4.0, w: 290.0, h: 46.0 })
     if granted {
-        put_text(view, "${l10n.text(lang, .PermissionAllowed)} ✓", 12.0, 0.23, true, Box4 { x: WIDTH - 130.0, y: y + 34.0, w: 106.0, h: 18.0 })
+        put_text(view, "${l10n.text(lang, .PermissionAllowed)} ✓", 12.0, 0.23, true, Box4 { x: WIDTH - 190.0, y: y + 34.0, w: 170.0, h: 18.0 })
     } else {
         let b = Kit.new_button(class(c"NSButton"), ns(l10n.text(lang, .GrantPermission)), target, Kit.selector(c"pick:"))
         Kit.set_tag(b, tag)
-        Kit.set_frame(b, Box4 { x: WIDTH - 130.0, y: y + 28.0, w: 106.0, h: 30.0 })
+        Kit.set_frame(b, Box4 { x: WIDTH - 190.0, y: y + 28.0, w: 170.0, h: 30.0 })
         Kit.add_subview(view, b)
     }
 }
