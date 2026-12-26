@@ -14,7 +14,7 @@ test "everything about one app goes to one worker" {
     let lane = job_lane(.Watch { pid: 77 })
     let id = model.WindowId { raw: 5 }
     assert lane < SKY_LANE && job_lane(.Raise { pid: 77, id }) == lane && job_lane(.Restore { pid: 77, id }) == lane
-    assert job_lane(.Capture { id, width: 1, height: 1 }) < LANES && job_lane(.Survey { also: [] }) == SKY_LANE
+    assert job_lane(.Capture { id, width: 1, height: 1, tag: 0 }) < LANES && job_lane(.Survey { also: [] }) == SKY_LANE
 }
 
 test "every notification macOS sends us decodes to its own news" {

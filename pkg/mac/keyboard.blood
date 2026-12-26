@@ -6,6 +6,23 @@ priv const KEY_CODES: u16 = 128
 priv const ACTION_DISPLAY: u16 = 3
 priv const NO_DEAD_KEYS: u32 = 1
 
+/// The modifiers down now, as `CGEventFlags`, whatever a tap has or hasn't seen.
+pub fn held_flags() -> u64 needs { Sys } { Sys.held_flags(0) }
+
+/// Whether the key is down now.
+pub fn key_held(code: u16) -> bool needs { Sys } { Sys.key_down(0, code) != 0 }
+
+/// How long a key is held before it repeats, and the time between repeats, in ms, from System Settings.
+pub fn key_repeat() -> (u64, u64) needs { Sys } {
+    let c = Sys.event_class()
+    ((Sys.repeat_delay(c) * 1000.0).to_u64(), (Sys.repeat_interval(c) * 1000.0).to_u64())
+}
+
+/// The languages from System Settings, best first, such as `de-AT`.
+pub fn languages() -> Vec<str> needs { Sys } {
+    pooled() { [text(.Some(l)) for l in elements(own(Sys.languages()))] }
+}
+
 /// The unshifted character of every key code from 0 to 127, `""` where the layout has none that shows
 /// (arrows, Return, function keys). Main thread only. Changes with `News.KeyboardLayout`.
 pub fn key_labels() -> Vec<str> needs { Sys } {

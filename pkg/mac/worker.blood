@@ -26,8 +26,8 @@ pub enum Job {
     /// Everything on every Space, plus the windows in `also`.
     Survey { also: Vec<model.WindowId> }
     ReadSurfaces { ids: Vec<model.WindowId> }
-    /// At most `width` x `height` pixels, keeping the aspect ratio.
-    Capture { id: model.WindowId, width: u64, height: u64 }
+    /// At most `width` x `height` pixels, keeping the aspect ratio. The answer repeats `tag`.
+    Capture { id: model.WindowId, width: u64, height: u64, tag: u64 }
     /// `px` pixels square.
     Icon { pid: i32, px: u64 }
 }
@@ -180,7 +180,7 @@ priv fn Desk.run(mut d: Desk, job: Job, out: std.sync.Sink<Notice>, hub: Bell) n
         .Fullscreen { pid, id, on } => { let _ = d.with_window(pid, id) { el => Sys.ax_set(el, cf("AXFullScreen"), cf_bool(on)) } }
         .Survey { also } => tell(out, hub, at, .Survey { survey: survey(also) })
         .ReadSurfaces { ids } => tell(out, hub, at, .Surfaces { asked: ids.clone(), displays: displays(), rows: surfaces(ids) })
-        .Capture { id, width, height } => tell(out, hub, at, .Captured { id, image: capture_window(id, width, height) })
+        .Capture { id, width, height, tag } => tell(out, hub, at, .Captured { id, tag, image: capture_window(id, width, height) })
         .Icon { pid, px } => tell(out, hub, at, .Icon { pid, image: app_icon(pid, px) })
     }
 }

@@ -53,6 +53,7 @@ pub fn screens() -> Vec<model.Screen> needs { Sys } {
                 frame: model.Rect { x: f.x, y: f.y, w: f.w, h: f.h }
                 visible: model.Rect { x: v.x, y: height - v.y - v.h, w: v.w, h: v.h }
                 scale: Sys.screen_scale(s)
+                width_mm: Sys.display_size(id).w
                 current_space: current
             })
         }

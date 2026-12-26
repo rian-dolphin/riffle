@@ -65,7 +65,7 @@ pub enum News {
     /// Answer to `Job.ReadSurfaces`.
     Surfaces { asked: Vec<model.WindowId>, displays: Vec<Display>, rows: Vec<Surface> }
     /// Answer to `Job.Capture`. The receiver owns the image.
-    Captured { id: model.WindowId, image: Option<Image> }
+    Captured { id: model.WindowId, tag: u64, image: Option<Image> }
     /// Answer to `Job.Icon`. The receiver owns the image.
     Icon { pid: i32, image: Option<Image> }
 

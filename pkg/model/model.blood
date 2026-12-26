@@ -69,6 +69,8 @@ pub struct Screen {
     /// `frame` without the menu bar and Dock.
     pub visible: Rect
     pub scale: f64 = 2.0
+    /// What the display says it measures across, `0` when it doesn't.
+    pub width_mm: f64 = 0.0
     /// The Space this screen shows now.
     pub current_space: u64 = 0
 }

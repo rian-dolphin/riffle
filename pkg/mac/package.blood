@@ -9,7 +9,7 @@ Package {
     ffi: Ffi {
         symbols: [
             "mac_*", "malloc", "free", "memcpy", "pipe", "read", "write", "fcntl", "close", "getpid", "blood_objc_try", "signal", "_NSGetExecutablePath", "abort", "usleep",
-            "CF*", "kCF*", "CG*", "kCG*", "SLS*", "SLPS*", "_SLPS*", "AX*", "_AX*", "kAX*", "NS*", "SM*",
+            "CF*", "kCF*", "CG*", "kCG*", "SLS*", "SLPS*", "_SLPS*", "AX*", "_AX*", "kAX*", "NS*", "SM*", "pthread_set_qos_class_self_np",
             "TIS*", "kTIS*", "UCKeyTranslate", "LMGetKbdType", "IsSecureEventInputEnabled", "GetProcessForPID", "GetProcessInformation",
             "objc_*", "class_*", "object_*", "sel_registerName",
             "retain", "release", "alloc", "init", "count", "objectAtIndex:", "allObjects", "objectForKey:",
@@ -17,7 +17,8 @@ Package {
             "userInfo", "object", "name", "processIdentifier", "bundleIdentifier", "localizedName", "bundleURL", "executableURL",
             "path", "activationPolicy", "isHidden", "isTerminated", "icon",
             "runningApplicationWithProcessIdentifier:", "hide", "unhide", "terminate", "activateWithOptions:",
-            "configuration", "openApplicationAtURL:configuration:completionHandler:",
+            "configuration", "openApplicationAtURL:configuration:completionHandler:", "URLWithString:", "openURLs:withApplicationAtURL:configuration:completionHandler:",
+            "keyRepeatDelay", "keyRepeatInterval",
             "CGImageForProposedRect:context:hints:",
             "removeObserver:", "removeObserver:forKeyPath:", "addObserver:selector:name:object:", "addObserver:forKeyPath:options:context:",
             "screens", "deviceDescription", "visibleFrame", "frame", "backingScaleFactor",

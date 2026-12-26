@@ -60,7 +60,7 @@ priv fn tap() needs { mac.Sys, std.sys.Stdio, std.sys.Threads } {
                     if lines.len() < 40 { lines.push("touches $touches") }
                     mac.Verdict.Pass
                 }
-                .Flags { .. } => mac.Verdict.Pass
+                .Flags { .. } | .Button { .. } => mac.Verdict.Pass
                 .Interrupted => {
                     lines.push("interrupted")
                     mac.Verdict.Pass
@@ -108,7 +108,7 @@ priv fn settle(mut hub: mac.Hub, ms: u64, what: str, pid: i32, ids: Vec<model.Wi
                 .Apps => "apps"
                 .Lost => "lost"
                 .AppWindows { read, .. } => if read is .Some(r) { "read: focused ${r.focused} ${[(w.id.raw, w.title, w.tabs) for w in r.windows]}" } else { "read: no answer" }
-                .Captured { id, image } => if image is .Some(i) {
+                .Captured { id, image, .. } => if image is .Some(i) {
                     let line = "captured ${id.raw} ${i.width}x${i.height}"
                     i.release()
                     line
@@ -147,11 +147,11 @@ priv fn windows(mut hub: mac.Hub, pid: i32) needs { mac.Sys, std.sys.Stdio } {
     }
     hub.focus(pid, a, false)
     settle(mut hub, 500, "focus ${a.raw}", pid, ids)
-    hub.ask(.Capture { id: b, width: 600, height: 400 })
+    hub.ask(.Capture { id: b, width: 600, height: 400, tag: 0 })
     settle(mut hub, 300, "capture covered ${b.raw}", pid, ids)
     hub.ask(.Minimize { pid, id: b, on: true })
     settle(mut hub, 1000, "minimize ${b.raw}", pid, ids)
-    hub.ask(.Capture { id: b, width: 600, height: 400 })
+    hub.ask(.Capture { id: b, width: 600, height: 400, tag: 0 })
     settle(mut hub, 300, "capture minimized ${b.raw}", pid, ids)
     hub.focus(pid, b, true)
     settle(mut hub, 1000, "restore ${b.raw}", pid, ids)

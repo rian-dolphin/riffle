@@ -95,6 +95,7 @@ pub shareable extern service Sys {
     // Displays and AppKit
     priv fn display_uuid(id: u32) -> Option<Ref> = "CGDisplayCreateUUIDFromDisplayID";
     priv fn display_bounds(id: u32) -> Box4 = "CGDisplayBounds";
+    priv fn display_size(id: u32) -> Size = "CGDisplayScreenSize";
     @objc_class("NSScreen") priv fn screen_class() -> Ref;
     @objc("screens") priv fn screens(c: Ref) -> Ref;
     @objc("deviceDescription") priv fn screen_info(s: Ref) -> Ref;
@@ -202,6 +203,17 @@ pub shareable extern service Sys {
     priv fn front_process(p: Psn, id: u32, mode: u32) -> i32 = "_SLPSSetFrontProcessWithOptions";
     priv fn post_record(p: Psn, @ptr bytes: [u8]) -> i32 = "SLPSPostEventRecordTo";
     priv fn button_down(state: i32, button: u32) -> u8 = "CGEventSourceButtonState";
+    priv fn key_down(state: i32, code: u16) -> u8 = "CGEventSourceKeyState";
+    priv fn held_flags(state: i32) -> u64 = "CGEventSourceFlagsState";
+    priv fn event_at(e: Ref) -> Point = "CGEventGetLocation";
+    priv fn raw_event_at(e: u64) -> Point = "CGEventGetLocation";
+    priv fn thread_class(class: u32, relative: i32) -> i32 = "pthread_set_qos_class_self_np";
+    @objc("keyRepeatDelay") priv fn repeat_delay(c: Ref) -> f64;
+    @objc("keyRepeatInterval") priv fn repeat_interval(c: Ref) -> f64;
+    priv fn languages() -> Option<Ref> = "CFLocaleCopyPreferredLanguages";
+    @objc_class("NSURL") priv fn url_class() -> Ref;
+    @objc("URLWithString:") priv fn url(c: Ref, text: Ref) -> Option<Ref>;
+    @objc("openURLs:withApplicationAtURL:configuration:completionHandler:") priv fn open_urls(ws: Ref, urls: Ref, app: Ref, config: Ref, done: Option<Ref>);
     priv fn warp(move p: Point) -> i32 = "CGWarpMouseCursorPosition";
     @objc("hide") priv fn app_hide(a: Ref) -> u8;
     @objc("unhide") priv fn app_unhide(a: Ref) -> u8;
@@ -211,6 +223,7 @@ pub shareable extern service Sys {
     @objc("openApplicationAtURL:configuration:completionHandler:") priv fn open_app(ws: Ref, url: Ref, config: Ref, done: Option<Ref>);
 
     // Input
+    priv fn event_new(source: u64) -> Ref = "CGEventCreate";
     priv fn event_chars(e: u64, max: u64, mut n: u64, @ptr mut chars: [u16]) = "CGEventKeyboardGetUnicodeString";
     priv fn poke_tap(dst: u64, src: TapMem, n: u64) = "memcpy";
     priv fn peek_tap(mut dst: TapMem, src: u64, n: u64) = "memcpy";
@@ -248,7 +261,6 @@ pub shareable extern service Sys {
     // For `mac.live` only
     priv fn key_event(source: u64, code: u16, down: u8) -> Ref = "CGEventCreateKeyboardEvent";
     priv fn post_event(at: u32, event: Ref) = "CGEventPost";
-    priv fn event_new(source: u64) -> Ref = "CGEventCreate";
     priv fn event_set_type(e: Ref, kind: u32) = "CGEventSetType";
     priv fn abort() = "abort";
     @objc_class("NSApplication") priv fn ns_app_class() -> Ref;

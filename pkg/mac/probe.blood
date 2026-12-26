@@ -86,7 +86,7 @@ priv fn ask_apps(mut hub: mac.Hub) needs { mac.Sys, std.sys.Stdio } {
 priv fn pictures(mut hub: mac.Hub) needs { mac.Sys, std.sys.Stdio } {
     let rows: Vec<mac.Surface> = [s.clone() for s in mac.survey([]).surfaces if s.level == 0 && s.parent.raw == 0 && s.frame.w > 100.0]
     let t0 = mac.now()
-    for s in rows { hub.ask(.Capture { id: s.id, width: 600, height: 400 }) }
+    for s in rows { hub.ask(.Capture { id: s.id, width: 600, height: 400, tag: 0 }) }
     for s in rows { hub.ask(.Icon { pid: s.pid, px: 128 }) }
     let waiting = rows.len() * 2
     while waiting > 0 && mac.now() < t0 + 5000 * MS {
@@ -94,7 +94,7 @@ priv fn pictures(mut hub: mac.Hub) needs { mac.Sys, std.sys.Stdio } {
         while hub.next() is .Some(n) {
             let ms = (n.at - t0) / MS
             match n.news {
-                .Captured { id, image } => {
+                .Captured { id, image, .. } => {
                     waiting -= 1
                     say("+$ms ms: window ${id.raw} ${if image is .Some(i) { "${i.width}x${i.height}" } else { "failed" }}")
                     if image is .Some(i) { i.release() }
@@ -130,7 +130,7 @@ priv fn soak(mut hub: mac.Hub, rounds: u64) needs { mac.Sys, std.sys.Stdio } {
         for pid in pids { hub.ask(.ReadApp { pid, want: [], tabs: 0 }) }
         for s in front {
             if s.level != 0 || s.frame.w < 100.0 { continue }
-            hub.ask(.Capture { id: s.id, width: 400, height: 300 })
+            hub.ask(.Capture { id: s.id, width: 400, height: 300, tag: 0 })
             hub.ask(.Icon { pid: s.pid, px: 128 })
             waiting += 2
         }

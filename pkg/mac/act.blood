@@ -67,4 +67,23 @@ pub fn quit_app(pid: i32) needs { Sys } {
     pooled() { if Sys.app_for_pid(Sys.app_class(), pid) is .Some(app) { let _ = Sys.app_quit(app) } }
 }
 
+/// Opens files or links in the app, as dropping them on its Dock icon does.
+pub fn open_urls(pid: i32, urls: Vec<str>) needs { Sys } {
+    pooled() {
+        let list: Vec<Ref> = []
+        for u in urls { if Sys.url(Sys.url_class(), cf(u)) is .Some(url) { list.push(url) } }
+        if list.is_empty() { return }
+        if Sys.app_for_pid(Sys.app_class(), pid) is .Some(app) && Sys.app_url(app) is .Some(url) {
+            Sys.open_urls(Sys.workspace(Sys.workspace_class()), cf_array(list), url, Sys.open_config(Sys.open_config_class()), .None)
+        }
+    }
+}
+
+pub fn cursor() -> (f64, f64) needs { Sys } {
+    pooled() {
+        let p = Sys.event_at(Sys.autorelease(Sys.event_new(0)))
+        (p.x, p.y)
+    }
+}
+
 pub fn move_cursor(x: f64, y: f64) needs { Sys } { let _ = Sys.warp(Point { x, y }) }
