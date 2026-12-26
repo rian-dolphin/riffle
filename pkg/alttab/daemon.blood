@@ -776,6 +776,7 @@ priv fn Daemon.show_when_due(mut d: Daemon) needs { World, std.sys.Stdio } {
 
 priv fn Daemon.carry_out(mut d: Daemon, o: Order) needs { World, std.sys.Stdio } {
     if o.what is .Key(c) && c is .Open { shortcut, search, reverse } { return d.open(o, shortcut, search, reverse) }
+    if d.trace { d.log("order ${o.what} from ${o.at / 1000}") }
     // An order for a session closed meanwhile.
     if d.session is .Some(s) && s.serial == o.serial {} else { return }
     match o.what {
