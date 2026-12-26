@@ -119,7 +119,8 @@ priv fn daemon(paths: Paths) -> u8 needs { World, std.sys.Signals, std.sys.Stdio
     let board = d.board.share()
     d.apply_prefs()
     d.start()
-    if !d.can_control || (first_run && !d.can_record) { d.show_permissions() }
+    // Turning Screen Recording on has macOS quit the app and open it again, which nobody would notice.
+    if !d.can_control || (first_run && !d.can_record) || (d.can_record && setup_pending(d.paths)) { d.show_permissions() }
 
     while !d.quitting {
         d.hub.wait(d.patience())
@@ -417,9 +418,12 @@ priv fn Daemon.take_command_tab(mut d: Daemon) needs { mac.Sys, std.sys.Process,
     Shared.with_mutex(d.board) { mut b => b.took_command_tab = taken }
 }
 
-priv fn Daemon.show_permissions(mut d: Daemon) needs { World } {
+priv fn Daemon.show_permissions(mut d: Daemon) needs { World, std.sys.Fs } {
     d.permissions_shown = true
-    d.app.show_permissions(panel.Granted { accessibility: d.can_control, screen_recording: d.can_record })
+    set_setup_pending(d.paths, !(d.can_control && d.can_record))
+    let first = d.bindings.slots[0]
+    let keys = if d.bindings.count == 0 { "" } else { keys.Combo { mods: first.hold.or(first.next.mods), key: first.next.key }.symbols() }
+    d.app.show_permissions(panel.Granted { accessibility: d.can_control, screen_recording: d.can_record }, keys)
 }
 
 priv fn Daemon.check_permissions(mut d: Daemon) needs { World, std.sys.Fs, std.sys.Stdio, std.sys.Threads, std.sys.Process } {
@@ -436,10 +440,7 @@ priv fn Daemon.check_permissions(mut d: Daemon) needs { World, std.sys.Fs, std.s
         d.stop_tap()
         d.take_command_tab()
     }
-    if control && record {
-        d.permissions_shown = false
-        d.app.hide_permissions()
-    } else if d.permissions_shown || !control { d.show_permissions() }
+    if d.permissions_shown || !control { d.show_permissions() }
 }
 
 priv fn open_url(url: str) needs { std.sys.Process } {
@@ -1085,7 +1086,7 @@ priv fn Daemon.pick_row(mut d: Daemon, i: u64) needs { World, std.sys.Stdio } {
     d.select(.Some(i))
 }
 
-priv fn Daemon.on_panel(mut d: Daemon, e: panel.Event) needs { World, std.sys.Stdio, std.sys.Process } {
+priv fn Daemon.on_panel(mut d: Daemon, e: panel.Event) needs { World, std.sys.Fs, std.sys.Stdio, std.sys.Process } {
     if d.trace && e is .Menu(_) { d.log("$e") }
     match e {
         .Hover(tile) => {

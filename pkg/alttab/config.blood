@@ -15,6 +15,19 @@ priv fn may_record(p: Paths) -> bool needs { mac.Sys, std.sys.Fs } { (mac.can_re
 
 priv fn denied(p: Paths, what: str) -> bool needs { std.sys.Fs } { p.is_test && (std.sys.Fs.exists("${p.config}.$what") ?? false) }
 
+/// Whether the permissions window was last shown with something missing: once nothing is, it says so, even
+/// after a restart.
+priv fn setup_pending(p: Paths) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(setup_mark(p)) ?? false }
+
+priv fn set_setup_pending(p: Paths, on: bool) needs { std.sys.Fs } {
+    // Without the mark there is only no "ready" message.
+    try {
+        if on { std.sys.Fs.write_atomic(setup_mark(p), [])? } else if setup_pending(p) { std.sys.Fs.remove(setup_mark(p))? }
+    } catch { std.sys.IoError { .. } => return }
+}
+
+priv fn setup_mark(p: Paths) -> str { std.path.join(std.path.parent(p.socket) ?? ".", "setup-pending") }
+
 priv struct Paths { config: str, socket: str, is_test: bool }
 
 priv fn find_paths() -> Paths needs { std.sys.Env } {

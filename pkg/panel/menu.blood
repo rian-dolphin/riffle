@@ -86,13 +86,17 @@ priv const ROW: f64 = 84.0
 pub struct Granted { pub accessibility: bool, pub screen_recording: bool }
 
 /// Shows what AltTab may and may not do, with a button for each permission that is missing. Call again
-/// when one changes. Never activates this app; the user's click does.
-pub fn App.show_permissions(mut a: App, granted: Granted) needs { Native } {
+/// when one changes. With nothing missing it says AltTab is ready and which `keys` open it, such as "⌥⇥".
+/// Never activates this app; the user's click does.
+pub fn App.show_permissions(mut a: App, granted: Granted, keys: str) needs { Native } {
     pooled() {
         let h = 74.0 + ROW * 2.0 + 20.0
         let view = Kit.autorelease(Kit.init_view(Kit.alloc(class(c"NSView")), Box4 { x: 0.0, y: 0.0, w: WIDTH, h }))
-        put_text(view, a.lang, l10n.text(a.lang, .PermissionsTitle), 17.0, 0.3, false, Box4 { x: 24.0, y: h - 40.0, w: WIDTH - 48.0, h: 24.0 })
-        put_text(view, a.lang, l10n.text(a.lang, .PermissionsWhere), 12.0, 0.0, true, Box4 { x: 24.0, y: h - 62.0, w: WIDTH - 48.0, h: 18.0 })
+        let ready = granted.accessibility && granted.screen_recording
+        let title = l10n.text(a.lang, if ready { .Ready } else { .PermissionsTitle })
+        let below = if !ready { l10n.text(a.lang, .PermissionsWhere) } else if keys == "" { "" } else { l10n.fill(a.lang, .SwitcherSearchHint, [("keys", keys.clone())]) }
+        put_text(view, a.lang, title, 17.0, 0.3, false, Box4 { x: 24.0, y: h - 40.0, w: WIDTH - 48.0, h: 24.0 })
+        put_text(view, a.lang, below, 12.0, 0.0, true, Box4 { x: 24.0, y: h - 62.0, w: WIDTH - 48.0, h: 18.0 })
         permission_row(view, a.target, h - 74.0 - ROW, a.lang, "accessibility", .Accessibility, .AccessibilityWhy, granted.accessibility, TAG_ACCESSIBILITY)
         permission_row(view, a.target, h - 74.0 - ROW * 2.0, a.lang, "rectangle.dashed.badge.record", .ScreenRecording, .ScreenRecordingWhy, granted.screen_recording, TAG_RECORDING)
 
@@ -115,12 +119,6 @@ pub fn App.show_permissions(mut a: App, granted: Granted) needs { Native } {
         }
         Kit.set_content_view(window, view)
         Kit.order_front(window)
-    }
-}
-
-pub fn App.hide_permissions(a: App) needs { Native } {
-    if a.permissions is .Some(w) {
-        pooled() { Kit.order_out(w, .None) }
     }
 }
 
