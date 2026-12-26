@@ -44,8 +44,10 @@ pub fn ConfigFile.sync(mut file: ConfigFile, mut s: State, first: bool) needs { 
     }
     if !first && text == file.seen { return }
     let (p, warnings) = prefs.parse(text)
+    let wrong = keys.unreadable(p)
     s.reload(p)
     s.notice = warning_notice(warnings, s.lang)
+    if s.notice == "" && !wrong.is_empty() { s.notice = "${wrong[0].0}: ${wrong[0].1}" }
     file.seen = text
 }
 
