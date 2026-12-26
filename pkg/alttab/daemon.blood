@@ -411,8 +411,11 @@ priv fn Daemon.reap(mut d: Daemon) needs { std.sys.Process } {
 
 // ---- The loop ----
 
-/// Seconds the loop may sleep.
+/// Seconds the loop may sleep. Not at all while there are orders: `app.next` runs the run loop, which answers a bell
+/// that rang since they were last taken.
 priv fn Daemon.patience(d: Daemon) -> f64 needs { mac.Sys } {
+    let waiting = Shared.with_mutex(d.board) { mut b => !b.orders.is_empty() }
+    if waiting { return 0.0 }
     let now = mac.now()
     let until = d.next_poll
     if next_due(d.later) is .Some(ms) { until = std.num.min(until, ms * MS) }

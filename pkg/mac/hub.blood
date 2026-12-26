@@ -70,8 +70,9 @@ pub fn Hub.close(move h: Hub) needs { Sys } {
 /// Rings to end `wait` early, from any thread.
 pub fn Hub.bell(h: Hub) -> Bell { h.bell }
 
-/// Runs the main run loop until a notice arrives, the bell rings, AppKit has an event, or `seconds` pass.
-pub fn Hub.wait(h: Hub, seconds: f64) needs { Sys } { run_loop(seconds) }
+/// Runs the main run loop until a notice arrives, the bell rings, AppKit has an event, or `seconds` pass. Doesn't
+/// wait for answers that are already here: AppKit runs the loop by itself at times, and that uses up their ring.
+pub fn Hub.wait(h: Hub, seconds: f64) needs { Sys } { run_loop(if h.inbox.len() > 0 { 0.0 } else { seconds }) }
 
 pub fn Hub.next(mut h: Hub) -> Option<Notice> needs { Sys } {
     if bell_take(h.bell) is .Some(r) { return .Some(Notice { at: r.at, news: decode(r) }) }
