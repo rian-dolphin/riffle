@@ -74,9 +74,10 @@ OS notices -> mac.Notice -> track.Event -> track.reduce -> effects, run after th
 - While the settings window is in front the shortcuts are off, so that it can record them.
 - Coordinates are global, top-left origin, in points everywhere except inside `panel`.
 
-Measured on an M4 Pro, macOS 26.6, no display delay: key press to panel shown 2 ms (median of 241 openings of 4
-windows; 9 to 18 ms for the first, about 30 ms with 10 real windows), release to focus request sent 5 ms, release to the
-other app saying it has the keyboard 18 ms on average. Idle: under 0.1% of a core, 25 to 35 MB footprint.
+Measured on an M4 Pro, macOS 26.6, without a display delay. Key press to panel shown: 20 to 30 ms after a rest, 2 ms
+when opened again within a second. Release to the focus request being sent: 2 to 10 ms; to the other app saying it has
+the keyboard, 18 ms on average. Turning search on can stall the main thread while macOS starts its text input services
+(once 0.5 s, usually about 20 ms); keys typed meanwhile are kept in order. Idle: under 0.1% of a core, 25 to 35 MB.
 
 ## Environment
 
