@@ -742,7 +742,7 @@ priv fn Daemon.present(mut d: Daemon) needs { World, std.sys.Stdio } {
         let now = mac.now()
         Shared.with_mutex(d.board) { mut b => b.machine.shown(b.bindings, now / MS) }
         d.log("shown ${(now - s.pressed_at) / 1000} us after the key, ${(now - std.num.max(s.show_at, s.pressed_at)) / 1000} us after it was due: layout ${(t1 - t0) / 1000}, show ${(now - t1) / 1000}")
-    }
+    } else { d.log("redrawn: layout ${(t1 - t0) / 1000}, show ${(mac.now() - t1) / 1000}") }
     // The tap only swallows clicks while there is a panel for them to be outside of.
     Shared.with_mutex(d.board) { mut b => b.panel = .Some(at) }
     if d.tap is .Some(t) { t.tap.watch_buttons(true) }

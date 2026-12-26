@@ -207,7 +207,7 @@ priv fn Rig.configure(mut r: Rig, change: (str, str)) needs { mac.Sys, std.sys.F
 }
 
 priv fn Rig.start_daemon(mut r: Rig) needs { mac.Sys, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
-    let env: Vec<str> = ["ALTTAB_CONFIG=${r.folder}/config.toml", "ALTTAB_TRACE=1", "ALTTAB_SECONDS=240"]
+    let env: Vec<str> = ["ALTTAB_CONFIG=${r.folder}/config.toml", "ALTTAB_TRACE=1", "ALTTAB_SECONDS=300"]
     for name in ["HOME", "PATH", "TMPDIR", "USER"] { if std.sys.Env.var(name) is .Some(v) { env.push("$name=$v") } }
     let started = child(r.alttab, [], "${r.folder}/daemon.log", .Some(env))?
     if move std.mem.replace(mut r.daemon, .Some(started)) is .Some(old) { old.abort() }
@@ -544,6 +544,21 @@ priv fn Rig.run(mut r: Rig, name: str) needs { World, std.sys.Stdio, std.sys.Uni
             r.configure(("", ""))?
             let _ = r.heard("config", 2500)
         }
+        // Only by name: opens the panel for real, over and over, for a look at time and memory.
+        "soak" => {
+            for i in 0..241u64 {
+                if i % 60 == 0 { r.weigh("after $i openings") }
+                hold()
+                tap(F19, HOLD)
+                r.pause(250)
+                if i % 2 == 0 { tap(F19, HOLD) } else { tap(53, HOLD) }
+                r.pause(60)
+                let_go()
+                r.pause(120)
+            }
+            r.pause(5000)
+            r.weigh("and 5 s of rest")
+        }
         "cli" => {
             let _ = ipc.ask("${r.folder}/sock", .Show { shortcut: 0 }, 3000) ?? .Done
             r.check("`alttab show` opens the switcher", r.heard("shown", 500) is .Some(_), "not in the trace")
@@ -619,6 +634,19 @@ priv fn Rig.run(mut r: Rig, name: str) needs { World, std.sys.Stdio, std.sys.Uni
         }
         _ => r.check(name, false, "no such case")
     }
+}
+
+/// Prints the daemon's memory and processor time.
+priv fn Rig.weigh(r: Rig, when: str) needs { std.sys.Stdio, std.sys.Process } {
+    let pid = if r.daemon is .Some(d) { d.pid() } else { 0 }
+    let cmd = std.sys.command("/bin/sh")
+    cmd.args.push("-c")
+    cmd.args.push("echo $$(/usr/bin/footprint $pid | grep phys_footprint) cpu $$(/bin/ps -o time= -p $pid)")
+    let out = std.sys.Process.run(cmd) catch {
+        std.sys.IoError { .. } => return
+        std.sys.Nonzero { .. } => return
+    }
+    say("     $when: ${out.stdout.trim()}")
 }
 
 /// The daemon's panel.
@@ -703,7 +731,7 @@ priv fn drive(args: Vec<str>) -> u8 needs { World, std.sys.Stdio, std.sys.Env, s
     let folder = args[2].clone()
     std.sys.Fs.make_dir_all(folder)?
     for f in ["daemon.log", "alpha.log", "beta.log"] { std.sys.Fs.write_atomic("$folder/$f", [])? }
-    let life = "240"
+    let life = "300"
     let beta = child(args[1], [life.clone(), D], "$folder/beta.log", .None)?
     let alpha = child(args[1], [life, A, B, C], "$folder/alpha.log", .None) catch {
         e => {
