@@ -1,0 +1,41 @@
+namespace layout
+
+priv fn ten(c: u32) -> f64 { 10.0 }
+
+/// A proportional face: `i`, `l` and `.` are 3 points wide, everything else 10.
+priv fn narrow(c: u32) -> f64 {
+    if c == 'i' || c == 'l' || c == '.' { 3.0 } else { 10.0 }
+}
+
+test "a title that fits is returned whole" {
+    assert truncate("abcdefghij", 100.0, .End, ten) == "abcdefghij"
+    assert truncate("", 100.0, .End, ten) == ""
+}
+
+test "end truncation keeps the longest prefix that fits with an ellipsis" {
+    // 45 points of text after the 10-point ellipsis: four characters.
+    assert truncate("abcdefghij", 55.0, .End, ten) == "abcd…"
+}
+
+test "start truncation keeps the longest suffix" {
+    assert truncate("abcdefghij", 55.0, .Start, ten) == "…ghij"
+}
+
+test "middle truncation keeps both ends, the left one longer for odd lengths" {
+    assert truncate("abcdefghij", 55.0, .Middle, ten) == "ab…ij"
+    assert truncate("abcdefghi", 50.0, .Middle, ten) == "abc…i"
+    assert truncate("abcdefghi", 45.0, .Middle, ten) == "ab…i"
+}
+
+test "a room too small for the ellipsis gives the ellipsis" {
+    assert truncate("abcdefghij", 5.0, .End, ten) == "…"
+}
+
+test "widths are summed per scalar" {
+    // i, l, l, i, ., i are narrow (3 points each: 18); the ellipsis is 10, leaving 18 for text.
+    assert truncate("illi.ixx", 28.0, .End, narrow) == "illi.i…"
+}
+
+test "a non-ASCII scalar counts as one character" {
+    assert truncate("ééééé", 35.0, .End, ten) == "éé…"
+}

@@ -1,0 +1,59 @@
+namespace layout
+
+/// A tile at `x` on row `row`, `w` wide and 100 tall.
+priv fn cell(x: f64, w: f64, row: u64) -> Tile {
+    Tile { frame: model.Rect { x: x, y: row.to_f64() * 110.0, w: w, h: 100.0 }, row: row }
+}
+
+/// The grid from the navigation tests in AltTab: a, b on row 0, c, d on row 1, the viewport 100 wide.
+priv fn two_by_two(rtl: bool) -> Grid {
+    let tiles: Vec<Tile> = [cell(0.0, 50.0, 0), cell(50.0, 50.0, 0), cell(0.0, 35.0, 1), cell(35.0, 65.0, 1)]
+    let rows: Vec<Vec<u64>> = [[0, 1], [2, 3]]
+    if rtl {
+        let rtl_rows: Vec<Vec<u64>> = [[1, 0], [3, 2]]
+        return Grid { tiles: tiles, rows: rtl_rows, viewport: Size { w: 100.0, h: 210.0 },
+            content: Size { w: 100.0, h: 210.0 }, rtl: true }
+    }
+    Grid { tiles: tiles, rows: rows, viewport: Size { w: 100.0, h: 210.0 }, content: Size { w: 100.0, h: 210.0 } }
+}
+
+test "up and down pick the tile across the edge, and wrap when allowed" {
+    let g = two_by_two(false)
+    let origin = Point {}
+    // b (index 1) sits right of the middle, so the tile of the next row whose far edge reaches past its centre.
+    assert move_selection(g, 1, .Down, true, origin) == .Some(3)
+    assert move_selection(g, 2, .Down, true, origin) == .Some(0)
+    assert move_selection(g, 0, .Up, false, origin) == .None
+    assert move_selection(g, 0, .Up, true, origin) == .Some(2)
+}
+
+test "right to left mirrors the vertical choice" {
+    let g = two_by_two(true)
+    assert move_selection(g, 0, .Down, true, Point {}) == .Some(2)
+}
+
+test "left and right step through the tiles in reading order, wrapping at the ends" {
+    let g = two_by_two(false)
+    let origin = Point {}
+    assert move_selection(g, 0, .Right, false, origin) == .Some(1)
+    assert move_selection(g, 3, .Right, false, origin) == .None
+    assert move_selection(g, 3, .Right, true, origin) == .Some(0)
+    assert move_selection(g, 0, .Left, true, origin) == .Some(3)
+    let r = two_by_two(true)
+    // Right is the previous tile in RTL: none before the first.
+    assert move_selection(r, 0, .Right, false, origin) == .None
+}
+
+test "a missing tile selects nothing" {
+    assert move_selection(two_by_two(false), 9, .Down, true, Point {}) == .None
+}
+
+test "reveal scrolls the least that brings a tile into view, clamped to the document" {
+    let g = Grid { tiles: [cell(0.0, 50.0, 0), cell(300.0, 50.0, 0)], rows: [[0, 1]],
+        viewport: Size { w: 100.0, h: 100.0 }, content: Size { w: 350.0, h: 100.0 } }
+    assert reveal(g, 1, Point {}) == Point { x: 250.0, y: 0.0 }
+    assert reveal(g, 0, Point { x: 250.0 }) == Point { x: 0.0, y: 0.0 }
+    // Already visible at 260 is kept, but the document ends at 350, so the offset tops out at 250.
+    assert reveal(g, 1, Point { x: 260.0 }) == Point { x: 250.0, y: 0.0 }
+    assert reveal(g, 0, Point { x: 260.0 }) == Point { x: 0.0, y: 0.0 }
+}

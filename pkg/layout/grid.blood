@@ -52,23 +52,28 @@ pub struct Grid {
     pub rtl: bool = false
 }
 
-/// Sizes that every tile of one style, size and screen shares.
+/// The absolute limits one style, size and screen give: the panel's and the tiles' widths and
+/// heights, in points. Tile widths are shares of the grid, so they come out per screen here.
 @derive(Eq, Show)
-priv struct Dims {
+pub struct Limits {
     /// The widest the grid may be; the panel's width is this plus its padding.
-    width_max: f64 = 0.0
+    pub width_max: f64 = 0.0
     /// The tallest the panel may be, search field excluded.
-    height_max: f64 = 0.0
-    min_tile_w: f64 = 0.0
-    thumbnail_limit: Size = Size {}
+    pub height_max: f64 = 0.0
+    pub min_tile_w: f64 = 0.0
+    pub max_tile_w: f64 = 0.0
+    /// The most a thumbnail may fill: the tile's width and height less its insets and content.
+    pub thumbnail_limit: Size = Size {}
     /// The app icon, grown to fill its row for app icons.
-    icon: Size = Size {}
-    tile_h: f64 = 0.0
+    pub icon: Size = Size {}
+    /// Every tile's height.
+    pub tile_h: f64 = 0.0
     /// The content width every tile starts from in the titles and app-icons styles; `0` for thumbnails.
-    fixed_content_w: f64 = 0.0
+    pub fixed_content_w: f64 = 0.0
 }
 
-priv fn dims(style: prefs.Style, sizes: Sizes, metrics: Metrics, frame: model.Rect) -> Dims {
+/// The limits of one style and size on `frame`, with the metrics measured at that size.
+pub fn limits(style: prefs.Style, sizes: Sizes, metrics: Metrics, frame: model.Rect) -> Limits {
     let pad = sizes.window_padding * 2.0
     let share = sizes.max_width_share * frame.w
     let fitted: f64 = match style {
@@ -91,26 +96,29 @@ priv fn dims(style: prefs.Style, sizes: Sizes, metrics: Metrics, frame: model.Re
     }
     let icon = Size { w: icon_side, h: icon_side }
     match style {
-        .Thumbnails => Dims {
+        .Thumbnails => Limits {
             width_max: width_max,
             height_max: height_max,
             min_tile_w: min_tile_w,
+            max_tile_w: max_tile_w,
             thumbnail_limit: Size { w: max_tile_w - edge2, h: max_thumb_h - edge2 - INTRA_PADDING - sizes.icon },
             icon: icon,
             tile_h: max_thumb_h,
         },
-        .Titles => Dims {
+        .Titles => Limits {
             width_max: width_max,
             height_max: height_max,
             min_tile_w: min_tile_w,
+            max_tile_w: max_tile_w,
             icon: icon,
             tile_h: std.f64.max(icon.h, metrics.label_height) + edge2,
             fixed_content_w: max_tile_w - edge2,
         },
-        .AppIcons => Dims {
+        .AppIcons => Limits {
             width_max: width_max,
             height_max: height_max,
             min_tile_w: min_tile_w,
+            max_tile_w: max_tile_w,
             icon: icon,
             tile_h: icon.h + edge2 + INTRA_PADDING * 2.0 + metrics.label_height,
             fixed_content_w: sizes.icon,
@@ -156,7 +164,7 @@ priv fn label_bounds(tile_w: f64, title_w: f64, viewport_w: f64, inset: f64, edg
 
 /// One tile's parts, at `origin` in the document. `row_count` is the length of the tile's row and
 /// `from_left` its column counted from the physical left edge.
-priv fn place_tile(style: prefs.Style, sizes: Sizes, metrics: Metrics, d: Dims, c: Content, thumb: Size,
+priv fn place_tile(style: prefs.Style, sizes: Sizes, metrics: Metrics, d: Limits, c: Content, thumb: Size,
                    origin: Point, w: f64, viewport_w: f64, rtl: bool, row: u64,
                    from_left: u64, row_count: u64) -> Tile {
     let edge = sizes.edge_inset
@@ -255,7 +263,7 @@ pub fn pack(widths: [f64], tile_h: f64, width_max: f64, pad: f64, rtl: bool) -> 
 /// right: the first tile of each row sits at the right edge, and short rows centre in the viewport.
 pub fn grid(items: [Content], style: prefs.Style, sizes: Sizes, metrics: Metrics, screen: model.Screen,
             rtl: bool) -> Grid {
-    let d = dims(style, sizes, metrics, screen.frame)
+    let d = limits(style, sizes, metrics, screen.frame)
     let edge2 = sizes.edge_inset * 2.0
     let n = items.len()
     let thumbs: Vec<Size> = []
@@ -349,7 +357,7 @@ pub fn auto_size(items: [Content], style: prefs.Style, display: Display, rtl: bo
     let found = first_that_fits(candidates, { c =>
         let m = measure(c)
         let s = sizes(style, c, display)
-        let height_avail = std.f64.max(0.0, dims(style, s, m, display.screen.frame).height_max - m.search_height)
+        let height_avail = std.f64.max(0.0, limits(style, s, m, display.screen.frame).height_max - m.search_height)
         grid(items, style, s, m, display.screen, rtl).content.h <= height_avail
     })
     match found {

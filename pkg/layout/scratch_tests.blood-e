@@ -1,0 +1,30 @@
+namespace layout
+
+test "scratch print" {
+    let screen = model.Screen { uuid: "x", frame: model.Rect { w: 1440.0, h: 900.0 }, visible: model.Rect { y: 25.0, w: 1440.0, h: 795.0 } }
+    let display = Display { screen: screen.clone(), physical_width_mm: 304.0 }
+    let sz = sizes(.Thumbnails, .Auto, display)
+    let m = Metrics { label_height: 17.0, readable_width: 600.0, status_cell: Size { w: 16.0, h: 16.0 }, search_height: 0.0 }
+    let items: [Content] = [Content { width: 1920.0, height: 1080.0, title_width: 80.0, status_count: 1 }, Content { width: 800.0, height: 600.0, title_width: 90.0 }, Content { width: 300.0, height: 200.0, is_icon: true, title_width: 30.0 }]
+    let g = grid(items, .Thumbnails, sz, m, screen.clone(), false)
+    dbg(sz)
+    dbg(g.panel)
+    dbg(g.content)
+    dbg(g.viewport)
+    dbg(g.tiles[0].frame)
+    dbg(g.tiles[0].thumbnail)
+    dbg(g.tiles[0].title)
+    dbg(g.tiles[1].frame)
+    dbg(g.tiles[1].thumbnail)
+    dbg(g.tiles[1].title)
+    dbg(g.tiles[2].frame)
+    dbg(g.tiles[2].thumbnail)
+    dbg(g.tiles[2].title)
+    let g2 = grid(items, .Titles, sizes(.Titles, .Large, display), m, screen.clone(), true)
+    dbg(g2.panel)
+    dbg(g2.tiles[0].frame)
+    let g3 = grid(items, .AppIcons, sizes(.AppIcons, .Medium, display), m, screen.clone(), false)
+    dbg(g3.panel)
+    dbg(g3.tiles[1].frame)
+    dbg(g3.tiles[1].title)
+}

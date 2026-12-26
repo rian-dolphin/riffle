@@ -1,0 +1,178 @@
+namespace layout
+
+// Property tests: random grids in every style, size and reading direction must keep their shape.
+// Each seed draws its own contents from a small generator, so a failure names the seed to replay.
+
+priv fn next(s: u64) -> u64 {
+    s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+}
+
+/// A value in `lo..hi` from generator state `s`.
+priv fn range(s: u64, lo: f64, hi: f64) -> f64 {
+    let unit = ((s >> 11) % 1000000).to_f64() / 1000000.0
+    lo + (hi - lo) * unit
+}
+
+priv fn screen_for(k: u64) -> model.Screen {
+    let frame = match k % 4 {
+        0 => model.Rect { w: 1440.0, h: 900.0 },
+        1 => model.Rect { w: 1920.0, h: 1080.0 },
+        2 => model.Rect { w: 2560.0, h: 1080.0 },
+        _ => model.Rect { w: 3840.0, h: 2160.0 },
+    }
+    // A menu bar above and a Dock below leave the visible frame smaller than the screen.
+    model.Screen {
+        uuid: "test",
+        frame: frame,
+        visible: model.Rect { x: frame.x, y: frame.y + 25.0, w: frame.w, h: frame.h - 105.0 },
+    }
+}
+
+priv fn metrics_for(size: prefs.Size, search: bool) -> Metrics {
+    let font: f64 = match size { .Small => 13.0, .Medium => 14.0, _ => 16.0 }
+    Metrics {
+        label_height: font * 1.25,
+        readable_width: 620.0,
+        status_cell: Size { w: font, h: font },
+        search_height: if search { 45.0 } else { 0.0 },
+    }
+}
+
+priv fn style_for(k: u64) -> prefs.Style {
+    match k % 3 { 0 => .Thumbnails, 1 => .AppIcons, _ => .Titles }
+}
+
+priv fn size_for(k: u64) -> prefs.Size {
+    match k % 3 { 0 => .Small, 1 => .Medium, _ => .Large }
+}
+
+/// Checks everything a grid promises for `items`, returns nothing: a failed assertion names the case.
+priv fn check_grid(g: Grid, items: [Content], style: prefs.Style, screen: model.Screen) {
+    let n = items.len()
+    assert g.tiles.len() == n
+    // Every input appears in exactly one row, and each tile knows its row.
+    let seen: Vec<u64> = []
+    for r in 0..g.rows.len() {
+        for i in g.rows[r] {
+            seen.push(i)
+            assert g.tiles[i].row == r
+        }
+    }
+    seen.sort()
+    for i in 0..n { assert seen[i] == i }
+    let eps: f64 = 0.001
+    for i in 0..n {
+        let f = g.tiles[i].frame
+        // Every tile is inside the document.
+        assert f.x >= 0.0 - eps && f.y >= 0.0 - eps
+        assert f.x + f.w <= g.content.w + eps && f.y + f.h <= g.content.h + eps
+        // A thumbnail is inside its tile and never larger than its window, unless it is an icon.
+        let t = g.tiles[i].thumbnail
+        if t.w > 0.0 {
+            assert t.x >= -eps && t.x + t.w <= f.w + eps && t.y + t.h <= f.h + eps
+            assert t.w <= items[i].width + eps && t.h <= items[i].height + eps || items[i].is_icon
+        }
+        // The title stays within its tile, except app-icon titles, which may run into a neighbour.
+        if style != prefs.Style.AppIcons {
+            let title = g.tiles[i].title
+            assert title.x >= -eps && title.x + title.w <= f.w + eps
+            for s in g.tiles[i].status {
+                assert s.x >= -eps && s.x + s.w <= f.w + eps
+            }
+        }
+        // Tiles never overlap: tiles of one row share no x, tiles of different rows share no y.
+        for j in 0..i {
+            let o = g.tiles[j].frame
+            let apart = f.x + f.w <= o.x + eps || o.x + o.w <= f.x + eps || f.y + f.h <= o.y + eps || o.y + o.h <= f.y + eps
+            assert apart
+        }
+    }
+    // The viewport fits in the document, and the panel in the visible screen.
+    assert g.viewport.w <= g.content.w + eps
+    let p = g.panel
+    let vis = screen.visible
+    assert p.w > 0.0 && p.h > 0.0
+    assert p.x >= vis.x - eps && p.x + p.w <= vis.x + vis.w + eps
+    assert p.y >= vis.y - eps && p.y + p.h <= vis.y + vis.h + eps
+}
+
+test "grids keep their shape in every style, size and direction" (seed: u64) {
+    let s = seed + 1
+    for trial in 0..60 {
+        s = next(s)
+        let style = style_for(s >> 20)
+        let size = size_for(s >> 24)
+        let rtl = (s >> 30) % 2 == 1
+        let screen = screen_for(s >> 33)
+        let search = (s >> 36) % 4 == 0
+        let count = (s >> 40) % 25
+        let items: Vec<Content> = []
+        for i in 0..count {
+            s = next(s)
+            let icon = (s >> 8) % 4 == 0
+            items.push(Content {
+                width: range(s, 40.0, 3000.0),
+                height: range(next(s), 30.0, 2000.0),
+                is_icon: icon,
+                title_width: range(next(next(s)), 0.0, 500.0),
+                status_count: (s >> 44) % 5,
+            })
+        }
+        let physical: f64 = if (s >> 50) % 2 == 0 { 0.0 } else { 530.0 }
+        let display = Display { screen: screen.clone(), physical_width_mm: physical, liquid_glass: (s >> 52) % 2 == 0 }
+        let sz = sizes(style, size, display)
+        let g = grid(items, style, sz, metrics_for(size, search), screen, rtl)
+        check_grid(g, items, style, screen)
+    }
+}
+
+test "auto picks a size whose grid fits the panel, or small" (seed: u64) {
+    let s = seed + 7
+    for trial in 0..40 {
+        s = next(s)
+        let style = style_for(s >> 20)
+        let screen = screen_for(s >> 23)
+        let count = (s >> 40) % 30
+        let items: Vec<Content> = []
+        for i in 0..count {
+            s = next(s)
+            items.push(Content { width: range(s, 40.0, 3000.0), height: range(next(s), 30.0, 2000.0),
+                title_width: range(next(s), 0.0, 400.0) })
+        }
+        let display = Display { screen: screen.clone(), physical_width_mm: 0.0, liquid_glass: false }
+        let picked = auto_size(items, style, display, false, { c => metrics_for(c, false) })
+        let sz = sizes(style, picked, display)
+        let m = metrics_for(picked, false)
+        let g = grid(items, style, sz, m, screen, false)
+        let fits = g.content.h <= std.f64.max(0.0, grid_panel_height(style, sz, m, screen) - m.search_height)
+        assert fits || picked == .Small
+    }
+}
+
+/// The tallest the panel may be, from the limits of a grid.
+priv fn grid_panel_height(style: prefs.Style, sz: Sizes, m: Metrics, screen: model.Screen) -> f64 {
+    limits(style, sz, m, screen.frame).height_max
+}
+
+test "a status mark sits at the trailing edge and the title stops before it" {
+    let screen = screen_for(1)
+    let display = Display { screen: screen.clone() }
+    let sz = sizes(.Titles, .Large, display)
+    let m = metrics_for(.Large, false)
+    let items: [Content] = [Content { width: 0.0, height: 0.0, title_width: 400.0, status_count: 2 }]
+    let g = grid(items, .Titles, sz, m, screen, false)
+    let t = g.tiles[0]
+    assert t.status.len() == 2
+    assert t.status[0].x > t.status[1].x
+    assert t.title.x + t.title.w <= t.status[1].x + 0.001
+}
+
+test "a thumbnail is never drawn above its window's size" {
+    let limit = Size { w: 160.0, h: 90.0 }
+    let small = thumbnail_size(30.0, 20.0, false, limit)
+    assert small.w == 30.0 && small.h == 20.0
+    let big = thumbnail_size(3840.0, 2160.0, false, limit)
+    assert big.w == 160.0 && big.h == 90.0
+    let tall = thumbnail_size(1000.0, 2000.0, false, limit)
+    assert tall.w == 45.0 && tall.h == 90.0
+}
