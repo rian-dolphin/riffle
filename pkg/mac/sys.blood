@@ -302,6 +302,7 @@ pub shareable extern service Sys {
     priv fn ax_trusted_ask(options: Ref) -> u8 = "AXIsProcessTrustedWithOptions";
     priv fn screen_allowed() -> u8 = "CGPreflightScreenCaptureAccess";
     priv fn screen_ask() -> u8 = "CGRequestScreenCaptureAccess";
+    priv fn tcc_preflight(service: Ref, options: Option<Ref>) -> i32 = "TCCAccessPreflight";
     priv fn dict_new(alloc: u64, @ptr keys: [Ref], @ptr vals: [Ref], n: i64, key_calls: std.ffi.Ptr<u8>, val_calls: std.ffi.Ptr<u8>) -> Ref = "CFDictionaryCreate";
     @c_symbol("kCFTypeDictionaryKeyCallBacks") priv fn dict_key_callbacks() -> std.ffi.Ptr<u8>;
     @c_symbol("kCFTypeDictionaryValueCallBacks") priv fn dict_value_callbacks() -> std.ffi.Ptr<u8>;

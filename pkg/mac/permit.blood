@@ -4,20 +4,38 @@ namespace mac
 /// Accessibility: window actions, titles and the event tap.
 pub fn can_control() -> bool needs { Sys } { Sys.ax_trusted() != 0 }
 
-/// Shows the system's prompt with its button to System Settings, if not allowed yet. Returns at once.
-pub fn ask_control() needs { Sys } {
+/// Whether the app has no entry yet in a permission's list. macOS shows its prompt only then; with an entry,
+/// switched on or off, asking shows nothing useful. `TCCAccessPreflight`: 0 allowed, 1 denied, 2 no entry.
+priv fn never_asked(service: str) -> bool needs { Sys } { pooled() { Sys.tcc_preflight(cf(service), .None) == 2 } }
+
+/// Shows the system's prompt, whose button opens System Settings with the app already listed. `false`, and
+/// nothing shown, if macOS has asked before: then only System Settings can change the answer.
+pub fn ask_control() -> bool needs { Sys } {
+    if !never_asked("kTCCServiceAccessibility") { return false }
     pooled() {
         let options = Sys.autorelease(Sys.dict_new(0, [cf("AXTrustedCheckOptionPrompt")], [cf_bool(true)], 1, Sys.dict_key_callbacks(), Sys.dict_value_callbacks()))
         let _ = Sys.ax_trusted_ask(options)
     }
+    true
 }
 
-/// Screen Recording: thumbnails, and window titles from the WindowServer. A grant only reaches a process
-/// started after it.
+/// Screen Recording: thumbnails, and window titles from the WindowServer. macOS fixes this answer when the
+/// process starts; `sees_titles` notices a later grant.
 pub fn can_record() -> bool needs { Sys } { Sys.screen_allowed() != 0 }
 
-/// Prompts the first time ever; later calls do nothing visible.
-pub fn ask_record() needs { Sys } { let _ = Sys.screen_ask() }
+/// The WindowServer applies a Screen Recording grant at once: other apps' window titles appear.
+pub fn sees_titles() -> bool needs { Sys } {
+    let own = own_pid()
+    for s in survey([]).surfaces { if s.pid != own && s.level == 0 && !s.title.is_empty() { return true } }
+    false
+}
+
+/// Like `ask_control`, for Screen Recording.
+pub fn ask_record() -> bool needs { Sys } {
+    if !never_asked("kTCCServiceScreenCapture") { return false }
+    let _ = Sys.screen_ask()
+    true
+}
 
 @derive(Copy, Eq, Show)
 pub enum LoginItem { Off, On, NeedsApproval, NoBundle }

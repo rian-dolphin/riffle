@@ -94,3 +94,11 @@ test "a title of megabytes is cut, on a whole character" {
         assert cut.len() > 8000 && cut.ends_with("🪟")
     }
 }
+
+test "asking for a permission macOS has already ruled on shows no prompt" {
+    provide { Sys } {
+        // Only where the answer is known: asking for real would put a prompt on the screen.
+        if can_control() { assert !ask_control() }
+        if can_record() { assert !ask_record() && sees_titles() }
+    }
+}
