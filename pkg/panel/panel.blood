@@ -15,6 +15,7 @@ priv const DEAD_ZONE: f64 = 25.0
 priv const FADE_OUT: f64 = 0.15
 priv const FADE_IN: f64 = 0.3
 
+@derive(Copy)
 priv struct Timer { at: u64, code: i64 }
 
 pub struct App {
@@ -88,8 +89,9 @@ priv fn effect_view() -> (Obj, bool) needs { Kit } {
     (v, false)
 }
 
-/// Makes this process an app without a Dock icon and builds the hidden panel. Call once, on the main thread.
-pub fn App.open() -> App needs { Native } {
+/// Makes this process an app without a Dock icon and builds the hidden panel, drawn once in `look` so
+/// the first show is as fast as the next. Call once, on the main thread.
+pub fn App.open(look: Look) -> App needs { Native } {
     objc.with_autorelease_pool() {
         register_classes()
         let app = app_object()
@@ -155,7 +157,7 @@ pub fn App.open() -> App needs { Native } {
         Kit.set_border(preview_border, 5.0)
         Kit.set_corner(preview_border, 10.0)
 
-        App {
+        let made = App {
             app,
             target: Kit.new(class(c"AltTabTarget")),
             window,
@@ -178,7 +180,27 @@ pub fn App.open() -> App needs { Native } {
             preview,
             preview_border,
         }
+        warm_up(mut made, look)
+        made
     }
+}
+
+/// The first show of a process costs 20-70 ms, most of it fonts, symbols and the glass. Pay it now, with
+/// an invisible panel, rather than when a key is held.
+priv fn warm_up(mut a: App, look: Look) needs { Kit } {
+    let t = Tile { id: model.WindowId { raw: 0 }, rect: model.Rect { w: 200.0, h: 160.0 }, title: "AltTab…", badge: "1", minimized: true, hidden: true, fullscreen: true, space: .Number(1) }
+    let tiles = Vec.filled(20, t)
+    a.scene = Scene { frame: model.Rect { w: 300.0, h: 200.0 }, viewport: model.Rect { w: 300.0, h: 200.0 }, grid_h: 200.0, tiles, look, selected: .Some(0) }
+    a.hovered = .Some(1)
+    without_animation() { a.draw() }
+    Kit.set_alpha(a.window, 0.0)
+    Kit.set_ignores_mouse(a.window, true)
+    Kit.order_front(a.window)
+    commit_now()
+    Kit.order_out(a.window, .None)
+    Kit.set_ignores_mouse(a.window, false)
+    a.hovered = .None
+    a.stale = true
 }
 
 /// A global top-left rectangle in AppKit's coordinates, whose origin is the first screen's bottom left.
@@ -214,7 +236,8 @@ pub fn App.show(mut a: App, move scene: Scene) needs { Native } {
         if a.hovered is .Some(i) && i >= a.scene.tiles.len() { a.hovered = .None }
         without_animation() { a.draw() }
         if first {
-            Kit.set_alpha(a.window, 1.0)
+            // Not `set_alpha`: a fade-out still running would go on and win.
+            animate(a.window, 0.0, 1.0)
             Kit.order_front(a.window)
         }
         commit_now()
@@ -415,8 +438,10 @@ priv fn App.edit(mut a: App, on: bool) needs { Kit } {
     }
 }
 
-/// Shows `image` behind the switcher where the window itself is, at `rect`.
+/// Shows `image` behind the switcher where the window itself is, at `rect`. Does nothing when the
+/// switcher is hidden.
 pub fn App.show_preview(mut a: App, image: Image, rect: model.Rect, fade: bool) needs { Native } {
+    if !a.visible { return }
     objc.with_autorelease_pool() {
         Kit.set_window_frame(a.preview, to_appkit(rect), false)
         let all = Box4 { x: 0.0, y: 0.0, w: rect.w, h: rect.h }
@@ -474,7 +499,7 @@ pub fn App.timeout(a: App) -> Option<f64> {
 pub fn App.next(mut a: App, wait: f64) -> Option<Event> needs { Native } {
     let end = std.perf.now_ns() + (max(0.0, min(wait, 1e6)) * 1e9).to_u64()
     loop {
-        if a.fired() is .Some(code) { return .Some(.Timer(code)) }
+        if due(mut a.timers, std.perf.now_ns()) is .Some(code) { return .Some(.Timer(code)) }
         let now = std.perf.now_ns()
         let left = if end > now { (end - now).to_f64() / 1e9 } else { 0.0 }
         let (raw, out) = objc.with_autorelease_pool() {
@@ -494,17 +519,17 @@ pub fn App.next(mut a: App, wait: f64) -> Option<Event> needs { Native } {
     }
 }
 
-/// Takes the first timer that is due.
-priv fn App.fired(mut a: App) -> Option<i64> {
-    let now = std.perf.now_ns()
-    for i in 0..a.timers.len() {
-        if a.timers[i].at <= now {
-            let code = a.timers[i].code
-            a.cancel(code)
-            return .Some(code)
-        }
+/// Takes the earliest timer that is due.
+priv fn due(mut timers: Vec<Timer>, now: u64) -> Option<i64> {
+    let first: Option<Timer> = .None
+    for t in timers {
+        if t.at > now { continue }
+        if first is .Some(f) && f.at <= t.at { continue }
+        first = .Some(t)
     }
-    .None
+    let .Some(f) = first else { return .None }
+    timers.retain { t => t.code != f.code }
+    .Some(f.code)
 }
 
 /// What a show or hide leaves for later.
@@ -525,7 +550,7 @@ priv fn App.settle(mut a: App) needs { Native } {
         a.monitor = .None
         a.edit(false)
         without_animation() {
-            for i in 0..a.cells.len() { empty_cell(mut a.cells[i]) }
+            for c in mut a.cells { empty_cell(mut c) }
         }
         a.scene.tiles = []
     }
@@ -534,7 +559,7 @@ priv fn App.settle(mut a: App) needs { Native } {
 /// Watches for clicks in other apps' windows, which never reach our queue.
 priv fn App.watch_outside(mut a: App) needs { Native } {
     if a.monitor.is_some() { return }
-    let b = Kit.event_block() { e => post(OUTSIDE, Point { x: 0.0, y: 0.0 }, 0) }
+    let b = Kit.event_block() { _ => post(OUTSIDE, Point { x: 0.0, y: 0.0 }, 0) }
     a.monitor = Kit.add_monitor(class(c"NSEvent"), 1 << LEFT_DOWN | 1 << RIGHT_DOWN | 1 << OTHER_DOWN, b)
     objc.block_release(move b)
 }

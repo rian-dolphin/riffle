@@ -1,6 +1,6 @@
 /// `panel.demo.main`: shows the switcher with made-up windows, saves a picture of it, and exits.
 ///
-///     demo STYLE THEME TILES OUT.png [search|rtl|hover|preview|permissions|menu|bench]...
+///     demo STYLE THEME TILES OUT.png [search|type|rtl|contrast|hover|mouse|drop|preview|permissions|menu|quick|bench]...
 ///
 /// Never activates: the app in front stays in front.
 namespace panel
@@ -18,6 +18,20 @@ priv extern service Draw {
     fn shoot(move r: Box4, ids: Obj, options: u32) -> Option<Obj> = "CGWindowListCreateImageFromArray"
     @objc("keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:")
     fn key(c: Obj, kind: u64, move at: Point, flags: u64, time: f64, window: i64, context: Option<Obj>, text: Obj, plain: Obj, again: bool, code: u16) -> Obj
+    @c_symbol("panel_demo_location") fn location_imp() -> std.ffi.CFn<fn(Obj, objc.ObjcSel) -> Point>
+    @c_symbol("panel_demo_pasteboard") fn pasteboard_imp() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Option<Obj>) -> i64>
+    fn add_point_method(c: Obj, sel: objc.ObjcSel, imp: std.ffi.CFn<fn(Obj, objc.ObjcSel) -> Point>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    @objc("pasteboardWithUniqueName") fn new_pasteboard(c: Obj) -> Obj
+    @objc("fileURLWithPath:") fn file_url(c: Obj, path: Obj) -> Obj
+    @objc("writeObjects:") fn write_objects(p: Obj, all: Obj) -> bool
+    fn new_mouse(source: Option<Obj>, kind: u32, move at: Point, button: u32) -> Obj = "CGEventCreateMouseEvent"
+    fn post_mouse(tap: u32, e: Obj) = "CGEventPost"
+    @objc("draggingUpdated:") fn send_drag(v: Obj, info: Obj) -> u64
+    @objc("performDragOperation:") fn send_drop(v: Obj, info: Obj) -> bool
+    @objc("menu") fn menu(i: Obj) -> Obj
+    @objc("performActionForItemAtIndex:") fn choose(m: Obj, i: i64)
+    @objc("alphaValue") fn alpha(w: Obj) -> f64
+    @objc("window") fn window_of(v: Obj) -> Obj
     fn usage(who: i32, @ptr mut out: [u64]) -> i32 = "getrusage"
     @objc("initWithCGImage:") fn bitmap(b: Obj, i: Obj) -> Obj
     @objc("representationUsingType:properties:") fn encode(b: Obj, kind: u64, p: Obj) -> Obj
@@ -30,11 +44,11 @@ priv fn picture(w: u64, h: u64, shade: (u64, u64) -> u32) -> Obj needs { Kit, Dr
         for x in 0..w { px.push_u32_le(shade(x, y)) }
     }
     let data = Draw.data(class(c"NSData"), px.view_of(), px.len())
-    // 8 bits each of red, green, blue and premultiplied alpha.
-    Draw.image(w, h, 8, 32, w * 4, Draw.rgb(), 1, Draw.provider(data), .None, true, 0)
+    // 32-bit little-endian BGRA, premultiplied: what the window server uses.
+    Draw.image(w, h, 8, 32, w * 4, Draw.rgb(), 8194, Draw.provider(data), .None, true, 0)
 }
 
-priv fn pixel(r: u64, g: u64, b: u64) -> u32 { (0xFF000000 | (b & 255) << 16 | (g & 255) << 8 | r & 255).to_u32() }
+priv fn pixel(r: u64, g: u64, b: u64) -> u32 { (0xFF000000 | (r & 255) << 16 | (g & 255) << 8 | b & 255).to_u32() }
 
 /// A window: title bar, sidebar, lines of text, rounded corners.
 priv fn fake_window(w: u64, h: u64, seed: u64) -> Obj needs { Kit, Draw } {
@@ -136,8 +150,8 @@ priv fn demo_tiles(n: u64, look: Look, max_w: f64) -> (Vec<Tile>, f64, f64) need
     (out, widest - 1.0, y + tile_h)
 }
 
-priv fn demo_look(style: str, theme: str, rtl: bool) -> Look {
-    let theme: prefs.Theme = if theme == "dark" { .Dark } else if theme == "light" { .Light } else { .System }
+priv fn demo_look(style: str, theme_name: str, rtl: bool) -> Look {
+    let theme: prefs.Theme = if theme_name == "dark" { .Dark } else if theme_name == "light" { .Light } else { .System }
     match style {
         "icons" => Look { style: .AppIcons, theme, right_to_left: rtl, icon: 110.0, inset: 6.0, corner: 55.0, cell_corner: 35.0 }
         "titles" => Look { style: .Titles, theme, right_to_left: rtl, icon: 24.0, inset: 7.0, corner: 23.0, cell_corner: 10.0 }
@@ -171,6 +185,51 @@ priv fn demo_mouse(mut a: App, kind: u64, x: f64, y: f64) needs { Kit } {
     Kit.post_event(a.app, e, false)
 }
 
+/// A stand-in for `NSDraggingInfo`: a file dropped 60 points into the panel.
+priv fn drag_class() -> Obj needs { Kit, Draw } {
+    let c = Kit.allocate_class(class(c"NSObject"), c"AltTabDemoDrag", 0)
+    let _ = Kit.add_method(c, Kit.selector(c"draggingPasteboard"), Draw.pasteboard_imp(), c"@@:")
+    let _ = Draw.add_point_method(c, Kit.selector(c"draggingLocation"), Draw.location_imp(), c"{CGPoint=dd}@:")
+    Kit.register_class(c)
+    c
+}
+
+@c_fn("panel_demo_location")
+priv fn demo_location(this: Obj, cmd: objc.ObjcSel) -> Point { Point { x: 60.0, y: 200.0 } }
+
+@c_fn("panel_demo_pasteboard")
+priv fn demo_pasteboard(this: Obj, cmd: objc.ObjcSel, arg: Option<Obj>) -> i64 {
+    provide { Kit, Draw } {
+        let p = Draw.new_pasteboard(class(c"NSPasteboard"))
+        let urls = Kit.new_array(class(c"NSMutableArray"))
+        Kit.append(urls, Draw.file_url(class(c"NSURL"), ns("/tmp/a b.txt")))
+        Kit.append(urls, Draw.file_url(class(c"NSURL"), ns("/tmp/c.txt")))
+        let _ = Draw.write_objects(p, urls)
+        p.raw.to_i64()
+    }
+}
+
+/// Moves the panel under the pointer, then moves and clicks the pointer for real, inside the panel, to
+/// see what the window server delivers to a window of an app that isn't active.
+priv fn real_mouse(mut a: App) needs { Native, Draw, std.sys.Stdio } {
+    let m = Kit.mouse_location(class(c"NSEvent"))
+    let screen = to_appkit(model.Rect {}).y
+    let next = a.scene.clone()
+    next.frame.x = m.x - 100.0
+    next.frame.y = screen - m.y - 100.0
+    a.show(move next)
+    spend(mut a, 0.1)
+    let x = m.x
+    let y = screen - m.y
+    let steps: [(u64, f64); 5] = [(MOVED, 40.0), (MOVED, 60.0), (LEFT_DOWN, 60.0), (LEFT_UP, 60.0), (MOVED, 0.0)]
+    for step in steps {
+        let e = Draw.new_mouse(.None, step.0.to_u32(), Point { x: x + step.1, y }, 0)
+        Draw.post_mouse(0, e)
+        Kit.release(e)
+        spend(mut a, 0.05)
+    }
+}
+
 priv fn ms(ns: u64) -> str { "${ns / 1000000}.${ns / 100000 % 10} ms" }
 
 priv fn resident_kb() -> u64 needs { Draw } {
@@ -182,11 +241,12 @@ priv fn resident_kb() -> u64 needs { Draw } {
 
 priv fn demo_run(args: Vec<str>) needs { Native, Draw, std.sys.Stdio } {
     let look = demo_look(args.get(0) ?? "thumbnails", args.get(1) ?? "dark", args.contains("rtl"))
+    look.high_contrast = args.contains("contrast")
     let n = std.num.parse_u64(args.get(2) ?? "5") ?? 5
     let out = args.get(3) ?? "demo.png"
 
     let started = std.perf.now_ns()
-    let a = App.open()
+    let a = App.open(look)
     std.sys.Stdio.eprintln("open ${ms(std.perf.now_ns() - started)}")
     let searching = args.contains("search")
     let pad: f64 = if look.style is .Thumbnails { 28.0 } else { 18.0 }
@@ -231,21 +291,23 @@ priv fn demo_run(args: Vec<str>) needs { Native, Draw, std.sys.Stdio } {
     spend(mut a, 0.2)
 
     if args.contains("bench") {
-        for round in 0..200 {
+        let rounds: u64 = if args.contains("long") { 3000 } else { 200 }
+        let pause = if args.contains("long") { 0.001 } else { 0.02 }
+        for round in 0..rounds {
             let next = scene.clone()
             let t0 = std.perf.now_ns()
             a.show(move next)
             let t1 = std.perf.now_ns()
             let _ = a.next(0.0)
             let t2 = std.perf.now_ns()
-            spend(mut a, 0.02)
+            spend(mut a, pause)
             let t3 = std.perf.now_ns()
             a.select(.Some(0))
             let t4 = std.perf.now_ns()
             a.hide(false)
             let t5 = std.perf.now_ns()
-            spend(mut a, 0.02)
-            if round < 3 || round % 50 == 49 {
+            spend(mut a, pause)
+            if round < 3 || round % (rounds / 6) == 0 {
                 std.sys.Stdio.eprintln("round $round: show ${ms(t1 - t0)}, then idle work ${ms(t2 - t1)}, select ${ms(t4 - t3)}, hide ${ms(t5 - t4)}, peak ${resident_kb()} KB")
             }
         }
@@ -253,8 +315,17 @@ priv fn demo_run(args: Vec<str>) needs { Native, Draw, std.sys.Stdio } {
     }
 
     a.show(scene.clone())
+    if args.contains("quick") {
+        // Is it really on screen when `show` returns? The second show, as every later one, and no pause.
+        spend(mut a, 0.2)
+        a.hide(false)
+        spend(mut a, 0.2)
+        a.show(scene.clone())
+        save([a.window, behind], Box4 { x: 110.0, y: 90.0, w: around.w, h: around.h }, out)
+        return
+    }
     if args.contains("menu") { a.set_menu_icon(.Some(.Filled)) }
-    if args.contains("permissions") { a.show_permissions(false, false) }
+    if args.contains("permissions") { a.show_permissions(Granted { accessibility: false, screen_recording: args.contains("granted") }) }
     if args.contains("preview") {
         let i = fake_window(900, 560, 1)
         a.show_preview(Image { raw: i.raw }, model.Rect { x: 130.0, y: 110.0, w: 900.0, h: 560.0 }, true)
@@ -277,6 +348,12 @@ priv fn demo_run(args: Vec<str>) needs { Native, Draw, std.sys.Stdio } {
             if changed_text(mut a) is .Some(e) { std.sys.Stdio.eprintln("$e") }
         }
     }
+    if args.contains("drop") {
+        let info = Kit.new(drag_class())
+        let _ = Draw.send_drag(a.canvas, info)
+        let _ = Draw.send_drop(a.canvas, info)
+    }
+    if args.contains("mouse") { real_mouse(mut a) }
     wake(42)
     a.after(0.1, 7)
     spend(mut a, 0.5)
@@ -285,9 +362,28 @@ priv fn demo_run(args: Vec<str>) needs { Native, Draw, std.sys.Stdio } {
     shots.push(a.window)
     if a.preview_on { shots.push(a.preview) }
     shots.push(behind)
+    if a.permissions is .Some(p) {
+        let r = Kit.frame(p)
+        save([p], to_appkit(model.Rect { x: r.x, y: r.y, w: r.w, h: r.h }), "$out.window.png")
+    }
+    if a.status_item is .Some(i) {
+        let r = Kit.frame(Draw.window_of(Kit.item_button(i)))
+        std.sys.Stdio.eprintln("menu-bar item at ${r.x}, ${r.y}, ${r.w} x ${r.h}")
+        for k in [0i64, 2, 3, 5] { Draw.choose(Draw.menu(i), k) }
+        spend(mut a, 0.1)
+    }
+    if Kit.value_for(a.canvas, ns("accessibilityChildren")) is .Some(all) {
+        if Kit.value_for(all, ns("accessibilityLabel")) is .Some(labels) { std.sys.Stdio.eprintln(text_of(Kit.join(labels, ns(" | ")))) }
+    }
     save(shots, Box4 { x: 110.0, y: 90.0, w: around.w, h: around.h }, out)
     std.sys.Stdio.eprintln("active ${Kit.is_active(a.app)}, key ${Kit.is_key(a.window)}, visible ${Kit.is_visible(a.window)}")
     spend(mut a, 1.0)
+    a.hide(true)
+    spend(mut a, 0.05)
+    let fading = Draw.alpha(a.window)
+    a.show(scene.clone())
+    spend(mut a, 0.3)
+    std.sys.Stdio.eprintln("shown again at alpha $fading: now ${Draw.alpha(a.window)}, visible ${Kit.is_visible(a.window)}")
     a.hide(true)
     spend(mut a, 0.3)
     std.sys.Stdio.eprintln("after hide: visible ${Kit.is_visible(a.window)}")

@@ -66,17 +66,20 @@ priv fn make_menu(target: Obj) -> Obj needs { Kit } {
 priv const WIDTH: f64 = 460.0
 priv const ROW: f64 = 84.0
 
+/// What macOS lets AltTab do.
+@derive(Copy, Eq, Show)
+pub struct Granted { pub accessibility: bool, pub screen_recording: bool }
+
 /// Shows what AltTab may and may not do, with a button for each permission that is missing. Call again
 /// when one changes. Never activates this app; the user's click does.
-pub fn App.show_permissions(mut a: App, accessibility: bool, recording: bool) needs { Native } {
+pub fn App.show_permissions(mut a: App, granted: Granted) needs { Native } {
     objc.with_autorelease_pool() {
         let h = 74.0 + ROW * 2.0 + 20.0
         let view = Kit.autorelease(Kit.init_view(Kit.alloc(class(c"NSView")), Box4 { x: 0.0, y: 0.0, w: WIDTH, h }))
-        let title = put_text(view, "AltTab needs your permission", 17.0, 0.3, false, Box4 { x: 24.0, y: h - 40.0, w: WIDTH - 48.0, h: 24.0 })
-        let _ = title
-        let _ = put_text(view, "Turn these on in System Settings > Privacy & Security.", 12.0, 0.0, true, Box4 { x: 24.0, y: h - 62.0, w: WIDTH - 48.0, h: 18.0 })
-        permission_row(view, a.target, h - 74.0 - ROW, "accessibility", "Accessibility", "To focus, close and minimize windows, and to see the shortcut's keys. AltTab can't work without it.", accessibility, TAG_ACCESSIBILITY)
-        permission_row(view, a.target, h - 74.0 - ROW * 2.0, "rectangle.dashed.badge.record", "Screen Recording", "To show a picture of each window. Without it you see app icons.", recording, TAG_RECORDING)
+        put_text(view, "AltTab needs your permission", 17.0, 0.3, false, Box4 { x: 24.0, y: h - 40.0, w: WIDTH - 48.0, h: 24.0 })
+        put_text(view, "Turn these on in System Settings > Privacy & Security.", 12.0, 0.0, true, Box4 { x: 24.0, y: h - 62.0, w: WIDTH - 48.0, h: 18.0 })
+        permission_row(view, a.target, h - 74.0 - ROW, "accessibility", "Accessibility", "To focus, close and minimize windows, and to see the shortcut's keys. AltTab can't work without it.", granted.accessibility, TAG_ACCESSIBILITY)
+        permission_row(view, a.target, h - 74.0 - ROW * 2.0, "rectangle.dashed.badge.record", "Screen Recording", "To show a picture of each window. Without it you see app icons.", granted.screen_recording, TAG_RECORDING)
 
         let window = match a.permissions {
             .Some(w) => w
@@ -106,14 +109,13 @@ pub fn App.hide_permissions(a: App) needs { Native } {
     }
 }
 
-priv fn put_text(view: Obj, text: str, size: f64, weight: f64, faint: bool, at: Box4) -> Obj needs { Kit } {
+priv fn put_text(view: Obj, text: str, size: f64, weight: f64, faint: bool, at: Box4) needs { Kit } {
     let l = Kit.new_paragraph(class(c"NSTextField"), ns(text))
     Kit.set_font(l, font(size, weight))
     let colors = class(c"NSColor")
     Kit.set_text_color(l, if faint { Kit.secondary_color(colors) } else { Kit.label_color(colors) })
     Kit.set_frame(l, at)
     Kit.add_subview(view, l)
-    l
 }
 
 priv fn permission_row(view: Obj, target: Obj, y: f64, symbol: str, name: str, why: str, granted: bool, tag: i64) needs { Kit } {
@@ -123,10 +125,10 @@ priv fn permission_row(view: Obj, target: Obj, y: f64, symbol: str, name: str, w
         Kit.set_frame(v, Box4 { x: 22.0, y: y + 26.0, w: 36.0, h: 36.0 })
         Kit.add_subview(view, v)
     }
-    let _ = put_text(view, name, 13.0, 0.3, false, Box4 { x: 70.0, y: y + 52.0, w: 230.0, h: 18.0 })
-    let _ = put_text(view, why, 11.0, 0.0, true, Box4 { x: 70.0, y: y + 4.0, w: 240.0, h: 46.0 })
+    put_text(view, name, 13.0, 0.3, false, Box4 { x: 70.0, y: y + 52.0, w: 230.0, h: 18.0 })
+    put_text(view, why, 11.0, 0.0, true, Box4 { x: 70.0, y: y + 4.0, w: 240.0, h: 46.0 })
     if granted {
-        let _ = put_text(view, "Allowed ✓", 12.0, 0.23, true, Box4 { x: WIDTH - 130.0, y: y + 34.0, w: 106.0, h: 18.0 })
+        put_text(view, "Allowed ✓", 12.0, 0.23, true, Box4 { x: WIDTH - 130.0, y: y + 34.0, w: 106.0, h: 18.0 })
     } else {
         let b = Kit.new_button(class(c"NSButton"), ns("Grant…"), target, Kit.selector(c"pick:"))
         Kit.set_tag(b, tag)

@@ -43,7 +43,7 @@ priv fn is_dark(theme: prefs.Theme) -> bool needs { Kit } {
 
 priv fn paint_for(look: Look) -> Paint needs { Kit } {
     let dark = is_dark(look.theme)
-    let contrast = Kit.increase_contrast(Kit.shared_workspace(class(c"NSWorkspace")))
+    let contrast = look.high_contrast || Kit.increase_contrast(Kit.shared_workspace(class(c"NSWorkspace")))
     let base = if dark { 1.0 } else { 0.0 }
     let alpha = if contrast { 1.0 } else if dark { 0.85 } else { 0.8 }
     Paint {
@@ -137,8 +137,8 @@ priv fn Symbols.get(mut s: Symbols, name: str, size: f64, weight: f64, color: Ob
     let config = class(c"NSImageSymbolConfiguration")
     let look = Kit.symbol_and(Kit.symbol_size(config, size, weight), Kit.symbol_colors(config, Kit.array_of(class(c"NSArray"), color)))
     let image = Kit.symbol_with(plain, look)
-    let size = Kit.size(image)
-    let made = (Kit.retain(Kit.layer_contents(image, scale)), size.w, size.h)
+    let drawn = Kit.size(image)
+    let made = (Kit.retain(Kit.layer_contents(image, scale)), drawn.w, drawn.h)
     s.cache.insert(key, made)
     .Some(made)
 }
@@ -295,6 +295,7 @@ priv fn empty_cell(mut c: Cell) needs { Kit } {
 }
 
 /// One of the window buttons: a disk with a symbol on it.
+@derive(Copy)
 priv struct Button { disk: Obj, symbol: Obj }
 
 priv fn new_button_layer(grid: Obj) -> Button needs { Kit } {

@@ -5,13 +5,14 @@ Package {
     name: "panel"
     version: "0.1.0"
     entry: "panel.demo.main"
-    caps: [.Stdio, .Env, .Clock]
+    caps: [.Stdio, .Env]
     deps: [
         Dep { name: "model" }
         Dep { name: "prefs" }
         Dep { name: "objc", source: .Blood, allow_ffi: true }
     ]
     ffi: Ffi {
+        // Some two hundred AppKit selectors, all declared in `appkit.blood` (the demo's in `demo.blood`).
         symbols: ["*"]
         macos: Link { frameworks: ["AppKit", "QuartzCore", "CoreGraphics"] }
     }

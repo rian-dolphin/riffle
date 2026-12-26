@@ -65,6 +65,8 @@ pub struct Look {
     pub theme: prefs.Theme = .System
     pub truncation: prefs.TitleTruncation = .End
     pub right_to_left: bool = false
+    /// Solid background and stronger outlines. On anyway when macOS is set to increase contrast.
+    pub high_contrast: bool = false
     pub corner: f64 = 43.0
     pub cell_corner: f64 = 18.0
     /// From a tile's edge to what it holds.
@@ -129,7 +131,7 @@ priv fn status_count(t: Tile) -> u64 {
 }
 
 /// Where a tile's parts go, relative to the tile.
-@derive(Copy, Eq, Show)
+@derive(Eq, Show)
 priv struct Parts {
     /// What selection and hover outline.
     box: model.Rect
