@@ -1,0 +1,320 @@
+/// Writing the config file, and changing it without disturbing what the user wrote.
+namespace prefs
+
+/// One `key = value` line.
+priv struct Field {
+    key: str
+    /// A TOML literal.
+    value: str
+    note: str = ""
+}
+
+priv fn bool_field(key: str, v: bool) -> Field {
+    Field { key: key.clone(), value: if v { "true" } else { "false" } }
+}
+
+priv fn str_field(key: str, v: str) -> Field {
+    Field { key: key.clone(), value: toml.format_toml_string(v) }
+}
+
+priv fn enum_field<T: std.Copy>(key: str, v: T, all: Vec<T>, name: fn(T) -> str) -> Field {
+    let choices: Vec<str> = []
+    for c in all { choices.push(name(c)) }
+    Field {
+        key: key.clone(),
+        value: toml.format_toml_string(name(v)),
+        note: std.text.join(choices, " | "),
+    }
+}
+
+priv fn general_fields(g: General) -> Vec<Field> {
+    [
+        bool_field("start_at_login", g.start_at_login),
+        bool_field("menubar_icon_shown", g.menubar_icon_shown),
+        enum_field("menubar_icon", g.menubar_icon, MenubarIcon.all(), MenubarIcon.name),
+        bool_field("capture_windows_in_background", g.capture_windows_in_background),
+    ]
+}
+
+priv fn controls_fields(c: Controls) -> Vec<Field> {
+    [
+        enum_field("on_release", c.on_release, OnRelease.all(), OnRelease.name),
+        str_field("focus_window", c.focus_window),
+        str_field("previous_window", c.previous_window),
+        str_field("cancel", c.cancel),
+        str_field("close_window", c.close_window),
+        str_field("minimize_window", c.minimize_window),
+        str_field("fullscreen_window", c.fullscreen_window),
+        str_field("quit_app", c.quit_app),
+        str_field("hide_app", c.hide_app),
+        str_field("search", c.search),
+        bool_field("show_search_hint", c.show_search_hint),
+        bool_field("arrow_keys", c.arrow_keys),
+        bool_field("vim_keys", c.vim_keys),
+        bool_field("mouse_hover", c.mouse_hover),
+        enum_field("cursor_follow_focus", c.cursor_follow_focus, CursorFollowFocus.all(), CursorFollowFocus.name),
+        bool_field("haptic_feedback", c.haptic_feedback),
+    ]
+}
+
+priv fn appearance_fields(a: Appearance) -> Vec<Field> {
+    let delay = a.window_display_delay_ms
+    [
+        enum_field("style", a.style, Style.all(), Style.name),
+        enum_field("size", a.size, Size.all(), Size.name),
+        enum_field("theme", a.theme, Theme.all(), Theme.name),
+        enum_field("show_on_screen", a.show_on_screen, ShowOnScreen.all(), ShowOnScreen.name),
+        enum_field("title_truncation", a.title_truncation, TitleTruncation.all(), TitleTruncation.name),
+        enum_field("show_titles", a.show_titles, ShowTitles.all(), ShowTitles.name),
+        Field { key: "window_display_delay_ms", value: "$delay", note: "0 to $MAX_DISPLAY_DELAY_MS" },
+        bool_field("preview_selected_window", a.preview_selected_window),
+        bool_field("preview_fade_in", a.preview_fade_in),
+        bool_field("fade_out_animation", a.fade_out_animation),
+        bool_field("hide_colored_circles", a.hide_colored_circles),
+        bool_field("hide_space_numbers", a.hide_space_numbers),
+        bool_field("hide_status_icons", a.hide_status_icons),
+    ]
+}
+
+priv fn shortcut_fields(s: Shortcut) -> Vec<Field> {
+    let out: Vec<Field> = [
+        str_field("hold", s.hold),
+        str_field("next", s.next),
+        enum_field("apps", s.apps, AppsToShow.all(), AppsToShow.name),
+        enum_field("spaces", s.spaces, SpacesToShow.all(), SpacesToShow.name),
+        enum_field("screens", s.screens, ScreensToShow.all(), ScreensToShow.name),
+        enum_field("minimized", s.minimized, ShowHow.all(), ShowHow.name),
+        enum_field("hidden", s.hidden, ShowHow.all(), ShowHow.name),
+        enum_field("fullscreen", s.fullscreen, ShowHow.all(), ShowHow.name),
+        enum_field("windowless", s.windowless, ShowHow.all(), ShowHow.name),
+        enum_field("order", s.order, WindowOrder.all(), WindowOrder.name),
+        enum_field("group_apps", s.group_apps, GroupApps.all(), GroupApps.name),
+        enum_field("group_tabs", s.group_tabs, GroupTabs.all(), GroupTabs.name),
+    ]
+    if s.style is .Some(v) { out.push(enum_field("style", v, Style.all(), Style.name)) }
+    if s.size is .Some(v) { out.push(enum_field("size", v, Size.all(), Size.name)) }
+    if s.theme is .Some(v) { out.push(enum_field("theme", v, Theme.all(), Theme.name)) }
+    if s.on_release is .Some(v) {
+        out.push(enum_field("on_release", v, OnRelease.all(), OnRelease.name))
+    }
+    if s.preview_selected_window is .Some(v) { out.push(bool_field("preview_selected_window", v)) }
+    out
+}
+
+priv fn gesture_fields(p: Prefs) -> Vec<Field> {
+    let out: Vec<Field> = [enum_field("trigger", p.gesture, Gesture.all(), Gesture.name)]
+    for f in shortcut_fields(p.gesture_shortcut) {
+        // The swipe has no keys, so they are only written if somebody set them.
+        if (f.key == "hold" || f.key == "next") && f.value == "\"\"" { continue }
+        out.push(f.clone())
+    }
+    out
+}
+
+priv fn exception_fields(x: Exception) -> Vec<Field> {
+    let out: Vec<Field> = [
+        str_field("bundle_id", x.bundle_id),
+        enum_field("hide", x.hide, HideWhen.all(), HideWhen.name),
+        enum_field("ignore", x.ignore, IgnoreWhen.all(), IgnoreWhen.name),
+    ]
+    if !x.titles.is_empty() {
+        let quoted: Vec<str> = []
+        for t in x.titles { quoted.push(toml.format_toml_string(t)) }
+        let list = std.text.join(quoted, ", ")
+        out.push(Field { key: "titles", value: "[$list]" })
+    }
+    out
+}
+
+priv fn push_fields(mut out: str, fields: Vec<Field>, notes: bool) {
+    for f in fields {
+        out.push(f.key)
+        out.push(" = ")
+        out.push(f.value)
+        if notes && !f.note.is_empty() {
+            out.push("  # ")
+            out.push(f.note)
+        }
+        out.push("\n")
+    }
+}
+
+priv fn push_shortcuts(mut out: str, list: Vec<Shortcut>) {
+    for i in 0..list.len() {
+        out.push("\n[[shortcuts]]\n")
+        push_fields(mut out, shortcut_fields(list[i]), i == 0)
+    }
+}
+
+priv fn push_exceptions(mut out: str, list: Vec<Exception>, from: u64) {
+    for i in from..list.len() {
+        out.push("\n[[exceptions]]\n")
+        push_fields(mut out, exception_fields(list[i]), i == 0)
+    }
+}
+
+/// The whole config file for `p`, with comments. `parse` reads it back as `p`, provided `p` keeps
+/// the limits its fields document.
+pub fn to_toml(p: Prefs) -> str {
+    let out = "# alttab settings. Saved changes apply at once. A missing key takes its default.\n"
+    out.push("# Shortcuts are written like \"alt+tab\" or \"shift\"; \"\" leaves one unbound.\n")
+    if p.exceptions.is_empty() { out.push("\nexceptions = []\n") }
+    out.push("\n[general]\n")
+    push_fields(mut out, general_fields(p.general), true)
+    out.push("\n# While the switcher is open.\n[controls]\n")
+    push_fields(mut out, controls_fields(p.controls), true)
+    out.push("\n[appearance]\n")
+    push_fields(mut out, appearance_fields(p.appearance), true)
+    out.push("\n# The trackpad swipe, and what it lists.\n[gesture]\n")
+    push_fields(mut out, gesture_fields(p), true)
+    out.push("\n# Up to 9. `hold` is kept down while `next` cycles. A shortcut may also set style, size,\n")
+    out.push("# theme, on_release or preview_selected_window to differ from the settings above.\n")
+    push_shortcuts(mut out, p.shortcuts)
+    out.push("\n# Apps to leave out, or in which to leave the shortcuts alone. `bundle_id` matches by prefix.\n")
+    push_exceptions(mut out, p.exceptions, 0)
+    out
+}
+
+/// `text` changed so that it reads as `p`: only keys whose value differs are touched, and comments
+/// and ordering stay. Lines `parse` could not read at all end up commented out.
+pub fn update_toml(text: str, p: Prefs) -> str {
+    let (old, _) = parse(text)
+    let base = load(text).text.clone()
+    if old == p { return base }
+    let edited = try { edit_toml(base, old, p)? } catch { toml.EditError.Parse { .. } => to_toml(p), toml.EditError.NotFound { .. } => to_toml(p), toml.EditError.Conflict { .. } => to_toml(p) }
+    let (check, _) = parse(edited)
+    // A layout the edits can't express (dotted or inline tables in odd places) is rewritten.
+    if check == p { edited } else { to_toml(p) }
+}
+
+/// Adds the edits that turn the `old` lines of the table at `path` into the `new` ones.
+priv fn diff(mut ops: Vec<toml.EditOp>, path: str, old: Vec<Field>, new: Vec<Field>) {
+    for f in new {
+        let same = false
+        for o in old {
+            if o.key == f.key && o.value == f.value { same = true }
+        }
+        if !same {
+            let key = f.key.clone()
+            ops.push(.Set { path: "$path.$key", raw_value: f.value.clone(), as_string: false })
+        }
+    }
+    for o in old {
+        let kept = false
+        for f in new {
+            if o.key == f.key { kept = true }
+        }
+        if !kept {
+            let key = o.key.clone()
+            ops.push(.Del { path: "$path.$key", if_exists: true })
+        }
+    }
+}
+
+/// How many `[[name]]` blocks `text` has.
+priv fn blocks(text: str, name: str) -> u64 {
+    let lines = key_lines(text)
+    let header = "[[$name]]"
+    let rows = text.split("\n")
+    loop (i: u64 = 0) {
+        if !lines.contains("$name.$i") { break i }
+        let at = lines.lookup("$name.$i") ?? 1
+        if at == 0 || at > rows.len() || !rows[at - 1].trim().starts_with(header) { break i }
+        continue(i + 1)
+    }
+}
+
+priv fn has_key(text: str, name: str) -> bool {
+    load(text).root is .Table(entries) && has_entry(entries, name)
+}
+
+priv fn has_entry(entries: Vec<toml.Entry>, name: str) -> bool {
+    for e in entries {
+        if e.key == name { return true }
+    }
+    false
+}
+
+priv fn edit_toml(base: str, old: Prefs, p: Prefs) -> str fails { toml.EditError } {
+    let ops: Vec<toml.EditOp> = []
+    diff(mut ops, "general", general_fields(old.general), general_fields(p.general))
+    diff(mut ops, "controls", controls_fields(old.controls), controls_fields(p.controls))
+    diff(mut ops, "appearance", appearance_fields(old.appearance), appearance_fields(p.appearance))
+    diff(mut ops, "gesture", gesture_fields(old), gesture_fields(p))
+    let text = toml.edit(base, ops.view_of())?
+    if old.shortcuts != p.shortcuts {
+        text = edit_shortcuts(text, old.shortcuts, p.shortcuts)?
+    }
+    if old.exceptions != p.exceptions {
+        text = edit_exceptions(text, old.exceptions, p.exceptions)?
+    }
+    text
+}
+
+priv fn edit_shortcuts(base: str, old: Vec<Shortcut>, new: Vec<Shortcut>) -> str fails { toml.EditError } {
+    let count = blocks(base, "shortcuts")
+    let text = base.clone()
+    if count != old.len() {
+        // Defaults in force, or a spelling without one block per entry: write the list out.
+        if has_key(text, "shortcuts") { text = toml.delete_path(text, "shortcuts")? }
+        push_shortcuts(mut text, new)
+        return text
+    }
+    let ops: Vec<toml.EditOp> = []
+    for k in new.len()..old.len() {
+        let i = old.len() - 1 - (k - new.len())
+        ops.push(.Del { path: "shortcuts[$i]", if_exists: false })
+    }
+    for i in 0..new.len() {
+        if i < old.len() {
+            diff(mut ops, "shortcuts[$i]", shortcut_fields(old[i]), shortcut_fields(new[i]))
+        }
+    }
+    text = toml.edit(text, ops.view_of())?
+    for i in old.len()..new.len() {
+        text.push("\n[[shortcuts]]\n")
+        push_fields(mut text, shortcut_fields(new[i]), false)
+    }
+    text
+}
+
+/// Entries are matched by bundle id so their comments stay with them.
+priv fn edit_exceptions(base: str, old: Vec<Exception>, new: Vec<Exception>) -> str fails { toml.EditError } {
+    let count = blocks(base, "exceptions")
+    let text = base.clone()
+    // `kept[k]` is the old index of the new entry `k`; the entries after those are appended.
+    let kept: Vec<u64> = []
+    if count == old.len() {
+        let next: u64 = 0
+        for x in new {
+            let found = old.len()
+            for i in next..old.len() {
+                if old[i].bundle_id == x.bundle_id {
+                    found = i
+                    break
+                }
+            }
+            if found == old.len() { break }
+            kept.push(found)
+            next = found + 1
+        }
+    }
+    let inline = count != old.len() || old.is_empty()
+    if (inline || new.is_empty()) && has_key(text, "exceptions") {
+        text = toml.delete_path(text, "exceptions")?
+        kept.clear()
+    } else if !inline {
+        let ops: Vec<toml.EditOp> = []
+        for k in 0..old.len() {
+            let i = old.len() - 1 - k
+            if !kept.contains(i) { ops.push(.Del { path: "exceptions[$i]", if_exists: false }) }
+        }
+        for i in 0..kept.len() {
+            diff(mut ops, "exceptions[$i]", exception_fields(old[kept[i]]), exception_fields(new[i]))
+        }
+        text = toml.edit(text, ops.view_of())?
+    }
+    if new.is_empty() { return toml.set_value(text, "exceptions", "[]")? }
+    push_exceptions(mut text, new, kept.len())
+    text
+}

@@ -1,0 +1,200 @@
+/// The spelling of each choice in the config file, and the choices in the order a menu lists them.
+namespace prefs
+
+pub fn OnRelease.name(v: OnRelease) -> str {
+    match v {
+        .Focus => "focus",
+        .Nothing => "nothing",
+        .Search => "search",
+    }
+}
+
+pub fn OnRelease.all() -> Vec<OnRelease> { [.Focus, .Nothing, .Search] }
+
+pub fn AppsToShow.name(v: AppsToShow) -> str {
+    match v {
+        .All => "all",
+        .Active => "active",
+        .NonActive => "non_active",
+        .UnderCursor => "under_cursor",
+        .AppUnderCursor => "app_under_cursor",
+    }
+}
+
+pub fn AppsToShow.all() -> Vec<AppsToShow> { [.All, .Active, .NonActive, .UnderCursor, .AppUnderCursor] }
+
+pub fn SpacesToShow.name(v: SpacesToShow) -> str {
+    match v {
+        .All => "all",
+        .Visible => "visible",
+        .NonVisible => "non_visible",
+    }
+}
+
+pub fn SpacesToShow.all() -> Vec<SpacesToShow> { [.All, .Visible, .NonVisible] }
+
+pub fn ScreensToShow.name(v: ScreensToShow) -> str {
+    match v {
+        .All => "all",
+        .ShowingSwitcher => "showing_switcher",
+    }
+}
+
+pub fn ScreensToShow.all() -> Vec<ScreensToShow> { [.All, .ShowingSwitcher] }
+
+pub fn ShowHow.name(v: ShowHow) -> str {
+    match v {
+        .Show => "show",
+        .Hide => "hide",
+        .ShowAtEnd => "show_at_end",
+    }
+}
+
+pub fn ShowHow.all() -> Vec<ShowHow> { [.Show, .Hide, .ShowAtEnd] }
+
+pub fn WindowOrder.name(v: WindowOrder) -> str {
+    match v {
+        .RecentlyFocused => "recently_focused",
+        .RecentlyCreated => "recently_created",
+        .Alphabetical => "alphabetical",
+        .Space => "space",
+    }
+}
+
+pub fn WindowOrder.all() -> Vec<WindowOrder> { [.RecentlyFocused, .RecentlyCreated, .Alphabetical, .Space] }
+
+pub fn GroupApps.name(v: GroupApps) -> str {
+    match v {
+        .MainWindow => "main_window",
+        .AllWindows => "all_windows",
+    }
+}
+
+pub fn GroupApps.all() -> Vec<GroupApps> { [.MainWindow, .AllWindows] }
+
+pub fn GroupTabs.name(v: GroupTabs) -> str {
+    match v {
+        .SingleWindow => "single_window",
+        .SeparateWindows => "separate_windows",
+    }
+}
+
+pub fn GroupTabs.all() -> Vec<GroupTabs> { [.SingleWindow, .SeparateWindows] }
+
+pub fn Style.name(v: Style) -> str {
+    match v {
+        .Thumbnails => "thumbnails",
+        .AppIcons => "app_icons",
+        .Titles => "titles",
+    }
+}
+
+pub fn Style.all() -> Vec<Style> { [.Thumbnails, .AppIcons, .Titles] }
+
+pub fn Size.name(v: Size) -> str {
+    match v {
+        .Small => "small",
+        .Medium => "medium",
+        .Large => "large",
+        .Auto => "auto",
+    }
+}
+
+pub fn Size.all() -> Vec<Size> { [.Small, .Medium, .Large, .Auto] }
+
+pub fn Theme.name(v: Theme) -> str {
+    match v {
+        .Light => "light",
+        .Dark => "dark",
+        .System => "system",
+    }
+}
+
+pub fn Theme.all() -> Vec<Theme> { [.Light, .Dark, .System] }
+
+pub fn ShowOnScreen.name(v: ShowOnScreen) -> str {
+    match v {
+        .Active => "active",
+        .IncludingMouse => "including_mouse",
+        .IncludingMenubar => "including_menubar",
+    }
+}
+
+pub fn ShowOnScreen.all() -> Vec<ShowOnScreen> { [.Active, .IncludingMouse, .IncludingMenubar] }
+
+pub fn TitleTruncation.name(v: TitleTruncation) -> str {
+    match v {
+        .Start => "start",
+        .Middle => "middle",
+        .End => "end",
+    }
+}
+
+pub fn TitleTruncation.all() -> Vec<TitleTruncation> { [.Start, .Middle, .End] }
+
+pub fn ShowTitles.name(v: ShowTitles) -> str {
+    match v {
+        .WindowTitle => "window_title",
+        .AppName => "app_name",
+        .AppNameAndWindowTitle => "app_name_and_window_title",
+    }
+}
+
+pub fn ShowTitles.all() -> Vec<ShowTitles> { [.WindowTitle, .AppName, .AppNameAndWindowTitle] }
+
+pub fn CursorFollowFocus.name(v: CursorFollowFocus) -> str {
+    match v {
+        .Never => "never",
+        .Always => "always",
+        .DifferentScreen => "different_screen",
+    }
+}
+
+pub fn CursorFollowFocus.all() -> Vec<CursorFollowFocus> { [.Never, .Always, .DifferentScreen] }
+
+pub fn MenubarIcon.name(v: MenubarIcon) -> str {
+    match v {
+        .Outlined => "outlined",
+        .Filled => "filled",
+        .Colored => "colored",
+        .LegacyOutlined => "legacy_outlined",
+        .LegacyFilled => "legacy_filled",
+        .LegacyColored => "legacy_colored",
+    }
+}
+
+pub fn MenubarIcon.all() -> Vec<MenubarIcon> { [.Outlined, .Filled, .Colored, .LegacyOutlined, .LegacyFilled, .LegacyColored] }
+
+pub fn Gesture.name(v: Gesture) -> str {
+    match v {
+        .Disabled => "disabled",
+        .ThreeFingerHorizontal => "three_finger_horizontal",
+        .ThreeFingerVertical => "three_finger_vertical",
+        .FourFingerHorizontal => "four_finger_horizontal",
+        .FourFingerVertical => "four_finger_vertical",
+    }
+}
+
+pub fn Gesture.all() -> Vec<Gesture> { [.Disabled, .ThreeFingerHorizontal, .ThreeFingerVertical, .FourFingerHorizontal, .FourFingerVertical] }
+
+pub fn HideWhen.name(v: HideWhen) -> str {
+    match v {
+        .Never => "never",
+        .Always => "always",
+        .NoOpenWindow => "no_open_window",
+        .TitleContains => "title_contains",
+        .TitleDoesNotContain => "title_does_not_contain",
+    }
+}
+
+pub fn HideWhen.all() -> Vec<HideWhen> { [.Never, .Always, .NoOpenWindow, .TitleContains, .TitleDoesNotContain] }
+
+pub fn IgnoreWhen.name(v: IgnoreWhen) -> str {
+    match v {
+        .Never => "never",
+        .Always => "always",
+        .Fullscreen => "fullscreen",
+    }
+}
+
+pub fn IgnoreWhen.all() -> Vec<IgnoreWhen> { [.Never, .Always, .Fullscreen] }

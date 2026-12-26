@@ -1,0 +1,281 @@
+namespace prefs
+
+/// A part of the file that was ignored; everything else still applies.
+@derive(Eq, Show)
+pub struct Warning {
+    /// 1-based line in the text, `0` when there is no one line.
+    pub line: u64
+    pub message: str
+}
+
+/// Reads a config file. A missing key takes its default. Anything unusable is reported and takes its
+/// default too; no problem discards the rest of the file.
+pub fn parse(text: str) -> (Prefs, Vec<Warning>) {
+    let doc = load(text)
+    let warnings = doc.warnings.clone()
+    let p = Prefs.new()
+    if doc.root is .Table(entries) {
+        for e in entries {
+            let path = e.key.clone()
+            match path.clone() {
+                "general" => read_section(e.value, path, doc.lines, mut warnings, mut p, 0),
+                "controls" => read_section(e.value, path, doc.lines, mut warnings, mut p, 1),
+                "appearance" => read_section(e.value, path, doc.lines, mut warnings, mut p, 2),
+                "gesture" => read_section(e.value, path, doc.lines, mut warnings, mut p, 3),
+                "shortcuts" => read_shortcuts(e.value, doc.lines, mut warnings, mut p),
+                "exceptions" => read_exceptions(e.value, doc.lines, mut warnings, mut p),
+                _ => warn(mut warnings, doc.lines, path, "unknown key"),
+            }
+        }
+    }
+    (p, warnings)
+}
+
+priv fn warn(mut warnings: Vec<Warning>, lines: Map<str, u64>, path: str, what: str) {
+    warnings.push(Warning { line: line_of(lines, path), message: "$path: $what" })
+}
+
+/// The line of `path`, or of the closest enclosing path the file spells out.
+priv fn line_of(lines: Map<str, u64>, path: str) -> u64 {
+    let p = path.clone()
+    loop {
+        if lines.lookup(p) is .Some(n) { return n }
+        let bytes: [u8] = p
+        let cut: u64 = 0
+        for i in 0..bytes.len {
+            if bytes[i] == '.' { cut = i }
+        }
+        if cut == 0 { return 0 }
+        let head: view str = p[0..cut]
+        p = head.to_owned()
+    }
+}
+
+priv fn read_section(value: toml.Value, name: str, lines: Map<str, u64>, mut warnings: Vec<Warning>, mut p: Prefs, section: u8) {
+    let .Table(entries) = value else {
+        warn(mut warnings, lines, name, "expected a table")
+        return
+    }
+    for e in entries {
+        let key = e.key.clone()
+        let problem = if section == 0 {
+            read_general(key, e.value, mut p.general)
+        } else if section == 1 {
+            read_controls(key, e.value, mut p.controls)
+        } else if section == 2 {
+            read_appearance(key, e.value, mut p.appearance)
+        } else if key == "trigger" {
+            read_enum(e.value, Gesture.all(), Gesture.name, mut p.gesture)
+        } else {
+            read_shortcut(key, e.value, mut p.gesture_shortcut)
+        }
+        if !problem.is_empty() { warn(mut warnings, lines, "$name.$key", problem) }
+    }
+}
+
+priv fn read_shortcuts(value: toml.Value, lines: Map<str, u64>, mut warnings: Vec<Warning>, mut p: Prefs) {
+    let .Array(items) = value else {
+        warn(mut warnings, lines, "shortcuts", "expected [[shortcuts]] tables")
+        return
+    }
+    let list: Vec<Shortcut> = []
+    for i in 0..items.len() {
+        let at = "shortcuts.$i"
+        if list.len() == MAX_SHORTCUTS {
+            warn(mut warnings, lines, at, "only $MAX_SHORTCUTS shortcuts are allowed")
+            break
+        }
+        let s = Shortcut.at(list.len())
+        if items[i] is .Table(entries) {
+            for e in entries {
+                let key = e.key.clone()
+                let problem = read_shortcut(key, e.value, mut s)
+                if !problem.is_empty() { warn(mut warnings, lines, "$at.$key", problem) }
+            }
+            list.push(s)
+        } else {
+            warn(mut warnings, lines, at, "expected a table")
+        }
+    }
+    if list.is_empty() {
+        warn(mut warnings, lines, "shortcuts", "at least one shortcut is needed")
+    } else {
+        p.shortcuts = list
+    }
+}
+
+priv fn read_exceptions(value: toml.Value, lines: Map<str, u64>, mut warnings: Vec<Warning>, mut p: Prefs) {
+    let .Array(items) = value else {
+        warn(mut warnings, lines, "exceptions", "expected [[exceptions]] tables")
+        return
+    }
+    let list: Vec<Exception> = []
+    for i in 0..items.len() {
+        let at = "exceptions.$i"
+        let .Table(entries) = items[i] else {
+            warn(mut warnings, lines, at, "expected a table")
+            continue
+        }
+        let x = Exception { bundle_id: "" }
+        for e in entries {
+            let key = e.key.clone()
+            let problem = read_exception(key, e.value, mut x)
+            if !problem.is_empty() { warn(mut warnings, lines, "$at.$key", problem) }
+        }
+        if x.bundle_id.is_empty() {
+            warn(mut warnings, lines, at, "needs a bundle_id; entry ignored")
+        } else {
+            list.push(x)
+        }
+    }
+    p.exceptions = list
+}
+
+priv fn read_general(key: str, v: toml.Value, mut g: General) -> str {
+    match key.clone() {
+        "start_at_login" => read_bool(v, mut g.start_at_login),
+        "menubar_icon_shown" => read_bool(v, mut g.menubar_icon_shown),
+        "menubar_icon" => read_enum(v, MenubarIcon.all(), MenubarIcon.name, mut g.menubar_icon),
+        "capture_windows_in_background" => read_bool(v, mut g.capture_windows_in_background),
+        _ => "unknown key",
+    }
+}
+
+priv fn read_controls(key: str, v: toml.Value, mut c: Controls) -> str {
+    match key.clone() {
+        "on_release" => read_enum(v, OnRelease.all(), OnRelease.name, mut c.on_release),
+        "focus_window" => read_str(v, mut c.focus_window),
+        "previous_window" => read_str(v, mut c.previous_window),
+        "cancel" => read_str(v, mut c.cancel),
+        "close_window" => read_str(v, mut c.close_window),
+        "minimize_window" => read_str(v, mut c.minimize_window),
+        "fullscreen_window" => read_str(v, mut c.fullscreen_window),
+        "quit_app" => read_str(v, mut c.quit_app),
+        "hide_app" => read_str(v, mut c.hide_app),
+        "search" => read_str(v, mut c.search),
+        "show_search_hint" => read_bool(v, mut c.show_search_hint),
+        "arrow_keys" => read_bool(v, mut c.arrow_keys),
+        "vim_keys" => read_bool(v, mut c.vim_keys),
+        "mouse_hover" => read_bool(v, mut c.mouse_hover),
+        "cursor_follow_focus" => read_enum(v, CursorFollowFocus.all(), CursorFollowFocus.name, mut c.cursor_follow_focus),
+        "haptic_feedback" => read_bool(v, mut c.haptic_feedback),
+        _ => "unknown key",
+    }
+}
+
+priv fn read_appearance(key: str, v: toml.Value, mut a: Appearance) -> str {
+    match key.clone() {
+        "style" => read_enum(v, Style.all(), Style.name, mut a.style),
+        "size" => read_enum(v, Size.all(), Size.name, mut a.size),
+        "theme" => read_enum(v, Theme.all(), Theme.name, mut a.theme),
+        "show_on_screen" => read_enum(v, ShowOnScreen.all(), ShowOnScreen.name, mut a.show_on_screen),
+        "title_truncation" => read_enum(v, TitleTruncation.all(), TitleTruncation.name, mut a.title_truncation),
+        "show_titles" => read_enum(v, ShowTitles.all(), ShowTitles.name, mut a.show_titles),
+        "window_display_delay_ms" => read_delay(v, mut a.window_display_delay_ms),
+        "preview_selected_window" => read_bool(v, mut a.preview_selected_window),
+        "preview_fade_in" => read_bool(v, mut a.preview_fade_in),
+        "fade_out_animation" => read_bool(v, mut a.fade_out_animation),
+        "hide_colored_circles" => read_bool(v, mut a.hide_colored_circles),
+        "hide_space_numbers" => read_bool(v, mut a.hide_space_numbers),
+        "hide_status_icons" => read_bool(v, mut a.hide_status_icons),
+        _ => "unknown key",
+    }
+}
+
+priv fn read_shortcut(key: str, v: toml.Value, mut s: Shortcut) -> str {
+    match key.clone() {
+        "hold" => read_str(v, mut s.hold),
+        "next" => read_str(v, mut s.next),
+        "apps" => read_enum(v, AppsToShow.all(), AppsToShow.name, mut s.apps),
+        "spaces" => read_enum(v, SpacesToShow.all(), SpacesToShow.name, mut s.spaces),
+        "screens" => read_enum(v, ScreensToShow.all(), ScreensToShow.name, mut s.screens),
+        "minimized" => read_enum(v, ShowHow.all(), ShowHow.name, mut s.minimized),
+        "hidden" => read_enum(v, ShowHow.all(), ShowHow.name, mut s.hidden),
+        "fullscreen" => read_enum(v, ShowHow.all(), ShowHow.name, mut s.fullscreen),
+        "windowless" => read_enum(v, ShowHow.all(), ShowHow.name, mut s.windowless),
+        "order" => read_enum(v, WindowOrder.all(), WindowOrder.name, mut s.order),
+        "group_apps" => read_enum(v, GroupApps.all(), GroupApps.name, mut s.group_apps),
+        "group_tabs" => read_enum(v, GroupTabs.all(), GroupTabs.name, mut s.group_tabs),
+        "style" => read_override(v, Style.all(), Style.name, mut s.style),
+        "size" => read_override(v, Size.all(), Size.name, mut s.size),
+        "theme" => read_override(v, Theme.all(), Theme.name, mut s.theme),
+        "on_release" => read_override(v, OnRelease.all(), OnRelease.name, mut s.on_release),
+        "preview_selected_window" => {
+            if v is .Bool(b) {
+                s.preview_selected_window = .Some(b)
+                ""
+            } else {
+                "expected true or false"
+            }
+        },
+        _ => "unknown key",
+    }
+}
+
+priv fn read_exception(key: str, v: toml.Value, mut x: Exception) -> str {
+    match key.clone() {
+        "bundle_id" => read_str(v, mut x.bundle_id),
+        "hide" => read_enum(v, HideWhen.all(), HideWhen.name, mut x.hide),
+        "ignore" => read_enum(v, IgnoreWhen.all(), IgnoreWhen.name, mut x.ignore),
+        "titles" => {
+            let .Array(items) = v else { return "expected a list of strings" }
+            let titles: Vec<str> = []
+            for item in items {
+                let .Str(t) = item else { return "expected a list of strings" }
+                titles.push(t.clone())
+            }
+            x.titles = titles
+            ""
+        },
+        _ => "unknown key",
+    }
+}
+
+// Each reader returns what is wrong, or "" after storing the value.
+
+priv fn read_bool(v: toml.Value, mut out: bool) -> str {
+    let .Bool(b) = v else { return "expected true or false" }
+    out = b
+    ""
+}
+
+priv fn read_str(v: toml.Value, mut out: str) -> str {
+    let .Str(s) = v else { return "expected a string" }
+    out = s.clone()
+    ""
+}
+
+priv fn read_delay(v: toml.Value, mut out: u64) -> str {
+    let .Int(n) = v else { return "expected a whole number" }
+    if n < 0 || n.to_u64() > MAX_DISPLAY_DELAY_MS { return "out of range 0..=$MAX_DISPLAY_DELAY_MS" }
+    out = n.to_u64()
+    ""
+}
+
+priv fn read_enum<T: std.Copy>(v: toml.Value, all: Vec<T>, name: fn(T) -> str, mut out: T) -> str {
+    let choices: Vec<str> = []
+    for c in all {
+        let spelled = name(c)
+        if v is .Str(s) && s == spelled {
+            out = c.clone()
+            return ""
+        }
+        choices.push(spelled)
+    }
+    let list = std.text.join(choices, ", ")
+    "expected one of $list"
+}
+
+priv fn read_override<T: std.Copy>(v: toml.Value, all: Vec<T>, name: fn(T) -> str, mut out: Option<T>) -> str {
+    let choices: Vec<str> = []
+    for c in all {
+        let spelled = name(c)
+        if v is .Str(s) && s == spelled {
+            out = .Some(c.clone())
+            return ""
+        }
+        choices.push(spelled)
+    }
+    let list = std.text.join(choices, ", ")
+    "expected one of $list"
+}

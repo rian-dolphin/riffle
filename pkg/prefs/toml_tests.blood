@@ -1,0 +1,242 @@
+namespace prefs
+
+test "an empty file is the defaults" {
+    let (p, w) = parse("")
+    assert p == Prefs.new()
+    assert w.is_empty()
+}
+
+test "the written defaults read back" {
+    let (p, w) = parse(to_toml(Prefs.new()))
+    assert w == []
+    assert p == Prefs.new()
+}
+
+priv fn draw_of<T: std.Copy>(mut t: std.Tape, all: Vec<T>) -> T {
+    all[t.draw<u64>() % all.len()]
+}
+
+priv fn draw_bool(mut t: std.Tape) -> bool { t.draw<u64>() % 2 == 0 }
+
+priv fn draw_text(mut t: std.Tape) -> str {
+    let pieces: Vec<str> = ["a", "Z", " ", "\"", "\\", "#", "[", "]", "=", "\n", "\t", "é", "`", "'", "+", ".", "{"]
+    let out = ""
+    let n = t.draw<u64>() % 8
+    for _ in 0..n { out.push(pieces[t.draw<u64>() % pieces.len()]) }
+    out
+}
+
+priv fn draw_override<T: std.Copy>(mut t: std.Tape, all: Vec<T>) -> Option<T> {
+    if draw_bool(mut t) { .Some(draw_of(mut t, all)) } else { .None }
+}
+
+priv fn draw_shortcut(mut t: std.Tape) -> Shortcut {
+    Shortcut {
+        hold: draw_text(mut t),
+        next: draw_text(mut t),
+        apps: draw_of(mut t, AppsToShow.all()),
+        spaces: draw_of(mut t, SpacesToShow.all()),
+        screens: draw_of(mut t, ScreensToShow.all()),
+        minimized: draw_of(mut t, ShowHow.all()),
+        hidden: draw_of(mut t, ShowHow.all()),
+        fullscreen: draw_of(mut t, ShowHow.all()),
+        windowless: draw_of(mut t, ShowHow.all()),
+        order: draw_of(mut t, WindowOrder.all()),
+        group_apps: draw_of(mut t, GroupApps.all()),
+        group_tabs: draw_of(mut t, GroupTabs.all()),
+        style: draw_override(mut t, Style.all()),
+        size: draw_override(mut t, Size.all()),
+        theme: draw_override(mut t, Theme.all()),
+        on_release: draw_override(mut t, OnRelease.all()),
+        preview_selected_window: if draw_bool(mut t) { .Some(draw_bool(mut t)) } else { .None },
+    }
+}
+
+priv fn draw_exception(mut t: std.Tape) -> Exception {
+    let id = "com."
+    id.push(draw_text(mut t))
+    let titles: Vec<str> = []
+    let n = t.draw<u64>() % 3
+    for _ in 0..n { titles.push(draw_text(mut t)) }
+    Exception {
+        bundle_id: id,
+        hide: draw_of(mut t, HideWhen.all()),
+        ignore: draw_of(mut t, IgnoreWhen.all()),
+        titles,
+    }
+}
+
+/// Each section is left at its default half the time, so edits see unchanged parts too.
+priv fn draw_prefs(mut t: std.Tape) -> Prefs {
+    let p = Prefs.new()
+    if draw_bool(mut t) {
+        p.general = General {
+            start_at_login: draw_bool(mut t),
+            menubar_icon_shown: draw_bool(mut t),
+            menubar_icon: draw_of(mut t, MenubarIcon.all()),
+            capture_windows_in_background: draw_bool(mut t),
+        }
+    }
+    if draw_bool(mut t) {
+        p.controls = Controls {
+            on_release: draw_of(mut t, OnRelease.all()),
+            focus_window: draw_text(mut t),
+            previous_window: draw_text(mut t),
+            cancel: draw_text(mut t),
+            close_window: draw_text(mut t),
+            minimize_window: draw_text(mut t),
+            fullscreen_window: draw_text(mut t),
+            quit_app: draw_text(mut t),
+            hide_app: draw_text(mut t),
+            search: draw_text(mut t),
+            show_search_hint: draw_bool(mut t),
+            arrow_keys: draw_bool(mut t),
+            vim_keys: draw_bool(mut t),
+            mouse_hover: draw_bool(mut t),
+            cursor_follow_focus: draw_of(mut t, CursorFollowFocus.all()),
+            haptic_feedback: draw_bool(mut t),
+        }
+    }
+    if draw_bool(mut t) {
+        p.appearance = Appearance {
+            style: draw_of(mut t, Style.all()),
+            size: draw_of(mut t, Size.all()),
+            theme: draw_of(mut t, Theme.all()),
+            show_on_screen: draw_of(mut t, ShowOnScreen.all()),
+            title_truncation: draw_of(mut t, TitleTruncation.all()),
+            show_titles: draw_of(mut t, ShowTitles.all()),
+            window_display_delay_ms: t.draw<u64>() % (MAX_DISPLAY_DELAY_MS + 1),
+            preview_selected_window: draw_bool(mut t),
+            preview_fade_in: draw_bool(mut t),
+            fade_out_animation: draw_bool(mut t),
+            hide_colored_circles: draw_bool(mut t),
+            hide_space_numbers: draw_bool(mut t),
+            hide_status_icons: draw_bool(mut t),
+        }
+    }
+    if draw_bool(mut t) {
+        let list: Vec<Shortcut> = []
+        let n = 1 + t.draw<u64>() % MAX_SHORTCUTS
+        for _ in 0..n { list.push(draw_shortcut(mut t)) }
+        p.shortcuts = list
+    }
+    if draw_bool(mut t) {
+        p.gesture = draw_of(mut t, Gesture.all())
+        p.gesture_shortcut = draw_shortcut(mut t)
+    }
+    if draw_bool(mut t) {
+        let list: Vec<Exception> = []
+        let n = t.draw<u64>() % 4
+        for _ in 0..n { list.push(draw_exception(mut t)) }
+        // Keeping some defaults exercises matching entries by bundle id.
+        let defaults = default_exceptions()
+        for x in defaults {
+            if t.draw<u64>() % 3 == 0 { list.push(x.clone()) }
+        }
+        p.exceptions = list
+    }
+    p
+}
+
+test "any settings survive being written and read" {
+    verify.property(seed: 7, trials: 150) { mut t =>
+        let p = draw_prefs(mut t)
+        let (back, warnings) = parse(to_toml(p))
+        back == p && warnings.is_empty()
+    }
+}
+
+test "editing any file towards any settings reads back as them" {
+    verify.property(seed: 11, trials: 150) { mut t =>
+        let before = draw_prefs(mut t)
+        let after = draw_prefs(mut t)
+        let text = update_toml(to_toml(before), after)
+        let (back, warnings) = parse(text)
+        back == after && warnings.is_empty()
+    }
+}
+
+test "a bad value falls back without losing the rest" {
+    let (p, w) = parse("[appearance]\nstyle = \"huge\"\ntheme = \"dark\"\nwindow_display_delay_ms = -1\nnope = 1\n[controls]\nvim_keys = 3\nmouse_hover = true\n")
+    assert p.appearance.style == .Thumbnails && p.appearance.theme == .Dark
+    assert p.appearance.window_display_delay_ms == 100
+    assert p.controls.mouse_hover && !p.controls.vim_keys
+    assert w.len() == 4
+    assert w[0] == Warning { line: 2, message: "appearance.style: expected one of thumbnails, app_icons, titles" }
+    assert w[1].line == 4 && w[2] == Warning { line: 5, message: "appearance.nope: unknown key" }
+    assert w[3].line == 7
+}
+
+test "a syntax error costs only its own line" {
+    let (p, w) = parse("[appearance]\nstyle = titles\ntheme = \"dark\"\ntheme = \"light\"\nsize = \"small\"\n")
+    assert p.appearance.style == .Thumbnails && p.appearance.theme == .Dark
+    assert p.appearance.size == .Small
+    assert w.len() == 2 && w[0].line == 2 && w[1].line == 4
+}
+
+test "an unclosed list does not take the file with it" {
+    let (p, w) = parse("[[exceptions]]\nbundle_id = \"a\"\ntitles = [\"x\",\n\n[appearance]\ntheme = \"dark\"\n")
+    assert p.appearance.theme == .Dark
+    assert p.exceptions.len() == 1 && p.exceptions[0].bundle_id == "a"
+    assert !w.is_empty()
+}
+
+test "keys under a broken header are not applied to the table above" {
+    let (p, w) = parse("[general]\nstart_at_login = false\n[appearance\nstyle = \"titles\"\n[controls]\nvim_keys = true\n")
+    assert !p.general.start_at_login && p.controls.vim_keys
+    assert p.appearance.style == .Thumbnails
+    assert w.len() == 1
+}
+
+test "shortcuts take the defaults of their position" {
+    let (p, w) = parse("[[shortcuts]]\n[[shortcuts]]\nhold = \"cmd\"\n[[shortcuts]]\nnext = \"e\"\n")
+    assert w.is_empty()
+    assert p.shortcuts.len() == 3
+    assert p.shortcuts[1].hold == "cmd" && p.shortcuts[1].next == "`" && p.shortcuts[1].apps == .Active
+    assert p.shortcuts[2].apps == .NonActive
+}
+
+test "ten shortcuts are one too many, and none is too few" {
+    let text = ""
+    for _ in 0u64..10 { text.push("[[shortcuts]]\n") }
+    let (p, w) = parse(text)
+    assert p.shortcuts.len() == 9 && w.len() == 1 && w[0].line == 10
+    let (q, v) = parse("shortcuts = []\n")
+    assert q.shortcuts.len() == 2 && v.len() == 1
+}
+
+test "an empty exception list means no exceptions" {
+    let (p, w) = parse("exceptions = []\n")
+    assert p.exceptions.is_empty() && w.is_empty()
+}
+
+test "an edit keeps comments and order" {
+    let text = "# mine\n[controls]\nvim_keys = false # hjkl\n\n[appearance]\n# dark at night\ntheme = \"dark\"\n"
+    let (p, _) = parse(text)
+    assert update_toml(text, p) == text
+    p.controls.vim_keys = true
+    assert update_toml(text, p) == "# mine\n[controls]\nvim_keys = true # hjkl\n\n[appearance]\n# dark at night\ntheme = \"dark\"\n"
+}
+
+test "removing an exception keeps the comments of the others" {
+    let text = "# first\n[[exceptions]]\nbundle_id = \"a\"\n\n[[exceptions]]\nbundle_id = \"b\"\n\n# third\n[[exceptions]]\nbundle_id = \"c\" # keep\n"
+    let (p, _) = parse(text)
+    let x = p.exceptions[2].clone()
+    x.ignore = .Always
+    p.exceptions = [p.exceptions[0].clone(), x, Exception { bundle_id: "d" }]
+    let out = update_toml(text, p)
+    assert out.contains("# first") && out.contains("# third") && out.contains("\"c\" # keep")
+    assert !out.contains("\"b\"")
+    let (back, _) = parse(out)
+    assert back == p
+}
+
+test "clearing an override removes its line" {
+    let text = "[[shortcuts]]\nstyle = \"titles\" # big\nhold = \"cmd\" # thumb\n"
+    let (p, _) = parse(text)
+    let s = p.shortcuts[0].clone()
+    s.style = .None
+    p.shortcuts = [s]
+    let out = update_toml(text, p)
+    assert !out.contains("style") && out.contains("hold = \"cmd\" # thumb")
+}
