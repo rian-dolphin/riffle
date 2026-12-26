@@ -1,0 +1,60 @@
+/// Pictures of windows and apps.
+namespace mac
+
+/// An owned `CGImage`. Pass `cg` to a layer, which keeps its own reference, then `release` it once.
+@derive(Copy, Eq, Show)
+pub struct Image { priv raw: u64, pub width: u64, pub height: u64 }
+
+/// The `CGImageRef`, valid until `release`.
+pub fn Image.cg(i: Image) -> Ref { Ref { raw: i.raw } }
+pub fn Image.release(i: Image) needs { Sys } { Sys.release(i.cg()) }
+
+priv const CAPTURE_IGNORE_CLIP: u32 = 0x800
+priv const CAPTURE_BEST_RESOLUTION: u32 = 0x100
+/// Stage Manager otherwise hands back the skewed miniature.
+priv const CAPTURE_FULL_SIZE: u32 = 0x8_0000
+
+/// `kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little`: BGRA, what layers draw without converting.
+priv const BGRA: u32 = 0x2002
+
+/// The window's current pixels scaled down to fit `max_w` x `max_h`, on any Space, minimized or covered.
+/// Blocks on the WindowServer; workers only. Needs Screen Recording permission.
+priv fn capture_window(id: model.WindowId, max_w: u64, max_h: u64) -> Option<Image> needs { Sys } {
+    pooled() {
+        let options = CAPTURE_IGNORE_CLIP | CAPTURE_BEST_RESOLUTION | CAPTURE_FULL_SIZE
+        for i in elements(own(Sys.capture(Sys.connection(), [id.raw], 1, options))) {
+            if Sys.type_of(i) == Sys.image_type() { return fit(i, max_w, max_h) }
+        }
+        .None
+    }
+}
+
+/// The app's icon, `px` square.
+priv fn app_icon(pid: i32, px: u64) -> Option<Image> needs { Sys } {
+    pooled() {
+        let .Some(app) = Sys.app_for_pid(Sys.app_class(), pid) else { return .None }
+        let .Some(icon) = Sys.app_icon(app) else { return .None }
+        let r = Box4 { x: 0.0, y: 0.0, w: px.to_f64(), h: px.to_f64() }
+        let .Some(cg) = Sys.icon_image(icon, mut r, .None, .None) else { return .None }
+        fit(cg, px, px)
+    }
+}
+
+/// A copy no larger than the box, in our own memory: a captured image pins the WindowServer's full-size
+/// surface for as long as it lives.
+priv fn fit(i: Ref, max_w: u64, max_h: u64) -> Option<Image> needs { Sys } {
+    let w = Sys.image_width(i).to_f64()
+    let h = Sys.image_height(i).to_f64()
+    if w < 1.0 || h < 1.0 || max_w == 0 || max_h == 0 { return .None }
+    let by_w = max_w.to_f64() / w
+    let by_h = max_h.to_f64() / h
+    let scale = if by_w < by_h { by_w } else { by_h }
+    let k = if scale < 1.0 { scale } else { 1.0 }
+    let to_w = std.num.max((w * k + 0.5).to_u64(), 1)
+    let to_h = std.num.max((h * k + 0.5).to_u64(), 1)
+    let .Some(space) = own(Sys.srgb(constant(Sys.srgb_name()))) else { return .None }
+    let .Some(ctx) = own(Sys.bitmap(0, to_w, to_h, 8, 0, space, BGRA)) else { return .None }
+    Sys.bitmap_quality(ctx, 2)
+    Sys.bitmap_draw(ctx, Box4 { x: 0.0, y: 0.0, w: to_w.to_f64(), h: to_h.to_f64() }, i)
+    if Sys.bitmap_image(ctx) is .Some(out) { .Some(Image { raw: out.raw, width: to_w, height: to_h }) } else { .None }
+}

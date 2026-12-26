@@ -1,0 +1,96 @@
+/// Waking a thread's run loop, and carrying events from C callbacks to it.
+///
+/// A callback has a context pointer and nothing else: no Blood state is reachable from it. So it writes one
+/// fixed-size `Record` to a pipe and rings the bell; the thread that owns the bell decodes it. Pipe writes
+/// this small are atomic, so any number of threads can post.
+namespace mac
+
+@derive(Copy)
+@repr(C) priv struct BellMem { source: u64, at_loop: u64, read_fd: i32, write_fd: i32, lost: u64 }
+priv const BELL_BYTES: u64 = 32
+
+@derive(Copy)
+@repr(C) priv struct Record { kind: u32, id: u32, space: u64, at: u64, pid: i32, pad: u32, object: u64 }
+priv const RECORD_BYTES: u64 = 40
+
+priv const F_SETFD: i32 = 2
+priv const F_SETFL: i32 = 4
+priv const O_NONBLOCK: i32 = 4
+
+/// Wakes the thread that owns it from any thread, by ending its current `wait`.
+@derive(Copy)
+pub struct Bell { priv addr: u64 }
+
+/// A bell no thread owns yet; `attach` ties it to the calling thread's run loop.
+priv fn bell_new() -> Bell needs { Sys } {
+    let fds: [i32; 2] = [-1, -1]
+    let _ = Sys.pipe(mut fds)
+    for fd in fds {
+        let _ = Sys.fcntl(fd, F_SETFL, O_NONBLOCK)
+        let _ = Sys.fcntl(fd, F_SETFD, 1)
+    }
+    // `CFRunLoopSourceContext` version 0 with every callback null.
+    let context: [u64; 10] = [0; 10]
+    let source = Sys.source_new(0, 0, context)
+    let addr = Sys.alloc_c(BELL_BYTES)
+    Sys.poke_bell(addr, BellMem { source, at_loop: 0, read_fd: fds[0], write_fd: fds[1], lost: 0 }, BELL_BYTES)
+    Bell { addr }
+}
+
+priv fn bell_mem(b: Bell) -> BellMem needs { Sys } {
+    let m = BellMem { source: 0, at_loop: 0, read_fd: -1, write_fd: -1, lost: 0 }
+    Sys.peek_bell(mut m, b.addr, BELL_BYTES)
+    m
+}
+
+priv fn bell_attach(b: Bell) needs { Sys } {
+    let m = bell_mem(b)
+    m.at_loop = Sys.loop_current()
+    Sys.poke_bell(b.addr, m, BELL_BYTES)
+    Sys.loop_add(m.at_loop, m.source, constant(Sys.common_modes()))
+}
+
+/// Call on the owning thread once nothing can post any more.
+priv fn bell_free(b: Bell) needs { Sys } {
+    let m = bell_mem(b)
+    Sys.source_end(m.source)
+    Sys.release_raw(m.source)
+    let _ = Sys.close_fd(m.read_fd)
+    let _ = Sys.close_fd(m.write_fd)
+    Sys.free_c(b.addr)
+}
+
+pub fn Bell.ring(b: Bell) needs { Sys } {
+    let m = bell_mem(b)
+    Sys.source_signal(m.source)
+    if m.at_loop != 0 { Sys.loop_wake(m.at_loop) }
+}
+
+/// Runs the calling thread's run loop until something happens, the bell rings, or `seconds` pass.
+priv fn run_loop(seconds: f64) needs { Sys } {
+    let token = Sys.pool_push()
+    let _ = Sys.loop_run(constant(Sys.default_mode()), seconds, 1)
+    Sys.pool_pop(token)
+}
+
+/// From a C callback, on whatever thread it runs.
+priv fn bell_post(b: Bell, r: Record) needs { Sys } {
+    let m = bell_mem(b)
+    if Sys.write_record(m.write_fd, r, RECORD_BYTES) != RECORD_BYTES.to_i64() { Sys.poke_u64(b.addr + 24, [1], 8) }
+    b.ring()
+}
+
+priv fn bell_take(b: Bell) -> Option<Record> needs { Sys } {
+    let r = Record { kind: 0, id: 0, space: 0, at: 0, pid: 0, pad: 0, object: 0 }
+    if Sys.read_record(bell_mem(b).read_fd, mut r, RECORD_BYTES) == RECORD_BYTES.to_i64() { .Some(r) } else { .None }
+}
+
+/// Whether the pipe overflowed since the last call.
+priv fn bell_take_lost(b: Bell) -> bool needs { Sys } {
+    if bell_mem(b).lost == 0 { return false }
+    Sys.poke_u64(b.addr + 24, [0], 8)
+    true
+}
+
+/// Nanoseconds since boot, asleep time excluded: the clock of `Notice.at` and of input events.
+pub fn now() -> u64 { std.perf.now_ns() }

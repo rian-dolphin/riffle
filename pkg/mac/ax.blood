@@ -1,0 +1,144 @@
+/// Accessibility reads and actions. Every call is a round trip to the app and blocks while it is busy, for
+/// up to `AX_TIMEOUT`: worker threads only. Elements are `Ref`s, valid in the current pool unless retained.
+namespace mac
+
+/// The system default is 6 s; a hung app would hold its worker that long.
+priv const AX_TIMEOUT: f32 = 1.0
+
+priv const AX_OK: i32 = 0
+priv const AX_INVALID_ELEMENT: i32 = -25202
+priv const AX_CANNOT_COMPLETE: i32 = -25204
+priv const AX_ALREADY_LISTENING: i32 = -25209
+
+priv const AX_POINT: u32 = 1
+priv const AX_SIZE: u32 = 2
+
+priv const WINDOW_ATTRIBUTES: [str; 10] = ["AXTitle", "AXRole", "AXSubrole", "AXPosition", "AXSize", "AXMinimized", "AXFullScreen", "AXMain", "AXCloseButton", "AXChildren"]
+
+/// Several attributes in one round trip. `None` when the app didn't answer; a missing attribute is a
+/// placeholder no decoder accepts.
+priv fn ax_read(el: Ref, names: [str]) -> Option<Vec<Ref>> needs { Sys } {
+    let keys: Vec<Ref> = [cf(n) for n in names]
+    let out: Option<Ref> = .None
+    if Sys.ax_get_many(el, cf_array(keys), 0, mut out) != AX_OK { return .None }
+    let vals = elements(own(out))
+    if vals.len() == names.len() { .Some(vals) } else { .None }
+}
+
+/// `x` when it is an `AXUIElement`.
+priv fn as_element(x: Ref) -> Option<Ref> needs { Sys } { if Sys.type_of(x) == Sys.ax_element_type() { .Some(x) } else { .None } }
+
+/// The element's `CGWindowID`. A button or a tab answers with its window's.
+priv fn window_of(el: Ref) -> Option<model.WindowId> needs { Sys } {
+    let id: u32 = 0
+    if Sys.ax_window(el, mut id) == AX_OK && id != 0 { .Some(model.WindowId { raw: id }) } else { .None }
+}
+
+/// An app's window elements. `AXWindows` lists only the current Space; the focused and main windows are
+/// named wherever they are. `None` when the app didn't answer.
+priv fn app_windows(pid: i32) -> Option<(Option<Ref>, Vec<Ref>)> needs { Sys } {
+    let app = Sys.autorelease(Sys.ax_app(pid))
+    let .Some(vals) = ax_read(app, ["AXWindows", "AXFocusedWindow", "AXMainWindow"]) else { return .None }
+    let all: Vec<Ref> = []
+    let focused = as_element(vals[1])
+    for w in elements(.Some(vals[0])) { all.push(w) }
+    for extra in [focused, as_element(vals[2])] {
+        if extra is .Some(w) { all.push(w) }
+    }
+    let out: Vec<Ref> = []
+    for w in all {
+        if !out.any({ o => Sys.equal(o, w) != 0 }) { out.push(w) }
+    }
+    .Some((focused, out))
+}
+
+priv fn read_window(pid: i32, id: model.WindowId, el: Ref) -> Option<AxWindow> needs { Sys } {
+    let .Some(v) = ax_read(el, WINDOW_ATTRIBUTES) else { return .None }
+    let at = Point { x: 0.0, y: 0.0 }
+    let size = Size { w: 0.0, h: 0.0 }
+    if Sys.type_of(v[3]) == Sys.ax_value_type() { let _ = Sys.ax_point(v[3], AX_POINT, mut at) }
+    if Sys.type_of(v[4]) == Sys.ax_value_type() { let _ = Sys.ax_size(v[4], AX_SIZE, mut size) }
+    .Some(AxWindow {
+        id
+        pid
+        title: text(.Some(v[0]))
+        role: text(.Some(v[1]))
+        subrole: text(.Some(v[2]))
+        frame: model.Rect { x: at.x, y: at.y, w: size.w, h: size.h }
+        minimized: boolean(.Some(v[5])) ?? false
+        fullscreen: boolean(.Some(v[6])) ?? false
+        main: boolean(.Some(v[7])) ?? false
+        has_close_button: as_element(v[8]) is .Some(_)
+        tabs: read_tabs(elements(.Some(v[9])))
+    })
+}
+
+/// The tab bar is a direct child in a normal window. In fullscreen only some apps expose it there, so a
+/// fullscreen window's `None` proves nothing.
+priv fn read_tabs(children: Vec<Ref>) -> Tabs needs { Sys } {
+    for child in children {
+        let role: Option<Ref> = .None
+        if Sys.ax_get(child, cf("AXRole"), mut role) != AX_OK { return .Unknown }
+        if text(own(role)) != "AXTabGroup" { continue }
+        let .Some(kids) = ax_read(child, ["AXChildren"]) else { return .Unknown }
+        let titles: Vec<str> = []
+        for tab in elements(.Some(kids[0])) {
+            let .Some(t) = ax_read(tab, ["AXSubrole", "AXTitle"]) else { return .Unknown }
+            if text(.Some(t[0])) == "AXTabButton" { titles.push(text(.Some(t[1]))) }
+        }
+        return if titles.len() >= 2 { .Group { titles, token: Sys.hash(child) } } else { .None }
+    }
+    .None
+}
+
+/// Finds windows an app won't list because they are on other Spaces, by trying the element ids it hands
+/// out in sequence. `found` gets each window's id and element. Ids only grow over an app's life, so this
+/// is bounded by time and can miss.
+priv fn search_windows(pid: i32, ids: [model.WindowId], budget_ns: u64, found: (model.WindowId, Ref) -> ()) needs { Sys } {
+    let left: Vec<model.WindowId> = [i for i in ids]
+    let stop = now() + budget_ns
+    let element: u64 = 0
+    while !left.is_empty() && now() < stop {
+        pooled() {
+            // One pool per batch: each try allocates.
+            for _ in 0..64 {
+                let token: std.bytes.Bytes = std.bytes.Bytes.with_capacity(20)
+                token.push_u32_le(pid.to_u32())
+                token.push_u32_le(0)
+                token.push_u32_le(0x636f_636f)
+                token.push_u64_le(element)
+                element += 1
+                let data = Sys.autorelease(Sys.data_new(0, token, 20))
+                let .Some(el) = own(Sys.ax_from_token(data)) else { continue }
+                let .Some(id) = window_of(el) else { continue }
+                if !left.contains(id) { continue }
+                // A child element answers with its window's id too.
+                let role: Option<Ref> = .None
+                if Sys.ax_get(el, cf("AXRole"), mut role) != AX_OK || text(own(role)) != "AXWindow" { continue }
+                left = left.filter { i => i != id }
+                found(id, el)
+            }
+        }
+    }
+}
+
+/// Badge texts from the Dock's own tiles.
+priv fn read_badges(dock: i32) -> Vec<Badge> needs { Sys } {
+    let out: Vec<Badge> = []
+    let .Some(top) = ax_read(Sys.autorelease(Sys.ax_app(dock)), ["AXChildren"]) else { return out }
+    let running: Vec<(str, i32)> = []
+    for a in elements(.Some(Sys.running_apps(Sys.workspace(Sys.workspace_class())))) {
+        if Sys.app_policy(a) == 0 { running.push((url_path(Sys.app_url(a)), Sys.app_pid(a))) }
+    }
+    for list in elements(.Some(top[0])) {
+        let .Some(kids) = ax_read(list, ["AXChildren"]) else { continue }
+        for item in elements(.Some(kids[0])) {
+            let .Some(v) = ax_read(item, ["AXSubrole", "AXIsApplicationRunning", "AXURL", "AXStatusLabel"]) else { continue }
+            let label = text(.Some(v[3]))
+            if text(.Some(v[0])) != "AXApplicationDockItem" || boolean(.Some(v[1])) != .Some(true) || label == "" { continue }
+            let path = url_path(.Some(v[2]))
+            for (p, pid) in running { if p == path { out.push(Badge { pid, text: label.clone() }) } }
+        }
+    }
+    out
+}

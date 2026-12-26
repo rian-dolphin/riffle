@@ -1,0 +1,33 @@
+/// `mac`: the only package that asks macOS about apps, windows, screens, Spaces and input, or tells it to
+/// change them. Facts come out as `model` values and `mac.Notice`s; nothing here decides which windows count.
+Package {
+    name: "mac"
+    version: "0.1.0"
+    entry: "mac.probe.main"
+    caps: [.Stdio, .Env, .Clock, .Process, .Scheduler]
+    deps: [Dep { name: "model" }]
+    ffi: Ffi {
+        symbols: [
+            "mac_*", "malloc", "free", "memcpy", "pipe", "read", "write", "fcntl", "close", "getpid", "blood_objc_try",
+            "CF*", "kCF*", "CG*", "kCG*", "SLS*", "SLPS*", "_SLPS*", "AX*", "_AX*", "kAX*", "NS*", "SM*",
+            "TIS*", "kTIS*", "UCKeyTranslate", "LMGetKbdType", "IsSecureEventInputEnabled", "GetProcessForPID",
+            "objc_*", "class_*", "object_*", "sel_registerName",
+            "retain", "release", "alloc", "init", "count", "objectAtIndex:", "allObjects", "objectForKey:",
+            "sharedWorkspace", "runningApplications", "frontmostApplication", "notificationCenter", "defaultCenter",
+            "userInfo", "object", "name", "processIdentifier", "bundleIdentifier", "localizedName", "bundleURL",
+            "path", "activationPolicy", "isHidden", "isTerminated", "icon",
+            "runningApplicationWithProcessIdentifier:", "hide", "unhide", "terminate", "activateWithOptions:",
+            "configuration", "openApplicationAtURL:configuration:completionHandler:",
+            "CGImageForProposedRect:context:hints:",
+            "removeObserver:", "removeObserver:forKeyPath:", "addObserver:selector:name:object:", "addObserver:forKeyPath:options:context:",
+            "screens", "deviceDescription", "visibleFrame", "frame", "backingScaleFactor",
+            "eventWithCGEvent:", "allTouches", "phase", "type", "identity", "isResting", "normalizedPosition",
+            "mainAppService", "status", "registerAndReturnError:", "unregisterAndReturnError:",
+        ]
+        macos: Link {
+            frameworks: ["AppKit", "ApplicationServices", "Carbon", "CoreFoundation", "CoreGraphics", "ServiceManagement"]
+            libs: ["SkyLight"]
+            lib_dirs: ["vendor/lib"]
+        }
+    }
+}

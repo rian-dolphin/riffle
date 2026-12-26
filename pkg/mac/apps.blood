@@ -1,0 +1,24 @@
+/// Running applications.
+namespace mac
+
+/// Every process `NSWorkspace` lists, background agents included.
+pub fn apps() -> Vec<model.App> needs { Sys } {
+    pooled() {
+        [app_of(a) for a in elements(.Some(Sys.running_apps(Sys.workspace(Sys.workspace_class()))))]
+    }
+}
+
+priv fn app_of(a: Ref) -> model.App needs { Sys } {
+    model.App {
+        pid: Sys.app_pid(a)
+        bundle_id: text(Sys.app_bundle_id(a))
+        name: text(Sys.app_name(a))
+        hidden: Sys.app_hidden(a) != 0
+        kind: match Sys.app_policy(a) { 0 => .Regular, 1 => .Accessory, _ => .Prohibited }
+    }
+}
+
+/// Pid of the app that owns the keyboard, `0` when none does.
+pub fn frontmost() -> i32 needs { Sys } {
+    pooled() { if Sys.front_app(Sys.workspace(Sys.workspace_class())) is .Some(a) { Sys.app_pid(a) } else { 0 } }
+}

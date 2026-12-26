@@ -1,0 +1,16 @@
+--- !tapi-tbd
+# Link stub for the private SkyLight framework: Command Line Tools ship none a linker search path reaches.
+# Only names; the code is the system's own, loaded from `install-name`.
+tbd-version:     4
+targets:         [ arm64-macos, arm64e-macos, x86_64-macos ]
+install-name:    '/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight'
+exports:
+  - targets:     [ arm64-macos, arm64e-macos, x86_64-macos ]
+    symbols:     [ _SLSWindowQueryWindows, _SLSWindowQueryResultCopyWindows, _SLSWindowIteratorAdvance,
+                   _SLSWindowIteratorGetWindowID, _SLSWindowIteratorGetParentID, _SLSWindowIteratorGetPID,
+                   _SLSWindowIteratorGetAlpha, _SLSWindowIteratorGetAttributes, _SLSWindowIteratorGetLevel,
+                   _SLSWindowIteratorGetSpaceTypeMask, _SLSWindowIteratorGetTags, _SLSWindowIteratorGetBounds,
+                   _SLSWindowIteratorCopyTitle, _SLSRegisterConnectionNotifyProc,
+                   _SLSRemoveConnectionNotifyProc, _SLSRequestNotificationsForWindows,
+                   __SLPSSetFrontProcessWithOptions, _SLPSPostEventRecordTo ]
+...

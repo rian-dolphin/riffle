@@ -1,0 +1,223 @@
+/// The main thread's side: subscribes to macOS, hands jobs to the workers, and yields one `Notice` at a time.
+///
+/// ```blood
+/// let hub = mac.Hub.open()
+/// loop {
+///     hub.wait(seconds)
+///     panel.pump()
+///     while hub.next() is .Some(n) { .. }
+/// }
+/// ```
+namespace mac
+
+pub linear struct Hub {
+    priv bell: Bell
+    priv inbox: std.sync.Channel<Notice>
+    priv lanes: Vec<Lane>
+    /// The Objective-C object `NSWorkspace` reports to.
+    priv observer: Ref
+}
+
+priv linear struct Lane { jobs: std.sync.Sink<Job>, bell: Bell, thread: Option<std.sys.Thread<()>> }
+
+/// Main thread only, once.
+pub fn Hub.open() -> Hub needs { Sys, std.sys.Threads } {
+    let bell = bell_new()
+    bell_attach(bell)
+    let inbox: std.sync.Channel<Notice> = std.sync.Channel.unbounded()
+    let _ = Sys.ax_timeout(Sys.autorelease(Sys.ax_system()), AX_TIMEOUT)
+    let lanes: Vec<Lane> = Vec.new_linear()
+    for i in 0..LANES {
+        let jobs: std.sync.Channel<Job> = std.sync.Channel.unbounded()
+        let to = jobs.sink()
+        let own_bell = bell_new()
+        let start = Start { jobs, bell: own_bell, out: inbox.sink(), hub: bell }
+        let thread: Option<std.sys.Thread<()>> = match std.sys.Thread.spawn(move start, std.sys.Thread.Options { name: .Some("mac.worker.$i") }, { move s => work(move s) }) {
+            .Ok(t) => .Some(t)
+            .Err(e) => {
+                // Out of threads at launch: its jobs go unanswered, everything else works.
+                let std.sys.Thread.SpawnError { arg, .. } = e
+                let Start { jobs, out, .. } = arg
+                std.sync.Channel.release(move jobs)
+                std.sync.Sink.release(move out)
+                .None
+            }
+        }
+        lanes.push_linear(Lane { jobs: to, bell: own_bell, thread })
+    }
+    let observer = pooled() { => listen(bell) }
+    Hub { bell, inbox, lanes, observer }
+}
+
+/// Stops the workers, waiting for calls in progress (up to a second or so each).
+pub fn Hub.close(move h: Hub) needs { Sys } {
+    let Hub { bell, inbox, lanes, observer } = h
+    pooled() { => unlisten(bell, observer) }
+    lanes.drain_with { move l =>
+        let Lane { jobs, bell, thread } = l
+        jobs.close()
+        bell.ring()
+        std.sync.Sink.release(move jobs)
+        if move thread is .Some(t) { std.sys.Thread.join(move t) }
+    }
+    std.sync.Channel.release(move inbox)
+    bell_free(bell)
+}
+
+/// Rings to end `wait` early, from any thread.
+pub fn Hub.bell(h: Hub) -> Bell { h.bell }
+
+/// Runs the main run loop until a notice arrives, the bell rings, AppKit has an event, or `seconds` pass.
+pub fn Hub.wait(h: Hub, seconds: f64) needs { Sys } { run_loop(seconds) }
+
+pub fn Hub.next(mut h: Hub) -> Option<Notice> needs { Sys } {
+    if bell_take(h.bell) is .Some(r) { return .Some(Notice { at: r.at, news: decode(r) }) }
+    if bell_take_lost(h.bell) { return .Some(Notice { at: now(), news: .Lost }) }
+    if h.inbox.try_recv() is .Ok(n) { .Some(n) } else { .None }
+}
+
+/// Queues work for a worker. Answers come as `News`.
+pub fn Hub.ask(h: Hub, move job: Job) needs { Sys } {
+    let lane: view Lane = h.lanes[job_lane(job)]
+    let _ = lane.jobs.try_send(move job)
+    lane.bell.ring()
+}
+
+/// Names every window to hear moves, order, Space changes and closing for. Replaces the previous set, and
+/// macOS sends no window events at all, not even creations, until some window has been named.
+pub fn Hub.watch_windows(_h: Hub, ids: [model.WindowId]) needs { Sys } {
+    let raws: Vec<u32> = [i.raw for i in ids]
+    let _ = Sys.sky_watch(Sys.connection(), raws, raws.len().to_i64().to_i32())
+}
+
+priv const ON_APPS: u32 = 1
+priv const ON_SCREENS: u32 = 2
+
+/// SkyLight's notification ids, which are also their `Record.kind`.
+priv const SKY_EVENTS: [u32; 11] = [804, 806, 807, 808, 811, 815, 816, 1325, 1326, 1329, 1401]
+
+priv const WORKSPACE_NOTES: [(str, u32); 6] = [
+    ("NSWorkspaceDidActivateApplicationNotification", 10), ("NSWorkspaceDidHideApplicationNotification", 11),
+    ("NSWorkspaceDidUnhideApplicationNotification", 12), ("NSWorkspaceActiveSpaceDidChangeNotification", 1401),
+    ("NSWorkspaceDidWakeNotification", 13), ("NSWorkspaceScreensDidWakeNotification", 13),
+]
+priv const CF_NOTES: [(str, u32); 4] = [
+    ("com.apple.screenIsLocked", 14), ("com.apple.screenIsUnlocked", 15),
+    ("com.apple.Carbon.TISNotifySelectedKeyboardInputSourceChanged", 16),
+    ("NSApplicationDidChangeScreenParametersNotification", 2),
+]
+
+priv fn decode(r: Record) -> News {
+    let id = model.WindowId { raw: r.id }
+    match r.kind {
+        1 => .Apps
+        2 => .Screens
+        10 => .AppActivated { pid: r.pid }
+        11 => .AppHidden { pid: r.pid }
+        12 => .AppShown { pid: r.pid }
+        13 => .Woke
+        14 => .Locked
+        15 => .Unlocked
+        16 => .KeyboardLayout
+        804 => .WindowDestroyed { id }
+        806 => .WindowMoved { id }
+        807 => .WindowResized { id }
+        808 => .WindowRaised { id }
+        811 => .WindowCreated { id }
+        815 => .WindowOrderedIn { id }
+        816 => .WindowOrderedOut { id }
+        1325 => .WindowJoinedSpace { id, space: r.space }
+        1326 => .WindowLeftSpace { id, space: r.space }
+        _ => .SpaceChanged
+    }
+}
+
+priv fn record(kind: u32) -> Record { Record { kind, id: 0, space: 0, at: now(), pid: 0, pad: 0, object: 0 } }
+
+/// Called on whichever thread read the WindowServer's message; `data` is only valid during the call.
+/// Payload: the window id, except Space membership, which is the Space id then the window id.
+@c_fn("mac_on_sky")
+priv fn on_sky(event: u32, data: u64, len: u64, ctx: u64, _cid: u32) {
+    provide { Sys } {
+        let r = record(event)
+        if event == 1325 || event == 1326 {
+            if data == 0 || len < 12 { return }
+            Sys.peek_u64(mut r.space, data, 8)
+            Sys.peek_u32(mut r.id, data + 8, 4)
+        } else if data != 0 && len >= 4 {
+            Sys.peek_u32(mut r.id, data, 4)
+        }
+        bell_post(Bell { addr: ctx }, r)
+    }
+}
+
+@c_fn("mac_on_display")
+priv fn on_display(_id: u32, flags: u32, ctx: u64) {
+    // `kCGDisplayBeginConfigurationFlag`: the change is still coming.
+    if flags & 1 == 0 { provide { Sys } { bell_post(Bell { addr: ctx }, record(ON_SCREENS)) } }
+}
+
+@c_fn("mac_on_cf_note")
+priv fn on_cf_note(_center: u64, ctx: u64, name: Ref, _object: u64, _info: u64) {
+    provide { Sys } {
+        let what = text(.Some(name))
+        for (n, kind) in CF_NOTES { if n == what { bell_post(Bell { addr: ctx }, record(kind)) } }
+    }
+}
+
+/// `-[MacObserver note:]`. The bell's address is in the instance's extra bytes.
+@c_fn("mac_on_note")
+priv fn on_note(me: u64, _cmd: u64, note: Ref) {
+    provide { Sys } {
+        let ctx: u64 = 0
+        Sys.peek_u64(mut ctx, Sys.instance_extra(me), 8)
+        let what = text(.Some(Sys.note_name(note)))
+        for (n, kind) in WORKSPACE_NOTES {
+            if n != what { continue }
+            let r = record(kind)
+            if Sys.note_info(note) is .Some(info) && get(info, "NSWorkspaceApplicationKey") is .Some(app) { r.pid = Sys.app_pid(app) }
+            bell_post(Bell { addr: ctx }, r)
+        }
+    }
+}
+
+/// `-[MacObserver observeValueForKeyPath:ofObject:change:context:]`
+@c_fn("mac_on_key")
+priv fn on_key(_me: u64, _cmd: u64, _path: u64, _object: u64, _change: u64, ctx: u64) {
+    provide { Sys } { bell_post(Bell { addr: ctx }, record(ON_APPS)) }
+}
+
+priv fn listen(bell: Bell) -> Ref needs { Sys } {
+    let ctx = bell.addr
+    for e in SKY_EVENTS { let _ = Sys.sky_listen(Sys.connection(), Sys.on_sky_fn(), e, ctx) }
+    let _ = Sys.on_displays(Sys.on_display_fn(), ctx)
+    // `4`: deliver at once, even while the app is in the background.
+    for (name, kind) in CF_NOTES {
+        let center = if kind == ON_SCREENS { Sys.center_local() } else { Sys.center_distributed() }
+        Sys.center_add(center, ctx, Sys.on_cf_note_fn(), cf(name), 0, 4)
+    }
+    if Sys.class_new(Sys.object_class(), c"MacObserver", 0) is .Some(c) {
+        let _ = Sys.class_method(c, Sys.sel(c"note:"), Sys.on_note_fn(), c"v@:@")
+        let _ = Sys.class_key_method(c, Sys.sel(c"observeValueForKeyPath:ofObject:change:context:"), Sys.on_key_fn(), c"v@:@@@^v")
+        Sys.class_done(c)
+    }
+    let observer = Sys.instance(Sys.class_named(c"MacObserver") ?? Sys.object_class(), 8)
+    Sys.poke_u64(Sys.instance_extra(observer.raw), [ctx], 8)
+    let ws = Sys.workspace(Sys.workspace_class())
+    for (name, _) in WORKSPACE_NOTES { Sys.observe(Sys.workspace_center(ws), observer, Sys.sel(c"note:"), cf(name), .None) }
+    // `didLaunchApplication` skips background agents; the list itself misses nothing.
+    Sys.observe_key(ws, observer, cf("runningApplications"), 0, ctx)
+    observer
+}
+
+priv fn unlisten(bell: Bell, observer: Ref) needs { Sys } {
+    let ctx = bell.addr
+    for e in SKY_EVENTS { let _ = Sys.sky_unlisten(Sys.connection(), Sys.on_sky_fn(), e, ctx) }
+    let _ = Sys.off_displays(Sys.on_display_fn(), ctx)
+    Sys.center_remove(Sys.center_local(), ctx)
+    Sys.center_remove(Sys.center_distributed(), ctx)
+    let ws = Sys.workspace(Sys.workspace_class())
+    Sys.unobserve(Sys.workspace_center(ws), observer)
+    Sys.unobserve_key(ws, observer, cf("runningApplications"))
+    Sys.release(observer)
+}

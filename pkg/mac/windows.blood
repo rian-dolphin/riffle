@@ -1,0 +1,86 @@
+/// Windows as the WindowServer sees them. None of this talks to the window's app, so a hung app can't
+/// block it, but a query can wait ~30 ms on the WindowServer during a Space switch.
+namespace mac
+
+/// One WindowServer row. Geometry equals `AXPosition`/`AXSize`.
+@derive(Eq, Show)
+pub struct Surface {
+    pub id: model.WindowId
+    pub pid: i32
+    /// The window this sheet or child window is attached to; `0` for a root.
+    pub parent: model.WindowId
+    /// Empty when the app gave the WindowServer none, or without Screen Recording permission.
+    pub title: str
+    pub frame: model.Rect
+    pub level: i32
+    pub alpha: f64
+    /// Ordered in. Cleared by minimizing, hiding the app, being on another Space, or closing.
+    pub visible: bool
+    /// Set ~35 ms after a minimize; cleared only once a restore's animation ends (~650 ms).
+    pub minimized: bool
+    pub app_hidden: bool
+    /// On a fullscreen Space.
+    pub fullscreen: bool
+    pub tags: u64
+    pub attributes: u64
+}
+
+priv const QUERY_TITLES: i32 = 1
+priv const ATTRIBUTE_VISIBLE: u64 = 0x2
+priv const TAG_MINIMIZED: u64 = 0x1000_0000_0000_0000
+priv const TAG_APP_HIDDEN: u64 = 0x80_0000_0000
+priv const SPACE_MASK_FULLSCREEN: u64 = 0x20
+/// On screen, off screen, and at screen-saver level (which includes windows assigned to all Spaces).
+priv const EVERY_WINDOW: u32 = 7
+
+/// Rows for `ids` in one round trip. Ids the WindowServer doesn't know are missing from the answer; a
+/// closed window can keep answering for as long as its app lives.
+pub fn surfaces(ids: [model.WindowId]) -> Vec<Surface> needs { Sys } {
+    if ids.len() == 0 { return [] }
+    pooled() {
+        let raws: Vec<u64> = [i.raw.to_u64() for i in ids]
+        let out: Vec<Surface> = Vec.with_capacity(ids.len())
+        let .Some(query) = own(Sys.query_windows(Sys.connection(), cf_numbers(raws), QUERY_TITLES)) else { return out }
+        let .Some(rows) = own(Sys.query_rows(query)) else { return out }
+        while out.len() < ids.len() && Sys.row_next(rows) != 0 {
+            let f = Sys.row_bounds(rows)
+            let tags = Sys.row_tags(rows)
+            let attributes = Sys.row_attributes(rows)
+            out.push(Surface {
+                id: model.WindowId { raw: Sys.row_id(rows) }
+                pid: Sys.row_pid(rows)
+                parent: model.WindowId { raw: Sys.row_parent(rows) }
+                title: text(own(Sys.row_title(rows)))
+                frame: model.Rect { x: f.x, y: f.y, w: f.w, h: f.h }
+                level: Sys.row_level(rows)
+                alpha: Sys.row_alpha(rows).to_f64()
+                visible: attributes & ATTRIBUTE_VISIBLE != 0
+                minimized: tags & TAG_MINIMIZED != 0
+                app_hidden: tags & TAG_APP_HIDDEN != 0
+                fullscreen: Sys.row_space_mask(rows) & SPACE_MASK_FULLSCREEN != 0
+                tags
+                attributes
+            })
+        }
+        out
+    }
+}
+
+/// Every window in these Spaces, front to back, including minimized and hidden ones and all the
+/// furniture (menus, status items, shadows) `track` discards.
+pub fn window_ids(spaces: [u64]) -> Vec<model.WindowId> needs { Sys } {
+    if spaces.len() == 0 { return [] }
+    pooled() {
+        let set: u64 = 0
+        let clear: u64 = 0
+        [model.WindowId { raw: number(.Some(n)).to_u32() } for n in elements(own(Sys.windows_in_spaces(Sys.connection(), 0, cf_numbers(spaces), EVERY_WINDOW, mut set, mut clear)))]
+    }
+}
+
+/// The Spaces one window is on. Empty for a minimized window, a background tab, or an unknown id;
+/// several when it is on all Spaces.
+pub fn spaces_of(id: model.WindowId) -> Vec<u64> needs { Sys } {
+    pooled() {
+        [number(.Some(n)).to_u64() for n in elements(own(Sys.spaces_of_windows(Sys.connection(), 7, cf_numbers([id.raw.to_u64()]))))]
+    }
+}

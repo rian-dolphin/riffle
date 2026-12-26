@@ -1,0 +1,92 @@
+/// CoreFoundation values to Blood ones. Owned results go through `own`, so everything a function
+/// creates dies with the `pooled` block around it and nothing needs a matching release.
+namespace mac
+
+priv const UTF8: u32 = 0x0800_0100
+priv const SINT64: i64 = 4
+
+/// Runs `f` inside an autorelease pool. `Ref`s made inside must not escape unless `kept`.
+priv fn pooled<R>(f: () -> R) -> R needs { Sys } {
+    let token = Sys.pool_push()
+    defer Sys.pool_pop(token)
+    f()
+}
+
+/// Hands a Create/Copy result to the current pool.
+priv fn own(x: Option<Ref>) -> Option<Ref> needs { Sys } {
+    if x is .Some(v) { .Some(Sys.autorelease(v)) } else { .None }
+}
+
+/// Reads a C global that holds an object pointer.
+priv fn constant(at: std.ffi.Ptr<Ref>) -> Ref needs { Sys } {
+    let out = Ref { raw: 0 }
+    Sys.peek_ref(mut out, at, 8)
+    out
+}
+
+/// A `CFString`, owned by the current pool.
+priv fn cf(s: str) -> Ref needs { Sys } {
+    let bytes = std.bytes.of_str(s)
+    let .Some(made) = Sys.string_new(0, bytes, bytes.len().to_i64(), UTF8, 0) else { return cf("?") }
+    Sys.autorelease(made)
+}
+
+/// Text of a `CFString`; `""` for anything else. Unpaired surrogates become `?`.
+priv fn text(x: Option<Ref>) -> str needs { Sys } {
+    let .Some(s) = x else { return "" }
+    if Sys.type_of(s) != Sys.string_type() { return "" }
+    let chars = Sys.string_len(s)
+    if chars <= 0 { return "" }
+    let size = chars * 3
+    let buf: Vec<u8> = Vec.filled(size.to_u64(), 0)
+    let used: i64 = 0
+    let _ = Sys.string_bytes(s, Range { at: 0, len: chars }, UTF8, '?', 0, mut buf, size, mut used)
+    std.text.from_utf8_lossy(buf.view_of()[0..used.to_u64()])
+}
+
+/// File-system path of a `CFURL`, else `""`.
+priv fn url_path(x: Option<Ref>) -> str needs { Sys } {
+    let .Some(u) = x else { return "" }
+    if Sys.type_of(u) != Sys.url_type() { return "" }
+    text(own(Sys.url_path(u, 0)))
+}
+
+priv fn number(x: Option<Ref>) -> i64 needs { Sys } {
+    let .Some(n) = x else { return 0 }
+    let out: i64 = 0
+    if Sys.type_of(n) == Sys.number_type() { let _ = Sys.number_get(n, SINT64, mut out) }
+    out
+}
+
+/// `None` unless `x` is a `CFBoolean`.
+priv fn boolean(x: Option<Ref>) -> Option<bool> needs { Sys } {
+    let .Some(b) = x else { return .None }
+    if Sys.type_of(b) == Sys.bool_type() { .Some(Sys.bool_get(b) != 0) } else { .None }
+}
+
+priv fn cf_bool(on: bool) -> Ref needs { Sys } { constant(if on { Sys.cf_true() } else { Sys.cf_false() }) }
+
+/// Elements of a `CFArray`; none for anything else.
+priv fn elements(x: Option<Ref>) -> Vec<Ref> needs { Sys } {
+    let out: Vec<Ref> = []
+    let .Some(a) = x else { return out }
+    if Sys.type_of(a) != Sys.array_type() { return out }
+    for i in 0..Sys.array_len(a) {
+        if Sys.array_at(a, i) is .Some(v) { out.push(v) }
+    }
+    out
+}
+
+priv fn cf_array(items: [Ref]) -> Ref needs { Sys } {
+    let a = Sys.autorelease(Sys.array_new(0, 0, Sys.array_callbacks()))
+    for x in items { Sys.array_push(a, x) }
+    a
+}
+
+priv fn cf_numbers(items: [u64]) -> Ref needs { Sys } {
+    let a = Sys.autorelease(Sys.array_new(0, 0, Sys.array_callbacks()))
+    for x in items { Sys.array_push(a, Sys.autorelease(Sys.number_new(0, SINT64, [x.to_i64()]))) }
+    a
+}
+
+priv fn get(dict: Ref, key: str) -> Option<Ref> needs { Sys } { Sys.dict_get(dict, cf(key)) }

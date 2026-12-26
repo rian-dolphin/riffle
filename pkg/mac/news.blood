@@ -1,0 +1,119 @@
+/// What this package reports. Everything arrives on the main loop, through `Hub.next`.
+namespace mac
+
+/// `at` is when macOS told us, in `mac.now` nanoseconds; handling may come much later.
+pub struct Notice { pub at: u64, pub news: News }
+
+pub enum News {
+    /// The list of running apps changed: read `mac.apps()` again.
+    Apps
+    AppActivated { pid: i32 }
+    AppHidden { pid: i32 }
+    AppShown { pid: i32 }
+
+    /// From the WindowServer, for windows of any app. Moves, resizes, order and Space changes only come for
+    /// windows named to `Hub.watch_windows`.
+    WindowCreated { id: model.WindowId }
+    /// Late or never for apps that keep a closed window's surface; `WindowGone` is the prompt signal.
+    WindowDestroyed { id: model.WindowId }
+    WindowMoved { id: model.WindowId }
+    WindowResized { id: model.WindowId }
+    WindowOrderedIn { id: model.WindowId }
+    WindowOrderedOut { id: model.WindowId }
+    /// Came forward within its app. Not proof of keyboard focus.
+    WindowRaised { id: model.WindowId }
+    WindowJoinedSpace { id: model.WindowId, space: u64 }
+    WindowLeftSpace { id: model.WindowId, space: u64 }
+
+    /// The visible Space changed. Several arrive per switch, amid bogus window events for ~0.5 s.
+    SpaceChanged
+    /// Displays were added, removed, moved or resized, or the Dock or menu bar changed the usable area.
+    Screens
+    /// The Mac or its displays woke. Taps may need `Tap.enable`.
+    Woke
+    Locked
+    Unlocked
+    KeyboardLayout
+    /// Mission Control, App Exposé or Show Desktop opened or closed.
+    MissionControl { open: bool }
+
+    /// From an app's Accessibility observer, for apps named to `Job.Watch`. `WindowFocused` also answers `Job.ReadFocus`.
+    WindowFocused { pid: i32, id: model.WindowId }
+    /// The app's main window changed; usually alongside `WindowFocused`, and all some apps send.
+    WindowMain { pid: i32, id: model.WindowId }
+    WindowTitled { pid: i32, id: model.WindowId, title: str }
+    /// An `AXWindow` appeared: a new window, a re-shown one, or a tab selected for the first time.
+    WindowAppeared { pid: i32, id: model.WindowId }
+    /// The app says the window is closed.
+    WindowGone { pid: i32, id: model.WindowId }
+
+    /// Answer to `Job.Watch` and `Job.ReadApp`.
+    AppWindows { pid: i32, read: Option<AppRead> }
+    /// Answer to `Job.ReadWindow`. `None`: no element could be found, or the app didn't answer.
+    WindowRead { pid: i32, id: model.WindowId, window: Option<AxWindow> }
+    /// Answer to `Job.FindWindows`: only the ones found in time.
+    WindowsFound { pid: i32, windows: Vec<AxWindow> }
+    /// Answer to `Job.ReadBadges`: every running app with a badge.
+    Badges { badges: Vec<Badge> }
+    /// Answer to `Job.Survey`.
+    Survey { survey: Survey }
+    /// Answer to `Job.ReadSurfaces`.
+    Surfaces { asked: Vec<model.WindowId>, rows: Vec<Surface> }
+    /// Answer to `Job.Capture`. The receiver owns the image.
+    Captured { id: model.WindowId, image: Option<Image> }
+    /// Answer to `Job.Icon`. The receiver owns the image.
+    Icon { pid: i32, image: Option<Image> }
+
+    /// Events were dropped because the main thread didn't read them in time: read everything again.
+    Lost
+}
+
+/// An app's own account of its windows.
+@derive(Eq, Show)
+pub struct AppRead {
+    /// The window with the keyboard, on any Space.
+    pub focused: Option<model.WindowId>
+    pub windows: Vec<AxWindow>
+}
+
+/// A window as its app describes it over Accessibility.
+@derive(Eq, Show)
+pub struct AxWindow {
+    pub id: model.WindowId
+    pub pid: i32
+    pub title: str
+    pub role: str
+    /// `AXStandardWindow`, `AXDialog`, `AXFloatingWindow`, ...; `""` when the app gives none.
+    pub subrole: str
+    pub frame: model.Rect
+    pub minimized: bool
+    pub fullscreen: bool
+    pub main: bool
+    pub has_close_button: bool
+    pub tabs: Tabs
+}
+
+/// A window's native tab bar.
+@derive(Eq, Show)
+pub enum Tabs {
+    /// The app didn't answer fully. Not evidence of anything.
+    Unknown
+    None
+    /// Titles in tab order. `token` is the same for every window of the group while it is the selected tab.
+    Group { titles: Vec<str>, token: u64 }
+}
+
+@derive(Eq, Show)
+pub struct Badge { pub pid: i32, pub text: str }
+
+/// Everything the WindowServer lists, read off the main thread.
+@derive(Eq, Show)
+pub struct Survey {
+    pub displays: Vec<Display>
+    /// Window ids per Space, front to back.
+    pub spaces: Vec<SpaceWindows>
+    pub surfaces: Vec<Surface>
+}
+
+@derive(Eq, Show)
+pub struct SpaceWindows { pub space: u64, pub ids: Vec<model.WindowId> }

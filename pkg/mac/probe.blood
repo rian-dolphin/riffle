@@ -1,0 +1,36 @@
+/// `mac.probe`: prints what this Mac looks like through this package, with timings. Read-only.
+namespace mac.probe
+
+priv fn timed<R>(what: str, f: () -> R) -> R needs { std.sys.Stdio } {
+    let t0 = std.perf.now_ns()
+    let out = f()
+    std.sys.Stdio.eprintln("-- $what: ${(std.perf.now_ns() - t0) / 1000} us")
+    out
+}
+
+pub fn main() needs { std.sys.Stdio } {
+    provide { mac.Sys } { run() }
+}
+
+priv fn run() needs { mac.Sys, std.sys.Stdio } {
+    let apps = timed("apps") { => mac.apps() }
+    for a in apps { if a.kind is .Regular { std.sys.Stdio.eprintln("${a.pid} ${a.bundle_id} ${a.name} hidden=${a.hidden}") } }
+    std.sys.Stdio.eprintln("${apps.len()} apps, front ${mac.frontmost()}")
+    let screens = timed("screens") { => mac.screens() }
+    for s in screens { std.sys.Stdio.eprintln("$s") }
+    std.sys.Stdio.eprintln("active display ${mac.active_display()}")
+    let displays = timed("displays") { => mac.displays() }
+    let spaces: Vec<u64> = []
+    for d in displays {
+        std.sys.Stdio.eprintln("$d")
+        for s in d.spaces { spaces.push(s.id) }
+    }
+    let ids = timed("window ids") { => mac.window_ids(spaces) }
+    let rows = timed("surfaces") { => mac.surfaces(ids) }
+    std.sys.Stdio.eprintln("${ids.len()} ids, ${rows.len()} rows")
+    for r in rows {
+        if r.level == 0 && r.parent.raw == 0 {
+            std.sys.Stdio.eprintln("${r.id.raw} pid ${r.pid} ${r.frame} vis=${r.visible} min=${r.minimized} full=${r.fullscreen} spaces=${mac.spaces_of(r.id)} ${r.title}")
+        }
+    }
+}

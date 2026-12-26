@@ -1,0 +1,339 @@
+/// The threads that wait on other processes so the main one never does. An app's Accessibility work always
+/// goes to the same thread: its events stay in order, and a hung app only delays the few that share it.
+namespace mac
+
+pub enum Job {
+    /// Subscribe to an app's focus, title, open and close events, then read its windows. Retried until the
+    /// app answers. For the Dock's pid, subscribe to `News.MissionControl` instead.
+    Watch { pid: i32 }
+    /// Forget an app, once it quit.
+    Unwatch { pid: i32 }
+    ReadApp { pid: i32 }
+    ReadFocus { pid: i32 }
+    ReadWindow { pid: i32, id: model.WindowId }
+    /// Look for windows `ReadApp` doesn't list: other Spaces, background tabs. Uses up to `budget_ms`.
+    FindWindows { pid: i32, ids: Vec<model.WindowId>, budget_ms: u64 }
+    ReadBadges
+    Raise { pid: i32, id: model.WindowId }
+    Close { pid: i32, id: model.WindowId }
+    Minimize { pid: i32, id: model.WindowId, on: bool }
+    Fullscreen { pid: i32, id: model.WindowId, on: bool }
+    Survey
+    ReadSurfaces { ids: Vec<model.WindowId> }
+    /// At most `width` x `height` pixels, keeping the aspect ratio.
+    Capture { id: model.WindowId, width: u64, height: u64 }
+    /// `px` pixels square.
+    Icon { pid: i32, px: u64 }
+}
+
+priv const AX_LANES: u64 = 6
+priv const SKY_LANE: u64 = 6
+priv const IMAGE_LANE: u64 = 7
+priv const IMAGE_LANES: u64 = 3
+priv const LANES: u64 = 10
+
+priv fn job_lane(j: Job) -> u64 {
+    match j {
+        .Watch { pid } | .Unwatch { pid } | .ReadApp { pid } | .ReadFocus { pid } => ax_lane(pid)
+        .ReadWindow { pid, .. } | .FindWindows { pid, .. } | .Raise { pid, .. } | .Close { pid, .. } => ax_lane(pid)
+        .Minimize { pid, .. } | .Fullscreen { pid, .. } => ax_lane(pid)
+        .Survey | .ReadSurfaces { .. } | .ReadBadges => SKY_LANE
+        .Capture { id, .. } => IMAGE_LANE + id.raw.to_u64() % IMAGE_LANES
+        .Icon { pid, .. } => IMAGE_LANE + pid.to_u64() % IMAGE_LANES
+    }
+}
+
+priv fn ax_lane(pid: i32) -> u64 { pid.to_u64() % AX_LANES }
+
+/// What a worker thread starts with.
+priv linear struct Start { jobs: std.sync.Channel<Job>, bell: Bell, out: std.sync.Sink<Notice>, hub: Bell }
+
+/// `at_ns` is when to try again; `0` once subscribed.
+@derive(Copy)
+priv struct Watched { observer: Ref, app: Ref, tries: u32, at_ns: u64 }
+
+@derive(Copy)
+priv struct Known { pid: i32, element: Ref }
+
+priv struct Desk {
+    bell: Bell
+    watched: Map<i32, Watched>
+    /// Retained window elements by window id. A closed window's element can't be asked its id any more, only
+    /// compared with one of these.
+    known: Map<u32, Known>
+}
+
+priv const WATCH: [(str, u32); 5] = [
+    ("AXFocusedWindowChanged", AX_FOCUSED), ("AXMainWindowChanged", AX_MAIN), ("AXTitleChanged", AX_TITLED),
+    ("AXWindowCreated", AX_CREATED), ("AXUIElementDestroyed", AX_DESTROYED),
+]
+priv const WATCH_DOCK: [(str, u32); 4] = [
+    ("AXExposeShowAllWindows", AX_EXPOSE), ("AXExposeShowFrontWindows", AX_EXPOSE), ("AXExposeShowDesktop", AX_EXPOSE),
+    ("AXExposeExit", AX_EXPOSE_END),
+]
+priv const AX_FOCUSED: u32 = 1
+priv const AX_MAIN: u32 = 2
+priv const AX_TITLED: u32 = 3
+priv const AX_CREATED: u32 = 4
+priv const AX_DESTROYED: u32 = 5
+priv const AX_EXPOSE: u32 = 6
+priv const AX_EXPOSE_END: u32 = 7
+
+@c_fn("mac_on_ax")
+priv fn on_ax(_observer: u64, element: Ref, name: Ref, ctx: u64) {
+    provide { Sys } {
+        let what = text(.Some(name))
+        let kind: u32 = 0
+        for (n, k) in WATCH { if n == what { kind = k } }
+        for (n, k) in WATCH_DOCK { if n == what { kind = k } }
+        let pid: i32 = 0
+        let _ = Sys.ax_pid(element, mut pid)
+        // Retained here, released by the worker once handled.
+        bell_post(Bell { addr: ctx }, Record { kind, id: 0, space: 0, at: now(), pid, pad: 0, object: Sys.retain(element).raw })
+    }
+}
+
+priv fn work(move start: Start) needs { Sys } {
+    let Start { jobs, bell, out, hub } = start
+    bell_attach(bell)
+    let desk = Desk { bell, watched: Map.new(), known: Map.new() }
+    let open = true
+    while open {
+        desk.hear(out, hub)
+        let waiting = true
+        while waiting {
+            match jobs.try_recv() {
+                .Ok(job) => { pooled() { => desk.run(job, out, hub) } }
+                .Err(.Empty) => { waiting = false }
+                .Err(.Closed) => {
+                    waiting = false
+                    open = false
+                }
+            }
+        }
+        if open { run_loop(desk.retry(out, hub)) }
+    }
+    for pid in desk.watched.keys_view().to_vec() { desk.unwatch(pid) }
+    desk.hear(out, hub)
+    bell_free(bell)
+    std.sync.Channel.release(move jobs)
+    std.sync.Sink.release(move out)
+}
+
+priv fn tell(out: std.sync.Sink<Notice>, hub: Bell, move news: News) needs { Sys } {
+    let _ = out.try_send(move Notice { at: now(), news })
+    hub.ring()
+}
+
+priv fn Desk.run(mut d: Desk, job: Job, out: std.sync.Sink<Notice>, hub: Bell) needs { Sys } {
+    match job {
+        .Watch { pid } => d.watch(pid, out, hub)
+        .Unwatch { pid } => d.unwatch(pid)
+        .ReadApp { pid } => tell(out, hub, .AppWindows { pid, read: d.read_app(pid) })
+        .ReadFocus { pid } => {
+            if app_windows(pid) is .Some((.Some(el), _)) && window_of(el) is .Some(id) {
+                d.know(pid, id, el)
+                tell(out, hub, .WindowFocused { pid, id })
+            }
+        }
+        .ReadWindow { pid, id } => {
+            let window: Option<AxWindow> = .None
+            let _ = d.with_window(pid, id) { el =>
+                window = read_window(pid, id, el)
+                if window is .Some(_) { AX_OK } else { AX_CANNOT_COMPLETE }
+            }
+            tell(out, hub, .WindowRead { pid, id, window })
+        }
+        .FindWindows { pid, ids, budget_ms } => {
+            let windows: Vec<AxWindow> = []
+            search_windows(pid, ids, budget_ms * 1_000_000) { id, el =>
+                d.know(pid, id, el)
+                if read_window(pid, id, el) is .Some(w) { windows.push(w) }
+            }
+            tell(out, hub, .WindowsFound { pid, windows })
+        }
+        .ReadBadges => {
+            for a in elements(.Some(Sys.running_apps(Sys.workspace(Sys.workspace_class())))) {
+                if text(Sys.app_bundle_id(a)) == DOCK { tell(out, hub, .Badges { badges: read_badges(Sys.app_pid(a)) }) }
+            }
+        }
+        .Raise { pid, id } => { let _ = d.with_window(pid, id) { el => Sys.ax_do(el, cf("AXRaise")) } }
+        .Close { pid, id } => {
+            let _ = d.with_window(pid, id) { el =>
+                let button: Option<Ref> = .None
+                let err = Sys.ax_get(el, cf("AXCloseButton"), mut button)
+                if own(button) is .Some(b) && err == AX_OK { Sys.ax_do(b, cf("AXPress")) } else { err }
+            }
+        }
+        .Minimize { pid, id, on } => { let _ = d.with_window(pid, id) { el => Sys.ax_set(el, cf("AXMinimized"), cf_bool(on)) } }
+        .Fullscreen { pid, id, on } => { let _ = d.with_window(pid, id) { el => Sys.ax_set(el, cf("AXFullScreen"), cf_bool(on)) } }
+        .Survey => tell(out, hub, .Survey { survey: survey() })
+        .ReadSurfaces { ids } => tell(out, hub, .Surfaces { asked: ids.clone(), rows: surfaces(ids) })
+        .Capture { id, width, height } => tell(out, hub, .Captured { id, image: capture_window(id, width, height) })
+        .Icon { pid, px } => tell(out, hub, .Icon { pid, image: app_icon(pid, px) })
+    }
+}
+
+priv const DOCK: str = "com.apple.dock"
+
+/// The Spaces, their windows, and a row for each window.
+pub fn survey() -> Survey needs { Sys } {
+    let displays = displays()
+    let spaces: Vec<SpaceWindows> = []
+    let seen: Set<u32> = Set.new()
+    let ids: Vec<model.WindowId> = []
+    for d in displays {
+        for s in d.spaces {
+            let here = window_ids([s.id])
+            for w in here { if seen.insert(w.raw) { ids.push(w) } }
+            spaces.push(SpaceWindows { space: s.id, ids: here })
+        }
+    }
+    Survey { displays, spaces, surfaces: surfaces(ids) }
+}
+
+priv fn Desk.know(mut d: Desk, pid: i32, id: model.WindowId, el: Ref) needs { Sys } {
+    if d.known.lookup(id.raw) is .Some(old) {
+        if Sys.equal(old.element, el) != 0 { return }
+        Sys.release(old.element)
+    }
+    d.known.insert(id.raw, Known { pid, element: Sys.retain(el) })
+}
+
+priv fn Desk.forget(mut d: Desk, id: model.WindowId) needs { Sys } {
+    if d.known.remove(id.raw) is .Some(old) { Sys.release(old.element) }
+}
+
+/// Runs `f` on the window's element, asking the app for it when unknown or when the app has replaced it
+/// (Electron does, silently).
+priv fn Desk.with_window(mut d: Desk, pid: i32, id: model.WindowId, f: (Ref) -> i32) -> i32 needs { Sys } {
+    if d.known.lookup(id.raw) is .Some(k) {
+        let err = f(k.element)
+        if err != AX_INVALID_ELEMENT { return err }
+        d.forget(id)
+    }
+    if app_windows(pid) is .Some((_, windows)) {
+        for el in windows { if window_of(el) is .Some(w) { d.know(pid, w, el) } }
+    }
+    if !d.known.contains(id.raw) { search_windows(pid, [id], 250_000_000) { w, el => d.know(pid, w, el) } }
+    if d.known.lookup(id.raw) is .Some(k) { f(k.element) } else { AX_INVALID_ELEMENT }
+}
+
+priv fn Desk.read_app(mut d: Desk, pid: i32) -> Option<AppRead> needs { Sys } {
+    let .Some((key, found)) = app_windows(pid) else { return .None }
+    let focused: Option<model.WindowId> = if key is .Some(el) { window_of(el) } else { .None }
+    let windows: Vec<AxWindow> = []
+    for el in found {
+        let .Some(id) = window_of(el) else { continue }
+        d.know(pid, id, el)
+        if read_window(pid, id, el) is .Some(w) { windows.push(w) }
+    }
+    .Some(AppRead { focused, windows })
+}
+
+/// One observer per app, on its application element: that also delivers its windows' events.
+priv fn Desk.watch(mut d: Desk, pid: i32, out: std.sync.Sink<Notice>, hub: Bell) needs { Sys } {
+    if d.watched.contains(pid) { return }
+    let made: Option<Ref> = .None
+    if Sys.ax_observer(pid, Sys.on_ax_fn(), mut made) != AX_OK { return }
+    let .Some(observer) = made else { return }
+    Sys.loop_add(Sys.loop_current(), Sys.ax_source(observer), constant(Sys.common_modes()))
+    d.watched.insert(pid, Watched { observer, app: Sys.ax_app(pid), tries: 0, at_ns: 1 })
+    d.subscribe(pid, out, hub)
+}
+
+priv fn Desk.subscribe(mut d: Desk, pid: i32, out: std.sync.Sink<Notice>, hub: Bell) needs { Sys } {
+    let .Some(w) = d.watched.lookup(pid) else { return }
+    let is_dock = if Sys.app_for_pid(Sys.app_class(), pid) is .Some(a) { text(Sys.app_bundle_id(a)) == DOCK } else { false }
+    let names: Vec<str> = if is_dock { [n.clone() for (n, _) in WATCH_DOCK] } else { [n.clone() for (n, _) in WATCH] }
+    for n in names {
+        if Sys.ax_listen(w.observer, w.app, cf(n), d.bell.addr) == AX_CANNOT_COMPLETE {
+            // Still launching, or hung: 1 s, 2 s, ... up to a minute apart.
+            let delay: u64 = 1_000_000_000 * std.num.min(1u64 << w.tries, 60)
+            d.watched.insert(pid, Watched { tries: std.num.min(w.tries + 1, 6), at_ns: now() + delay, ..w })
+            return
+        }
+    }
+    d.watched.insert(pid, Watched { at_ns: 0, ..w })
+    if !is_dock { tell(out, hub, .AppWindows { pid, read: d.read_app(pid) }) }
+}
+
+/// Tries overdue subscriptions; answers how many seconds until the next.
+priv fn Desk.retry(mut d: Desk, out: std.sync.Sink<Notice>, hub: Bell) -> f64 needs { Sys } {
+    let due: Vec<i32> = []
+    for pid in d.watched.keys_view() {
+        if d.watched.lookup(pid) is .Some(w) && w.at_ns != 0 && w.at_ns <= now() { due.push(pid) }
+    }
+    for pid in due { pooled() { => d.subscribe(pid, out, hub) } }
+    let next: u64 = 3_600_000_000_000
+    let t = now()
+    for pid in d.watched.keys_view() {
+        if d.watched.lookup(pid) is .Some(w) && w.at_ns != 0 {
+            next = std.num.min(next, if w.at_ns > t { w.at_ns - t } else { 0 })
+        }
+    }
+    next.to_f64() / 1e9
+}
+
+priv fn Desk.unwatch(mut d: Desk, pid: i32) needs { Sys } {
+    if d.watched.remove(pid) is .Some(w) {
+        Sys.loop_remove(Sys.loop_current(), Sys.ax_source(w.observer), constant(Sys.common_modes()))
+        Sys.release(w.observer)
+        Sys.release(w.app)
+    }
+    let gone: Vec<u32> = []
+    for id in d.known.keys_view() { if d.known.lookup(id) is .Some(k) && k.pid == pid { gone.push(id) } }
+    for id in gone { d.forget(model.WindowId { raw: id }) }
+}
+
+/// Handles what the observers reported since last time. A title that changed many times is read once.
+priv fn Desk.hear(mut d: Desk, out: std.sync.Sink<Notice>, hub: Bell) needs { Sys } {
+    let titled: Vec<Record> = []
+    while bell_take(d.bell) is .Some(r) {
+        if r.kind == AX_TITLED && !titled.any({ t => Sys.equal(Ref { raw: t.object }, Ref { raw: r.object }) != 0 }) {
+            titled.push(r)
+            continue
+        }
+        pooled() { => d.heard(r, out, hub) }
+        Sys.release(Ref { raw: r.object })
+    }
+    for r in titled {
+        pooled() { => d.heard(r, out, hub) }
+        Sys.release(Ref { raw: r.object })
+    }
+}
+
+priv fn Desk.heard(mut d: Desk, r: Record, out: std.sync.Sink<Notice>, hub: Bell) needs { Sys } {
+    let el = Ref { raw: r.object }
+    let pid = r.pid
+    if r.kind == AX_EXPOSE || r.kind == AX_EXPOSE_END { return tell(out, hub, .MissionControl { open: r.kind == AX_EXPOSE }) }
+    let found: Option<model.WindowId> = .None
+    for id in d.known.keys_view() {
+        if d.known.lookup(id) is .Some(k) && k.pid == pid && Sys.equal(k.element, el) != 0 { found = .Some(model.WindowId { raw: id }) }
+    }
+    if r.kind == AX_DESTROYED {
+        if found is .Some(id) {
+            d.forget(id)
+            tell(out, hub, .WindowGone { pid, id })
+        }
+        return
+    }
+    if found is .None {
+        // Titles also change on buttons and such, which answer with their window's id.
+        let role: Option<Ref> = .None
+        if Sys.ax_get(el, cf("AXRole"), mut role) != AX_OK || text(own(role)) != "AXWindow" { return }
+        found = window_of(el)
+        if found is .Some(id) { d.know(pid, id, el) }
+    }
+    let .Some(id) = found else { return }
+    match r.kind {
+        1 => tell(out, hub, .WindowFocused { pid, id })
+        2 => tell(out, hub, .WindowMain { pid, id })
+        3 => {
+            let title: Option<Ref> = .None
+            if Sys.ax_get(el, cf("AXTitle"), mut title) == AX_OK { tell(out, hub, .WindowTitled { pid, id, title: text(own(title)) }) }
+        }
+        4 => tell(out, hub, .WindowAppeared { pid, id })
+        _ => {}
+    }
+}

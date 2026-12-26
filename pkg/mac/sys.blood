@@ -1,0 +1,194 @@
+/// Every macOS symbol this package calls. The ops are package-private: other packages only pass the
+/// service along (`needs { mac.Sys }`), and `alttab.main` provides it.
+namespace mac
+
+/// Any CoreFoundation or Objective-C object, borrowed unless a doc says it is owned. Never null.
+@derive(Copy)
+@repr(transparent) pub struct Ref { priv raw: u64 }
+
+@derive(Copy)
+@repr(transparent) priv struct Sel { priv raw: u64 }
+
+@derive(Copy)
+@repr(C) priv struct Point { x: f64, y: f64 }
+@derive(Copy)
+@repr(C) priv struct Size { w: f64, h: f64 }
+@derive(Copy)
+@repr(C) priv struct Box4 { x: f64, y: f64, w: f64, h: f64 }
+@derive(Copy)
+@repr(C) priv struct Range { at: i64, len: i64 }
+/// `ProcessSerialNumber`.
+@derive(Copy)
+@repr(C) priv struct Psn { high: u32, low: u32 }
+
+pub shareable extern service Sys {
+    // libc
+    priv fn alloc_c(n: u64) -> u64 = "malloc";
+    priv fn free_c(p: u64) = "free";
+    priv fn pipe(@ptr mut fds: [i32]) -> i32 = "pipe";
+    priv fn fcntl(fd: i32, cmd: i32, arg: i32) -> i32 = "fcntl";
+    priv fn close_fd(fd: i32) -> i32 = "close";
+    priv fn read_record(fd: i32, mut s: Record, n: u64) -> i64 = "read";
+    priv fn write_record(fd: i32, s: Record, n: u64) -> i64 = "write";
+    priv fn getpid() -> i32 = "getpid";
+    priv fn peek_bell(mut dst: BellMem, src: u64, n: u64) = "memcpy";
+    priv fn poke_bell(dst: u64, src: BellMem, n: u64) = "memcpy";
+    priv fn peek_ref(mut dst: Ref, src: std.ffi.Ptr<Ref>, n: u64) = "memcpy";
+    priv fn peek_u32(mut dst: u32, src: u64, n: u64) = "memcpy";
+    priv fn peek_u64(mut dst: u64, src: u64, n: u64) = "memcpy";
+    priv fn poke_u64(dst: u64, @ptr src: [u64], n: u64) = "memcpy";
+
+    // CoreFoundation
+    priv fn pool_push() -> u64 = "objc_autoreleasePoolPush";
+    priv fn pool_pop(token: u64) = "objc_autoreleasePoolPop";
+    priv fn retain(x: Ref) -> Ref = "CFRetain";
+    priv fn release(x: Ref) = "CFRelease";
+    priv fn autorelease(x: Ref) -> Ref = "CFAutorelease";
+    priv fn equal(a: Ref, b: Ref) -> u8 = "CFEqual";
+    priv fn hash(a: Ref) -> u64 = "CFHash";
+    priv fn type_of(x: Ref) -> u64 = "CFGetTypeID";
+    priv fn string_type() -> u64 = "CFStringGetTypeID";
+    priv fn array_type() -> u64 = "CFArrayGetTypeID";
+    priv fn number_type() -> u64 = "CFNumberGetTypeID";
+    priv fn bool_type() -> u64 = "CFBooleanGetTypeID";
+    priv fn url_type() -> u64 = "CFURLGetTypeID";
+    priv fn string_new(alloc: u64, @ptr bytes: [u8], len: i64, encoding: u32, external: u8) -> Option<Ref> = "CFStringCreateWithBytes";
+    priv fn string_len(s: Ref) -> i64 = "CFStringGetLength";
+    priv fn string_bytes(s: Ref, move range: Range, encoding: u32, loss: u8, external: u8, @ptr mut buf: [u8], max: i64, mut used: i64) -> i64 = "CFStringGetBytes";
+    priv fn url_path(u: Ref, style: i64) -> Option<Ref> = "CFURLCopyFileSystemPath";
+    priv fn number_get(n: Ref, kind: i64, mut out: i64) -> u8 = "CFNumberGetValue";
+    priv fn number_new(alloc: u64, kind: i64, @ptr value: [i64]) -> Ref = "CFNumberCreate";
+    priv fn bool_get(b: Ref) -> u8 = "CFBooleanGetValue";
+    @c_symbol("kCFBooleanTrue") priv fn cf_true() -> std.ffi.Ptr<Ref>;
+    @c_symbol("kCFBooleanFalse") priv fn cf_false() -> std.ffi.Ptr<Ref>;
+    @c_symbol("kCFTypeArrayCallBacks") priv fn array_callbacks() -> std.ffi.Ptr<u8>;
+    priv fn array_new(alloc: u64, cap: i64, callbacks: std.ffi.Ptr<u8>) -> Ref = "CFArrayCreateMutable";
+    priv fn array_push(a: Ref, x: Ref) = "CFArrayAppendValue";
+    priv fn array_len(a: Ref) -> i64 = "CFArrayGetCount";
+    priv fn array_at(a: Ref, i: i64) -> Option<Ref> = "CFArrayGetValueAtIndex";
+    priv fn dict_get(d: Ref, key: Ref) -> Option<Ref> = "CFDictionaryGetValue";
+    priv fn data_new(alloc: u64, @ptr bytes: [u8], len: i64) -> Ref = "CFDataCreate";
+    priv fn data_ptr(d: Ref) -> u64 = "CFDataGetBytePtr";
+    priv fn uuid_string(alloc: u64, u: Ref) -> Option<Ref> = "CFUUIDCreateString";
+
+    // SkyLight
+    priv fn connection() -> u32 = "CGSMainConnectionID";
+    priv fn query_windows(cid: u32, ids: Ref, options: i32) -> Option<Ref> = "SLSWindowQueryWindows";
+    priv fn query_rows(query: Ref) -> Option<Ref> = "SLSWindowQueryResultCopyWindows";
+    priv fn row_next(it: Ref) -> u8 = "SLSWindowIteratorAdvance";
+    priv fn row_id(it: Ref) -> u32 = "SLSWindowIteratorGetWindowID";
+    priv fn row_parent(it: Ref) -> u32 = "SLSWindowIteratorGetParentID";
+    priv fn row_pid(it: Ref) -> i32 = "SLSWindowIteratorGetPID";
+    priv fn row_alpha(it: Ref) -> f32 = "SLSWindowIteratorGetAlpha";
+    priv fn row_attributes(it: Ref) -> u64 = "SLSWindowIteratorGetAttributes";
+    priv fn row_level(it: Ref) -> i32 = "SLSWindowIteratorGetLevel";
+    priv fn row_space_mask(it: Ref) -> u64 = "SLSWindowIteratorGetSpaceTypeMask";
+    priv fn row_tags(it: Ref) -> u64 = "SLSWindowIteratorGetTags";
+    priv fn row_bounds(it: Ref) -> Box4 = "SLSWindowIteratorGetBounds";
+    priv fn row_title(it: Ref) -> Option<Ref> = "SLSWindowIteratorCopyTitle";
+    priv fn display_spaces(cid: u32) -> Option<Ref> = "CGSCopyManagedDisplaySpaces";
+    priv fn windows_in_spaces(cid: u32, owner: u32, spaces: Ref, options: u32, mut set: u64, mut clear: u64) -> Option<Ref> = "CGSCopyWindowsWithOptionsAndTags";
+    priv fn spaces_of_windows(cid: u32, mask: u32, ids: Ref) -> Option<Ref> = "CGSCopySpacesForWindows";
+    priv fn menu_bar_display(cid: u32) -> Option<Ref> = "CGSCopyActiveMenuBarDisplayIdentifier";
+
+    // Displays and AppKit
+    priv fn display_uuid(id: u32) -> Option<Ref> = "CGDisplayCreateUUIDFromDisplayID";
+    priv fn display_bounds(id: u32) -> Box4 = "CGDisplayBounds";
+    @objc_class("NSScreen") priv fn screen_class() -> Ref;
+    @objc("screens") priv fn screens(c: Ref) -> Ref;
+    @objc("deviceDescription") priv fn screen_info(s: Ref) -> Ref;
+    @objc("frame") priv fn screen_frame(s: Ref) -> Box4;
+    @objc("visibleFrame") priv fn screen_visible(s: Ref) -> Box4;
+    @objc("backingScaleFactor") priv fn screen_scale(s: Ref) -> f64;
+    @objc_class("NSWorkspace") priv fn workspace_class() -> Ref;
+    @objc("sharedWorkspace") priv fn workspace(c: Ref) -> Ref;
+    @objc("runningApplications") priv fn running_apps(ws: Ref) -> Ref;
+    @objc("frontmostApplication") priv fn front_app(ws: Ref) -> Option<Ref>;
+    @objc_class("NSRunningApplication") priv fn app_class() -> Ref;
+    @objc("runningApplicationWithProcessIdentifier:") priv fn app_for_pid(c: Ref, pid: i32) -> Option<Ref>;
+    @objc("processIdentifier") priv fn app_pid(a: Ref) -> i32;
+    @objc("bundleIdentifier") priv fn app_bundle_id(a: Ref) -> Option<Ref>;
+    @objc("localizedName") priv fn app_name(a: Ref) -> Option<Ref>;
+    @objc("bundleURL") priv fn app_url(a: Ref) -> Option<Ref>;
+    @objc("activationPolicy") priv fn app_policy(a: Ref) -> i64;
+    @objc("isHidden") priv fn app_hidden(a: Ref) -> u8;
+
+    // Run loop
+    priv fn loop_current() -> u64 = "CFRunLoopGetCurrent";
+    priv fn loop_run(mode: Ref, seconds: f64, one_source: u8) -> i32 = "CFRunLoopRunInMode";
+    priv fn loop_add(at: u64, source: u64, mode: Ref) = "CFRunLoopAddSource";
+    priv fn loop_remove(at: u64, source: u64, mode: Ref) = "CFRunLoopRemoveSource";
+    priv fn loop_wake(at: u64) = "CFRunLoopWakeUp";
+    priv fn source_new(alloc: u64, order: i64, @ptr context: [u64]) -> u64 = "CFRunLoopSourceCreate";
+    priv fn source_signal(source: u64) = "CFRunLoopSourceSignal";
+    priv fn source_end(source: u64) = "CFRunLoopSourceInvalidate";
+    priv fn release_raw(x: u64) = "CFRelease";
+    @c_symbol("kCFRunLoopDefaultMode") priv fn default_mode() -> std.ffi.Ptr<Ref>;
+    @c_symbol("kCFRunLoopCommonModes") priv fn common_modes() -> std.ffi.Ptr<Ref>;
+
+    // Notifications
+    priv fn sky_listen(cid: u32, cb: std.ffi.CFn<fn(u32, u64, u64, u64, u32) -> ()>, event: u32, ctx: u64) -> i32 = "SLSRegisterConnectionNotifyProc";
+    priv fn sky_unlisten(cid: u32, cb: std.ffi.CFn<fn(u32, u64, u64, u64, u32) -> ()>, event: u32, ctx: u64) -> i32 = "SLSRemoveConnectionNotifyProc";
+    @c_symbol("mac_on_sky") priv fn on_sky_fn() -> std.ffi.CFn<fn(u32, u64, u64, u64, u32) -> ()>;
+    priv fn sky_watch(cid: u32, @ptr ids: [u32], n: i32) -> i32 = "SLSRequestNotificationsForWindows";
+    priv fn on_displays(cb: std.ffi.CFn<fn(u32, u32, u64) -> ()>, ctx: u64) -> i32 = "CGDisplayRegisterReconfigurationCallback";
+    priv fn off_displays(cb: std.ffi.CFn<fn(u32, u32, u64) -> ()>, ctx: u64) -> i32 = "CGDisplayRemoveReconfigurationCallback";
+    @c_symbol("mac_on_display") priv fn on_display_fn() -> std.ffi.CFn<fn(u32, u32, u64) -> ()>;
+    priv fn center_distributed() -> Ref = "CFNotificationCenterGetDistributedCenter";
+    priv fn center_local() -> Ref = "CFNotificationCenterGetLocalCenter";
+    priv fn center_add(c: Ref, observer: u64, cb: std.ffi.CFn<fn(u64, u64, Ref, u64, u64) -> ()>, name: Ref, object: u64, behavior: i64) = "CFNotificationCenterAddObserver";
+    priv fn center_remove(c: Ref, observer: u64) = "CFNotificationCenterRemoveEveryObserver";
+    @c_symbol("mac_on_cf_note") priv fn on_cf_note_fn() -> std.ffi.CFn<fn(u64, u64, Ref, u64, u64) -> ()>;
+    @objc("notificationCenter") priv fn workspace_center(ws: Ref) -> Ref;
+    @objc("addObserver:selector:name:object:") priv fn observe(center: Ref, target: Ref, sel: Sel, name: Ref, object: Option<Ref>);
+    @objc("removeObserver:") priv fn unobserve(center: Ref, target: Ref);
+    @objc("addObserver:forKeyPath:options:context:") priv fn observe_key(o: Ref, target: Ref, key: Ref, options: u64, ctx: u64);
+    @objc("removeObserver:forKeyPath:") priv fn unobserve_key(o: Ref, target: Ref, key: Ref);
+    @objc("userInfo") priv fn note_info(n: Ref) -> Option<Ref>;
+    @objc("name") priv fn note_name(n: Ref) -> Ref;
+    priv fn sel(name: std.ffi.CStr) -> Sel = "sel_registerName";
+    @objc_class("NSObject") priv fn object_class() -> Ref;
+    priv fn class_new(parent: Ref, name: std.ffi.CStr, extra: u64) -> Option<Ref> = "objc_allocateClassPair";
+    priv fn class_named(name: std.ffi.CStr) -> Option<Ref> = "objc_getClass";
+    priv fn class_done(c: Ref) = "objc_registerClassPair";
+    priv fn class_method(c: Ref, sel: Sel, imp: std.ffi.CFn<fn(u64, u64, Ref) -> ()>, types: std.ffi.CStr) -> u8 = "class_addMethod";
+    priv fn class_key_method(c: Ref, sel: Sel, imp: std.ffi.CFn<fn(u64, u64, u64, u64, u64, u64) -> ()>, types: std.ffi.CStr) -> u8 = "class_addMethod";
+    @c_symbol("mac_on_note") priv fn on_note_fn() -> std.ffi.CFn<fn(u64, u64, Ref) -> ()>;
+    @c_symbol("mac_on_key") priv fn on_key_fn() -> std.ffi.CFn<fn(u64, u64, u64, u64, u64, u64) -> ()>;
+    priv fn instance(c: Ref, extra: u64) -> Ref = "class_createInstance";
+    priv fn instance_extra(o: u64) -> u64 = "object_getIndexedIvars";
+
+    // Accessibility
+    priv fn ax_app(pid: i32) -> Ref = "AXUIElementCreateApplication";
+    priv fn ax_system() -> Ref = "AXUIElementCreateSystemWide";
+    priv fn ax_timeout(el: Ref, seconds: f32) -> i32 = "AXUIElementSetMessagingTimeout";
+    priv fn ax_get_many(el: Ref, names: Ref, options: u32, mut out: Option<Ref>) -> i32 = "AXUIElementCopyMultipleAttributeValues";
+    priv fn ax_get(el: Ref, name: Ref, mut out: Option<Ref>) -> i32 = "AXUIElementCopyAttributeValue";
+    priv fn ax_set(el: Ref, name: Ref, value: Ref) -> i32 = "AXUIElementSetAttributeValue";
+    priv fn ax_do(el: Ref, action: Ref) -> i32 = "AXUIElementPerformAction";
+    priv fn ax_pid(el: Ref, mut pid: i32) -> i32 = "AXUIElementGetPid";
+    priv fn ax_window(el: Ref, mut id: u32) -> i32 = "_AXUIElementGetWindow";
+    priv fn ax_from_token(token: Ref) -> Option<Ref> = "_AXUIElementCreateWithRemoteToken";
+    priv fn ax_element_type() -> u64 = "AXUIElementGetTypeID";
+    priv fn ax_value_type() -> u64 = "AXValueGetTypeID";
+    priv fn ax_point(v: Ref, kind: u32, mut out: Point) -> u8 = "AXValueGetValue";
+    priv fn ax_size(v: Ref, kind: u32, mut out: Size) -> u8 = "AXValueGetValue";
+    priv fn ax_observer(pid: i32, cb: std.ffi.CFn<fn(u64, Ref, Ref, u64) -> ()>, mut out: Option<Ref>) -> i32 = "AXObserverCreate";
+    @c_symbol("mac_on_ax") priv fn on_ax_fn() -> std.ffi.CFn<fn(u64, Ref, Ref, u64) -> ()>;
+    priv fn ax_listen(obs: Ref, el: Ref, name: Ref, ctx: u64) -> i32 = "AXObserverAddNotification";
+    priv fn ax_source(obs: Ref) -> u64 = "AXObserverGetRunLoopSource";
+
+    // Images
+    priv fn capture(cid: u32, @ptr ids: [u32], n: u32, options: u32) -> Option<Ref> = "CGSHWCaptureWindowList";
+    priv fn image_width(i: Ref) -> u64 = "CGImageGetWidth";
+    priv fn image_height(i: Ref) -> u64 = "CGImageGetHeight";
+    priv fn image_type() -> u64 = "CGImageGetTypeID";
+    priv fn srgb(name: Ref) -> Option<Ref> = "CGColorSpaceCreateWithName";
+    @c_symbol("kCGColorSpaceSRGB") priv fn srgb_name() -> std.ffi.Ptr<Ref>;
+    priv fn bitmap(data: u64, w: u64, h: u64, bits: u64, row: u64, space: Ref, info: u32) -> Option<Ref> = "CGBitmapContextCreate";
+    priv fn bitmap_quality(c: Ref, q: i32) = "CGContextSetInterpolationQuality";
+    priv fn bitmap_draw(c: Ref, move r: Box4, image: Ref) = "CGContextDrawImage";
+    priv fn bitmap_image(c: Ref) -> Option<Ref> = "CGBitmapContextCreateImage";
+    @objc("icon") priv fn app_icon(a: Ref) -> Option<Ref>;
+    @objc("CGImageForProposedRect:context:hints:") priv fn icon_image(i: Ref, mut r: Box4, ctx: Option<Ref>, hints: Option<Ref>) -> Option<Ref>;
+}

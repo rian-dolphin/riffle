@@ -1,0 +1,66 @@
+/// Displays and Spaces.
+namespace mac
+
+/// The Spaces of one display, in Mission Control order.
+@derive(Eq, Show)
+pub struct Display {
+    /// Display UUID; `"Main"` when "Displays have separate Spaces" is off and all screens share one list.
+    pub uuid: str
+    pub current: u64
+    pub spaces: Vec<model.Space>
+}
+
+/// `kCGSSpaceFullscreen`: a fullscreen app's or Split View's own Space.
+priv const SPACE_FULLSCREEN: i64 = 4
+
+pub fn displays() -> Vec<Display> needs { Sys } {
+    pooled() {
+        let out: Vec<Display> = []
+        let index: u64 = 0
+        for d in elements(own(Sys.display_spaces(Sys.connection()))) {
+            let spaces: Vec<model.Space> = []
+            for s in elements(get(d, "Spaces")) {
+                index += 1
+                spaces.push(model.Space { id: number(get(s, "id64")).to_u64(), index, fullscreen: number(get(s, "type")) == SPACE_FULLSCREEN })
+            }
+            let current = if get(d, "Current Space") is .Some(c) { number(get(c, "id64")).to_u64() } else { 0 }
+            out.push(Display { uuid: text(get(d, "Display Identifier")), current, spaces })
+        }
+        out
+    }
+}
+
+/// Connected screens, the one with the menu bar first. Empty for a moment while displays reconfigure.
+/// Main thread only: `NSScreen`.
+pub fn screens() -> Vec<model.Screen> needs { Sys } {
+    let spaces = displays()
+    pooled() {
+        let out: Vec<model.Screen> = []
+        let height: f64 = 0.0
+        for s in elements(.Some(Sys.screens(Sys.screen_class()))) {
+            // AppKit's origin is the bottom-left corner of the first screen.
+            if out.is_empty() { height = Sys.screen_frame(s).h }
+            let id = number(get(Sys.screen_info(s), "NSScreenNumber")).to_u32()
+            let uuid = if own(Sys.display_uuid(id)) is .Some(u) { text(own(Sys.uuid_string(0, u))) } else { "" }
+            let f = Sys.display_bounds(id)
+            let v = Sys.screen_visible(s)
+            let current: u64 = 0
+            for d in spaces {
+                if d.uuid == uuid || d.uuid == "Main" { current = d.current }
+            }
+            out.push(model.Screen {
+                uuid
+                frame: model.Rect { x: f.x, y: f.y, w: f.w, h: f.h }
+                visible: model.Rect { x: v.x, y: height - v.y - v.h, w: v.w, h: v.h }
+                scale: Sys.screen_scale(s)
+                current_space: current
+            })
+        }
+        out
+    }
+}
+
+/// UUID of the display whose menu bar is active (the others' are dimmed).
+pub fn active_display() -> str needs { Sys } {
+    pooled() { text(own(Sys.menu_bar_display(Sys.connection()))) }
+}
