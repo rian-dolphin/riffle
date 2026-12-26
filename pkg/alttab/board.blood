@@ -96,9 +96,12 @@ priv fn on_input(mut b: Board, i: mac.Input) -> mac.Verdict {
                 return .Swallow
             }
             let .Some(r) = b.panel else { return .Pass }
-            if r.contains(x, y) { return .Pass }
+            // Without a session the panel is only still on its way out.
+            if b.machine.session() is .None || r.contains(x, y) { return .Pass }
             b.pressed += 1
             b.orders.push(Order { what: .ClickOutside, at, serial: b.serial })
+            // Closed here too: were the main thread stuck, every click and key after this one would be lost.
+            close_session(mut b, b.serial)
             .Swallow
         }
         .Interrupted => .Pass

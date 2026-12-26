@@ -32,14 +32,38 @@ test "closing an old session leaves the one the tap has opened since" {
     assert b.machine.session() is .None
 }
 
-test "a click outside the panel is swallowed with its release, one inside is the panel's" {
+/// The switcher open for good, as `alttab show` leaves it, its panel in the middle of the screen.
+priv fn open_board() -> Board {
     let b = new_board()
-    assert on_input(mut b, .Button { down: true, x: 5.0, y: 5.0, at: 1 }) is .Pass
+    let r = b.machine.open_external(b.bindings, 0)
+    obey(mut b, r, 0)
     b.panel = .Some(model.Rect { x: 100.0, y: 100.0, w: 50.0, h: 50.0 })
+    b
+}
+
+test "a click outside the panel is swallowed with its release, one inside is the panel's" {
+    let b = open_board()
+    b.orders = []
     assert on_input(mut b, .Button { down: true, x: 120.0, y: 120.0, at: 1 }) is .Pass
     assert on_input(mut b, .Button { down: false, x: 120.0, y: 120.0, at: 1 }) is .Pass
     assert on_input(mut b, .Button { down: true, x: 5.0, y: 5.0, at: 1 }) is .Swallow
     b.panel = .None
     assert on_input(mut b, .Button { down: false, x: 5.0, y: 5.0, at: 1 }) is .Swallow
     assert b.orders.len() == 1 && b.orders[0].what == .ClickOutside
+}
+
+test "one click outside gives everything back, even if the main thread never looks" {
+    let b = open_board()
+    assert on_input(mut b, .Button { down: true, x: 5.0, y: 5.0, at: 1 }) is .Swallow
+    assert on_input(mut b, .Button { down: false, x: 5.0, y: 5.0, at: 1 }) is .Swallow
+    assert on_input(mut b, .Button { down: true, x: 5.0, y: 5.0, at: 1 }) is .Pass
+    assert on_input(mut b, key(0, true, 0, 'a')) is .Pass
+}
+
+test "clicks right after the switch are the app's, though the panel is still up" {
+    let b = new_board()
+    let _ = on_input(mut b, key(TAB, true, ALT_FLAG, 9))
+    b.panel = .Some(model.Rect { x: 100.0, y: 100.0, w: 50.0, h: 50.0 })
+    let _ = on_input(mut b, .Flags { code: 58, flags: 0, at: 6 * MS })
+    assert on_input(mut b, .Button { down: true, x: 5.0, y: 5.0, at: 7 * MS }) is .Pass
 }
