@@ -14,8 +14,10 @@ pub enum Event {
     MiddleClick(u64)
     /// One of the buttons over the hovered thumbnail.
     Action { tile: u64, action: model.WindowAction }
-    /// A file is being dragged over this tile. Not repeated while it stays there.
+    /// A file is being dragged over this tile. Repeated when it has moved on a little, not while it rests.
     DragOver(u64)
+    /// It isn't over a tile any more.
+    DragOut
     Drop { tile: u64, urls: Vec<str> }
     /// The search field's whole text, after each change.
     Search(str)
@@ -112,6 +114,36 @@ priv fn reopened(this: Obj, cmd: Sel, app: Option<Obj>) -> i64 {
     0
 }
 
+/// `applicationShouldTerminate:`: a quit from outside, such as the Dock's or Activity Monitor's. The caller
+/// ends the app its own way instead, with nothing left half done. At logout and shutdown it's yes, or macOS
+/// would take it for a refusal.
+@c_fn("panel_terminate")
+priv fn should_terminate(this: Obj, cmd: Sel, app: Option<Obj>) -> i64 {
+    provide { Kit } {
+        // `kAEQuitReason`
+        if Kit.apple_event(Kit.apple_events(class(c"NSAppleEventManager"))) is .Some(e) && Kit.event_parameter(e, 0x7768_793F).is_some() { return 1 }
+        post(PICK, Point { x: 0.0, y: 0.0 }, TAG_QUIT)
+    }
+    0
+}
+
+/// `iconClicked:`: a left click opens the menu, a right click the switcher, as in AltTab.
+@c_fn("panel_icon_clicked")
+priv fn icon_clicked(this: Obj, cmd: Sel, sender: Option<Obj>) -> i64 {
+    provide { Kit } {
+        let right = if Kit.current_event(app_object()) is .Some(e) { Kit.event_type(e) == RIGHT_DOWN } else { false }
+        if right {
+            post(PICK, Point { x: 0.0, y: 0.0 }, TAG_SHOW)
+        } else if sender is .Some(button) && Kit.menu_of(button) is .Some(menu) {
+            Kit.highlight(button, true)
+            // The button's coordinates are flipped: this is just below it.
+            let _ = Kit.pop_up(menu, .None, Point { x: 0.0, y: Kit.frame(button).h + 5.0 }, button)
+            Kit.highlight(button, false)
+        }
+    }
+    0
+}
+
 /// `draggingEntered:` and `draggingUpdated:`. Answers `NSDragOperationLink`.
 @c_fn("panel_drag_over")
 priv fn drag_over(this: Obj, cmd: Sel, info: Option<Obj>) -> i64 {
@@ -149,6 +181,8 @@ priv fn register_classes() needs { Kit } {
     let target = Kit.allocate_class(class(c"NSObject"), c"AltTabTarget", 0)
     let _ = Kit.add_method(target, Kit.selector(c"pick:"), Kit.pick_imp(), c"v@:@")
     let _ = Kit.add_method(target, Kit.selector(c"applicationShouldHandleReopen:hasVisibleWindows:"), Kit.reopen_imp(), c"B@:@B")
+    let _ = Kit.add_method(target, Kit.selector(c"applicationShouldTerminate:"), Kit.terminate_imp(), c"Q@:@")
+    let _ = Kit.add_method(target, Kit.selector(c"iconClicked:"), Kit.icon_imp(), c"v@:@")
     Kit.register_class(target)
     let view = Kit.allocate_class(class(c"NSView"), c"AltTabView", 0)
     // Top-left origin, for the view and the layers in it.

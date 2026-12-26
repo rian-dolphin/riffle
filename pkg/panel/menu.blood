@@ -24,7 +24,12 @@ pub fn App.set_menu_icon(mut a: App, icon: Option<prefs.MenubarIcon>) needs { Na
                 if a.status_item.is_none() {
                     // Square.
                     let item = Kit.retain(Kit.status_item(bar, -2.0))
-                    Kit.set_menu(item, make_menu(a.target, a.lang))
+                    let button = Kit.item_button(item)
+                    // Not the item's own menu, which would open on every click.
+                    Kit.set_menu(button, make_menu(a.target, a.lang))
+                    Kit.set_target(button, a.target)
+                    Kit.set_action(button, Kit.selector(c"iconClicked:"))
+                    let _ = Kit.send_action_on(button, 1 << LEFT_DOWN | 1 << RIGHT_DOWN)
                     a.status_item = .Some(item)
                 }
                 let filled = match kind {

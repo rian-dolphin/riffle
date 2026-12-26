@@ -12,6 +12,9 @@ priv const LEVEL: i64 = 101
 /// mouse nobody is using.
 priv const DEAD_ZONE: f64 = 25.0
 
+/// A dragged file that moves no further than this is resting.
+priv const DRAG_REST: f64 = 5.0
+
 priv const FADE_OUT: f64 = 0.15
 priv const FADE_IN: f64 = 0.3
 
@@ -51,6 +54,9 @@ pub struct App {
     /// Set until the mouse has left the dead zone around it.
     priv rest: Option<(f64, f64)> = .None
     priv drag: Option<u64> = .None
+    /// Where the last `DragOver` was.
+    priv drag_x: f64 = 0.0
+    priv drag_y: f64 = 0.0
     priv editing: bool = false
     priv typed: str = ""
     priv timers: Vec<Timer> = []
@@ -434,7 +440,7 @@ pub fn App.set_language(mut a: App, lang: l10n.Lang) needs { Native } {
     a.lang = lang
     pooled() {
         Kit.set_placeholder(a.field, ns(l10n.text(lang, .SwitcherSearchPlaceholder)))
-        if a.status_item is .Some(item) { Kit.set_menu(item, make_menu(a.target, lang)) }
+        if a.status_item is .Some(item) { Kit.set_menu(Kit.item_button(item), make_menu(a.target, lang)) }
     }
 }
 
@@ -586,13 +592,26 @@ priv fn App.settle(mut a: App) needs { Native } {
     }
 }
 
+/// Where tile `i` is on screen, scrolled off or not.
+pub fn App.tile_frame(a: App, i: u64) -> model.Rect {
+    if i >= a.scene.grid.tiles.len() { return model.Rect {} }
+    let r = a.scene.grid.tiles[i].frame
+    let v = viewport(a.scene)
+    model.Rect { x: a.scene.grid.panel.x + v.x + r.x, y: a.scene.grid.panel.y + v.y + r.y - a.scroll, w: r.w, h: r.h }
+}
+
+/// The buttons tile `i` has under the mouse, and where on screen.
+pub fn App.tile_buttons(a: App, i: u64) -> Vec<(model.WindowAction, model.Rect)> {
+    if i >= a.scene.tiles.len() { return [] }
+    let at = a.tile_frame(i)
+    [(b.0, model.Rect { x: at.x + b.1.x, y: at.y + b.1.y, w: b.1.w, h: b.1.h }) for b in buttons(a.scene.tiles[i], a.scene.grid.tiles[i], a.scene.look)]
+}
+
 /// One accessibility element per tile, so VoiceOver and UI scripts see a list of windows.
 priv fn App.describe(a: App) needs { Kit } {
     let all = Kit.new_array(class(c"NSMutableArray"))
     for i in 0..a.scene.tiles.len() {
-        let r = a.scene.grid.tiles[i].frame
-        let v = viewport(a.scene)
-        let at = to_appkit(model.Rect { x: a.scene.grid.panel.x + v.x + r.x, y: a.scene.grid.panel.y + v.y + r.y - a.scroll, w: r.w, h: r.h })
+        let at = to_appkit(a.tile_frame(i))
         let e = Kit.new_element(class(c"NSAccessibilityElement"), ns("AXButton"), at, ns(spoken(a.scene.tiles[i], a.lang)), a.canvas)
         Kit.set_ax_selected(e, a.scene.selected == .Some(i))
         Kit.append(all, e)
@@ -627,10 +646,7 @@ priv fn App.take(mut a: App, e: Obj) -> Option<Event> needs { Kit } {
                 return picked(tag)
             }
             DRAG => return a.dragged(at.x, a.scene.grid.panel.h - at.y)
-            DRAG_EXIT => {
-                a.drag = .None
-                return a.hover(.Nothing)
-            }
+            DRAG_EXIT => return a.drag_out()
             DROP => return a.dropped(at.x, a.scene.grid.panel.h - at.y, Obj { raw: Kit.data1(e).to_u64() })
             _ => {}
         }
@@ -738,10 +754,24 @@ priv fn App.dragged(mut a: App, x: f64, y: f64) -> Option<Event> needs { Kit } {
         .Tile(i) => .Some(i)
         _ => .None
     }
-    if tile == a.drag { return .None }
+    let .Some(i) = tile else { return a.drag_out() }
+    // The panel opened under it.
+    if !a.awake() { return .None }
+    let dx = x - a.drag_x
+    let dy = y - a.drag_y
+    if tile == a.drag && dx * dx + dy * dy <= DRAG_REST * DRAG_REST { return .None }
     a.drag = tile
-    let _ = a.hover(match tile { .Some(i) => .Tile(i), .None => .Nothing })
-    match tile { .Some(i) => .Some(.DragOver(i)), .None => .None }
+    a.drag_x = x
+    a.drag_y = y
+    let _ = a.hover(.Tile(i))
+    .Some(.DragOver(i))
+}
+
+priv fn App.drag_out(mut a: App) -> Option<Event> needs { Kit } {
+    let _ = a.hover(.Nothing)
+    if a.drag is .None { return .None }
+    a.drag = .None
+    .Some(.DragOut)
 }
 
 priv fn App.dropped(mut a: App, x: f64, y: f64, text: Obj) -> Option<Event> needs { Kit } {
