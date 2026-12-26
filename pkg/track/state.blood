@@ -78,6 +78,11 @@ priv struct Proc {
 @derive(Copy)
 priv struct Visit { pid: i32 = 0, id: model.WindowId = model.WindowId { raw: 0 }, before: u64 = 0, until: u64 = 0 }
 
+/// The last `Event.Chosen`. Until `until`, reports of another window or app in front are taken for late news
+/// of the switches before it.
+@derive(Copy)
+priv struct Choice { pid: i32 = 0, id: model.WindowId = model.WindowId { raw: 0 }, until: u64 = 0 }
+
 @derive(Copy)
 priv struct Gone { id: model.WindowId, at: u64 }
 
@@ -92,6 +97,7 @@ pub struct State {
     /// The newest focus time, always even. `succeed` puts the tab that was replaced just behind it.
     priv tick: u64 = 0
     priv visit: Visit = Visit {}
+    priv choice: Choice = Choice {}
     /// Destroyed windows, so an answer sent before can't bring them back.
     priv gone: Vec<Gone> = []
     /// The last `Event.SpaceChanged`, `0` for none.

@@ -13,6 +13,8 @@ priv const VISIT_MS: u64 = 250
 /// A read sent right after an activation can beat the app to its own key window change and name the
 /// window being left. The app's notification follows, late if the app is busy.
 priv const READ_VISIT_MS: u64 = 1000
+/// Longer than any app took to name the window it was switched to, unless it was busy.
+priv const CHOICE_MS: u64 = 400
 priv const FADE_MS: u64 = 300
 priv const MAX_FADES: u64 = 3
 priv const MAX_ASKS: u64 = 4
@@ -35,6 +37,7 @@ pub fn reduce(mut s: State, move event: Event, now: u64) -> Vec<Effect> {
             if proc_at(s, pid) is .Some(p) { s.procs[p].badge = move text }
         },
         .Activated(pid) => activate(mut s, pid, now, mut fx),
+        .Chosen(id) => choose(mut s, id, now, mut fx),
         .Surfaces { issued, scope, visible, rows } => {
             read_surfaces(mut s, issued, scope, move visible, move rows, now, mut fx)
         },
@@ -446,7 +449,32 @@ priv fn share_bar(mut s: State, i: u64, token: u64) {
 // Only two things say where the user is: which process is in front, and which window that process calls its
 // key window. The WindowServer's own order says neither, so no surface event moves the focus order.
 
+priv fn choose(mut s: State, id: model.WindowId, now: u64, mut fx: Vec<Effect>) {
+    let .Some(i) = win_at(s, id) else { return }
+    let pid = s.wins[i].row.pid
+    let .Some(p) = proc_at(s, pid) else { return }
+    s.choice = Choice { pid, id, until: now + CHOICE_MS }
+    if s.front != pid {
+        s.front = pid
+        s.front_since = now
+    }
+    s.procs[p].key = id
+    s.procs[p].key_at = now
+    s.procs[p].visited = true
+    settle(mut s, pid)
+    // Neither the visit before this one nor this one is an app raising its windows.
+    s.visit = Visit {}
+    visit(mut s, i, now, 0)
+    s.visit = Visit {}
+    // The app has the last word: a dialog may have the keyboard instead.
+    fx.push(.ReadFocus { pid, after: CHOICE_MS })
+}
+
 priv fn activate(mut s: State, pid: i32, now: u64, mut fx: Vec<Effect>) {
+    if pid != s.choice.pid && now < s.choice.until {
+        fx.push(.Snapshot { after: s.choice.until - now })
+        return
+    }
     let returned = pid != s.front
     let before = s.front_since
     if returned {
@@ -482,6 +510,10 @@ priv fn name_key(mut s: State, pid: i32, id: model.WindowId, at: u64, now: u64, 
     if id.raw == 0 || pid == s.own || is_gone(s, id, at) { return }
     let .Some(p) = proc_at(s, pid) else { return fx.push(.ReadProcess { pid }) }
     if at < s.procs[p].key_at { return }
+    if pid == s.choice.pid && id != s.choice.id && now < s.choice.until {
+        fx.push(.ReadFocus { pid, after: s.choice.until - now })
+        return
+    }
     s.procs[p].key = id
     s.procs[p].key_at = at
     if win_at(s, id) is .None {

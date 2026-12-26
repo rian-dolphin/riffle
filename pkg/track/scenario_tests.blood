@@ -593,3 +593,34 @@ test "a tab that was replaced and then dragged out takes the front when it is fo
     d.tell(.Focused { pid: TERMINAL, id: wid(a) })
     assert d.shown() == [a, b]
 }
+
+test "windows picked in the switcher keep their order, however fast and whatever their apps report late" {
+    let d = Desk.new()
+    let a = d.place(SAFARI, "a", 0.0)
+    let b = d.place(SAFARI, "b", 20.0)
+    let c = d.place(FINDER, "c", 40.0)
+    d.boot()
+    for id in [c, b, a, b, c] {
+        d.tell(.Chosen(wid(id)))
+        d.rest(20)
+        assert d.s.windows()[0].id == wid(id)
+    }
+    // News of the switches before the last.
+    d.tell(.Activated(SAFARI))
+    d.tell(.Focused { pid: SAFARI, id: wid(a) })
+    let now: Vec<model.WindowId> = [w.id for w in d.s.windows() if !w.windowless]
+    assert now == [wid(c), wid(b), wid(a)] && d.s.front() == FINDER
+}
+
+test "a switch macOS didn't make is taken back once the front app is read again" {
+    let d = Desk.new()
+    let a = d.place(SAFARI, "a", 0.0)
+    let c = d.place(FINDER, "c", 40.0)
+    d.focus(a)
+    d.boot()
+    d.tell(.Chosen(wid(c)))
+    assert d.s.front() == FINDER
+    d.tell(.Activated(SAFARI))
+    d.rest(1500)
+    assert d.s.front() == SAFARI && d.s.windows()[0].id == wid(a)
+}

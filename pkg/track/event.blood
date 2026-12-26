@@ -95,6 +95,9 @@ pub enum Event {
 
     /// `visible` holds the Space each display showed when the rows were read.
     Surfaces { issued: u64, scope: Scope, visible: Vec<u64>, rows: Vec<Surface> }
+    /// The user picked this window in the switcher, and macOS has been asked for it. It moves to the front
+    /// at once and for good, without waiting for its app to say so.
+    Chosen(model.WindowId)
     /// WindowServer notifications 811, 804, 806 or 807, 815, 816, 1325 and 1326.
     Created(model.WindowId)
     Destroyed(model.WindowId)

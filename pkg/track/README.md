@@ -25,6 +25,9 @@ answer back as an `Event`. An effect waits `after` ms, and replaces a waiting on
 - **Focus comes from the app.** Only the front process and the key window it names move the order. A visit is taken
   back when the same app names another window within 250 ms (1 s if the first name came from a read), so nothing has
   to wait for an app to finish raising its windows, or for a read that beat a key-window change.
+- **A pick in the switcher is certain** (`Event.Chosen`). It moves the order at once, so the next opening is right
+  before the app has answered, and reports that contradict it within 400 ms are late news of earlier switches.
+  Whoever is in front after that is read again.
 - **What only history knows:** focus order, whether the user has been in an XPC process, and a new tab's 0x0 phase.
 
 ## Scenarios left out
@@ -39,7 +42,6 @@ answer back as an `Event`. An effect waits `after` ms, and replaces a waiting on
 | A click on a window reorders the list before its app answers | The app answers in about 16 ms. One that hangs keeps its last confirmed order. |
 | Holding the order while Mission Control is open (#6205) | The window being left can lead for up to a second, then the visit is taken back. |
 | A new accessibility element inherits a dead window's place | It would need element equality from the OS layer. The new window moves up when its app names it as the key window. |
-| Waiting for the app to confirm an AltTab switch | Same rule as any activation: the order moves when the app names the window. |
 | Own windows as destinations | Settings is a separate process, so it is listed like any app. The daemon's panels are ignored. |
 | An app that never answers accessibility | Its windows are listed once it names one as its key window, or answers a retry. AltTab has the same limit. |
 
