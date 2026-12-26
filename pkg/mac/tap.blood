@@ -157,7 +157,8 @@ priv fn arm(t: Tap, v: Verdict) needs { Sys } {
 }
 
 priv fn decode_input(kind: u32, event: u64) -> Input needs { Sys } {
-    let at = Sys.event_time(event)
+    // Whoever posts an event can give it any time.
+    let at = std.num.min(Sys.event_time(event), now())
     if kind == TYPE_GESTURE { return .Touches { touches: read_touches(event), at } }
     if among(BUTTON_DOWN, kind) || among(BUTTON_UP, kind) {
         let p = Sys.raw_event_at(event)

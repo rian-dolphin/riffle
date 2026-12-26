@@ -54,3 +54,17 @@ test "the first scalar of what a key types, joining a surrogate pair" {
     assert first_scalar([0x61, 0], 1) == 0x61 && first_scalar([0x61, 0], 0) == 0
     assert first_scalar([0xD83E, 0xDE9F], 2) == 0x1_FA9F && first_scalar([0xD83E, 0], 1) == 0
 }
+
+extern service Stamp { priv fn set_time(e: Ref, ns: u64) = "CGEventSetTimestamp"; }
+
+test "an event from the future happened now, so nothing measured from it can be negative" {
+    provide { Sys, Stamp } {
+        let e = Sys.key_event(0, 80, 1)
+        for ns in [now() + 60_000_000_000, std.u64.MAX] {
+            Stamp.set_time(e, ns)
+            let i = decode_input(TYPE_KEY_DOWN, e.raw)
+            assert i is .Key { at, .. } && at <= now()
+        }
+        Sys.release(e)
+    }
+}
