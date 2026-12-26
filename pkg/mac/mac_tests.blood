@@ -98,7 +98,7 @@ test "a title of megabytes is cut, on a whole character" {
 test "asking for a permission macOS has already ruled on shows no prompt" {
     provide { Sys } {
         // Only where the answer is known: asking for real would put a prompt on the screen.
-        if can_control() { assert !ask_control() }
-        if can_record() { assert !ask_record() && sees_titles() }
+        assert !can_control() || !ask_control()
+        assert !can_record() || (!ask_record() && sees_titles())
     }
 }
