@@ -1,23 +1,27 @@
 #!/bin/sh
 # Builds the alttab binary (unless --binary is given) and wraps it in "dist/AltTab Blood.app".
 #
-# Usage: scripts/bundle.sh [--binary PATH] [--out DIR]
+# Usage: scripts/bundle.sh [--binary PATH] [--out DIR] [--reset-permissions]
 #   --binary PATH  use this executable instead of building alttab.main
 #   --out DIR      output directory (default: dist/ in the repo)
+#   --reset-permissions
+#                  forget what macOS allowed earlier builds of this app (and only this app)
 #
 # Environment:
 #   SIGN_IDENTITY  codesign identity name (default "-", ad hoc). See scripts/signing-identity.sh.
 #
 # Ad hoc signing gives the app a new identity on every build, so macOS asks again for
 # Accessibility and Screen Recording after each rebuild. A stable identity avoids that.
+# Until the old answers are reset, System Settings shows the switches on although they don't apply.
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 binary=""
 out="$root/dist"
+reset=no
 
 usage() {
-	sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'
+	sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'
 	exit "${1:-0}"
 }
 
@@ -25,6 +29,7 @@ while [ $# -gt 0 ]; do
 	case "$1" in
 		--binary) [ $# -ge 2 ] || usage 2; binary=$2; shift 2 ;;
 		--out) [ $# -ge 2 ] || usage 2; out=$2; shift 2 ;;
+		--reset-permissions) reset=yes; shift ;;
 		-h|--help) usage 0 ;;
 		*) echo "bundle.sh: unknown argument: $1" >&2; usage 2 ;;
 	esac
@@ -64,7 +69,11 @@ plutil -lint "$contents/Info.plist"
 codesign --verify --strict --verbose=2 "$app"
 
 echo "built $app (version $version, signed with: $identity)"
-if [ "$identity" = "-" ]; then
-	echo "note: ad hoc signature. macOS will ask for Accessibility and Screen Recording again"
-	echo "      after each rebuild. Run scripts/signing-identity.sh for a stable identity."
+if [ "$reset" = yes ]; then
+	tccutil reset Accessibility dev.alttab-blood.app
+	tccutil reset ScreenCapture dev.alttab-blood.app
+elif [ "$identity" = "-" ]; then
+	echo "note: ad hoc signature. Permissions given to an earlier build don't apply to this one, though System"
+	echo "      Settings still shows them on. Build with --reset-permissions to clear them, or run"
+	echo "      scripts/signing-identity.sh for an identity that keeps them."
 fi

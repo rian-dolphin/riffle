@@ -94,7 +94,9 @@ scripts/bundle.sh --out ~/Desktop # write the bundle somewhere else
 ```
 
 The script signs the bundle ad hoc unless `SIGN_IDENTITY` names a certificate. Ad hoc signatures
-change on every build, so macOS asks for Accessibility and Screen Recording again after each rebuild.
+change on every build, so permissions given to an earlier build don't apply to the new one, even though System
+Settings still shows them switched on. Quit the app and build with `scripts/bundle.sh --reset-permissions` to clear
+them, then grant them again.
 To avoid that, create a local certificate with `scripts/signing-identity.sh` (it prints the steps)
 and build with `SIGN_IDENTITY="AltTab Blood Local Signing" scripts/bundle.sh`.
 
