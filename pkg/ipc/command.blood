@@ -1,0 +1,121 @@
+/// What the arguments of `alttab` ask for. Pure: nothing here looks at the system.
+namespace ipc
+
+@derive(Copy, Eq, Show)
+pub enum Command {
+    /// No arguments.
+    Daemon
+    Settings
+    List { json: bool }
+    Act { action: model.WindowAction, window: model.WindowId }
+    /// `shortcut` counts from `0`; the command line counts from `1`.
+    Show { shortcut: u64 }
+    ImportAltTab
+    Quit
+    Version
+    Help
+}
+
+/// `message` is for the user, and already names what was wrong.
+@derive(Eq, Show)
+pub struct UsageError { pub message: str }
+
+pub const HELP: str = r"alttab: switch between windows
+
+Usage: alttab [COMMAND]
+
+With no command, run the switcher in the menu bar.
+
+Commands:
+  settings                  open the settings window
+  list [--json]             print the open windows
+  focus <WINDOW>            switch to a window
+  action <ACTION> <WINDOW>  act on a window; ACTION is close, minimize,
+                            fullscreen, hide (the app) or quit (the app);
+                            minimize, fullscreen and hide toggle
+  show [N]                  open the switcher for shortcut N (default 1);
+                            it stays open
+  import-alttab             copy AltTab's settings into the config file
+  quit                      stop the running switcher
+  version                   print the version
+  help                      print this help
+
+WINDOW is an id from the first column of `alttab list`.
+list, focus, action, show and quit need the switcher to be running.
+"
+
+priv const ACTIONS: [(str, model.WindowAction); 5] = [
+    ("close", .Close), ("minimize", .ToggleMinimize), ("fullscreen", .ToggleFullscreen),
+    ("hide", .ToggleHideApp), ("quit", .QuitApp),
+]
+
+/// `args` are the arguments after the program name.
+pub fn parse(args: [str]) -> Command fails { UsageError } {
+    if args.len() == 0 { return .Daemon }
+    let verb: view str = args[0]
+    let rest: [str] = args[1..]
+    match verb {
+        "help" | "--help" | "-h" => .Help
+        "version" | "--version" => alone(verb, rest, .Version)?
+        "settings" => alone(verb, rest, .Settings)?
+        "import-alttab" => alone(verb, rest, .ImportAltTab)?
+        "quit" => alone(verb, rest, .Quit)?
+        "list" => {
+            if rest.len() == 0 { return .List { json: false } }
+            if rest.len() == 1 && rest[0] == "--json" { return .List { json: true } }
+            usage("list takes only --json")?
+        }
+        "focus" => {
+            if rest.len() != 1 { usage("focus takes a window id: alttab focus <WINDOW>")? }
+            .Act { action: .Focus, window: window_id(rest[0])? }
+        }
+        "action" => {
+            if rest.len() != 2 { usage("action takes an action and a window id: alttab action <ACTION> <WINDOW>")? }
+            .Act { action: action_named(rest[0])?, window: window_id(rest[1])? }
+        }
+        "show" => {
+            if rest.len() > 1 { usage("show takes at most a shortcut number: alttab show [N]")? }
+            let n: u64 = if rest.len() == 1 { number(rest[0]) ?? 0 } else { 1 }
+            if n < 1 || n > prefs.MAX_SHORTCUTS { usage("show takes a shortcut number from 1 to ${prefs.MAX_SHORTCUTS}, not '${rest[0]}'")? }
+            .Show { shortcut: n - 1 }
+        }
+        _ => usage("unknown command '$verb'; see `alttab help`")?
+    }
+}
+
+priv fn usage(message: str) -> Command fails { UsageError } { fail UsageError { message: message.clone() } }
+
+priv fn alone(verb: str, rest: [str], move command: Command) -> Command fails { UsageError } {
+    if rest.len() != 0 { usage("$verb takes no arguments")? }
+    command
+}
+
+priv fn number(text: str) -> Option<u64> {
+    let n: u64 = std.num.parse_u64(text) catch {
+        std.Malformed { .. } => return .None
+        std.Overflow { .. } => return .None
+    }
+    .Some(n)
+}
+
+priv fn window_id(text: str) -> model.WindowId fails { UsageError } {
+    let n: u64 = number(text) ?? 0
+    if n == 0 || n > std.u32.MAX.to_u64() { fail UsageError { message: "'$text' is not a window id; see `alttab list`" } }
+    model.WindowId { raw: n.to_u32() }
+}
+
+priv fn action_named(name: str) -> model.WindowAction fails { UsageError } {
+    for (known, action) in ACTIONS { if known == name { return action } }
+    fail UsageError { message: "unknown action '$name'; use close, minimize, fullscreen, hide or quit" }
+}
+
+/// What to send the daemon for `c`; `None` when `c` is carried out by this process.
+pub fn Command.request(c: Command) -> Option<Request> {
+    match c {
+        .List { .. } => .Some(.List)
+        .Act { action, window } => .Some(.Act { action, window })
+        .Show { shortcut } => .Some(.Show { shortcut })
+        .Quit => .Some(.Quit)
+        .Daemon | .Settings | .ImportAltTab | .Version | .Help => .None
+    }
+}

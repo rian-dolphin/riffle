@@ -1,0 +1,60 @@
+namespace ipc
+
+priv fn parsed(args: [str]) -> Option<Command> {
+    try {
+        let c = parse(args)?
+        .Some(c)
+    } catch {
+        UsageError { .. } => .None
+    }
+}
+
+priv fn complaint(args: [str]) -> str {
+    try {
+        let _ = parse(args)?
+        ""
+    } catch {
+        UsageError { message } => message.clone()
+    }
+}
+
+test "every command parses" {
+    assert parsed([]) == .Some(.Daemon)
+    assert parsed(["settings"]) == .Some(.Settings)
+    assert parsed(["list"]) == .Some(.List { json: false })
+    assert parsed(["list", "--json"]) == .Some(.List { json: true })
+    assert parsed(["focus", "42"]) == .Some(.Act { action: .Focus, window: model.WindowId { raw: 42 } })
+    let id = model.WindowId { raw: 7 }
+    assert parsed(["action", "close", "7"]) == .Some(.Act { action: .Close, window: id })
+    assert parsed(["action", "minimize", "7"]) == .Some(.Act { action: .ToggleMinimize, window: id })
+    assert parsed(["action", "fullscreen", "7"]) == .Some(.Act { action: .ToggleFullscreen, window: id })
+    assert parsed(["action", "hide", "7"]) == .Some(.Act { action: .ToggleHideApp, window: id })
+    assert parsed(["action", "quit", "7"]) == .Some(.Act { action: .QuitApp, window: id })
+    assert parsed(["show"]) == .Some(.Show { shortcut: 0 })
+    assert parsed(["show", "3"]) == .Some(.Show { shortcut: 2 })
+    assert parsed(["import-alttab"]) == .Some(.ImportAltTab)
+    assert parsed(["quit"]) == .Some(.Quit)
+    for word in ["version", "--version"] { assert parsed([word.clone()]) == .Some(.Version) }
+    for word in ["help", "--help", "-h"] { assert parsed([word.clone()]) == .Some(.Help) }
+}
+
+test "bad arguments say what is wrong" {
+    assert complaint(["lsit"]).contains("unknown command 'lsit'")
+    assert complaint(["quit", "now"]).contains("takes no arguments")
+    assert complaint(["list", "--xml"]).contains("--json")
+    assert complaint(["focus"]).contains("window id")
+    for bad in ["0", "-1", "abc", "4294967296", "99999999999999999999", ""] {
+        assert complaint(["focus", bad.clone()]).contains("is not a window id")
+    }
+    assert complaint(["action", "explode", "3"]).contains("unknown action 'explode'")
+    assert complaint(["action", "close"]).contains("alttab action")
+    for bad in ["0", "10", "x"] { assert complaint(["show", bad.clone()]).contains("from 1 to 9") }
+    assert complaint(["show", "1", "2"]).contains("at most")
+}
+
+test "only the daemon's commands become requests" {
+    assert Command.request(.List { json: true }) == .Some(.List)
+    assert Command.request(.Show { shortcut: 1 }) == .Some(.Show { shortcut: 1 })
+    assert Command.request(.Quit) == .Some(.Quit)
+    for c in [Command.Daemon, .Settings, .ImportAltTab, .Version, .Help] { assert c.request() == .None }
+}
