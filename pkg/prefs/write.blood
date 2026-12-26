@@ -27,12 +27,20 @@ priv fn enum_field<T: std.Copy>(key: str, v: T, all: Vec<T>, name: fn(T) -> str)
     }
 }
 
+priv fn language_field(v: Option<l10n.Lang>) -> Field {
+    let codes: Vec<str> = ["system"]
+    for l in l10n.languages() { codes.push(l.code()) }
+    let code: str = if v is .Some(l) { l.code() } else { "system" }
+    Field { key: "language", value: toml.format_toml_string(code), note: std.text.join(codes, " | ") }
+}
+
 priv fn general_fields(g: General) -> Vec<Field> {
     [
         bool_field("start_at_login", g.start_at_login),
         bool_field("menubar_icon_shown", g.menubar_icon_shown),
         enum_field("menubar_icon", g.menubar_icon, MenubarIcon.all(), MenubarIcon.name),
         bool_field("capture_windows_in_background", g.capture_windows_in_background),
+        language_field(g.language),
     ]
 }
 

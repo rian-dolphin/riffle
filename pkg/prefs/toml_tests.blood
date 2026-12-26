@@ -75,6 +75,7 @@ priv fn draw_prefs(mut t: std.Tape) -> Prefs {
             menubar_icon_shown: draw_bool(mut t),
             menubar_icon: draw_of(mut t, MenubarIcon.all()),
             capture_windows_in_background: draw_bool(mut t),
+            language: draw_override(mut t, l10n.languages()),
         }
     }
     if draw_bool(mut t) {
@@ -239,4 +240,13 @@ test "clearing an override removes its line" {
     p.shortcuts = [s]
     let out = update_toml(text, p)
     assert !out.contains("style") && out.contains("hold = \"cmd\" # thumb")
+}
+
+test "the language is system or a code" {
+    let (p, w) = parse("[general]\nlanguage = \"pt-BR\"\n")
+    assert w.is_empty() && p.general.language == .Some(.PortugueseBrazil)
+    let (q, x) = parse("[general]\nlanguage = \"system\"\n")
+    assert x.is_empty() && q.general.language == .None
+    let (r, y) = parse("[general]\nlanguage = \"tlh\"\n")
+    assert y.len() == 1 && r.general.language == .None
 }

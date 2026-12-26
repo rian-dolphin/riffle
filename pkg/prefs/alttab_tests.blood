@@ -101,3 +101,13 @@ test "anything but an XML property list is refused" {
     }
     assert refused
 }
+
+test "AltTab's language choice is a position in its menu" {
+    let plist = "<plist version=\"1.0\"><dict><key>language</key><string>2</string></dict></plist>"
+    try {
+        let (p, w) = from_alttab(plist)?
+        assert w.is_empty() && p.general.language == .Some(.German)
+    } catch {
+        BadExport { .. } => assert false
+    }
+}

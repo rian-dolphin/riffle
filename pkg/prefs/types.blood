@@ -137,6 +137,8 @@ pub struct General {
     pub menubar_icon_shown: bool = true
     pub menubar_icon: MenubarIcon = .Filled
     pub capture_windows_in_background: bool = true
+    /// `.None` follows the system's preferred languages.
+    pub language: Option<l10n.Lang> = .None
 }
 
 /// `bundle_id` matches any app whose bundle id starts with it.

@@ -22,6 +22,18 @@ pub fn from_alttab(plist_xml: str) -> (Prefs, Vec<Warning>) fails { BadExport } 
     import_bool(v, "menubarIconShown", mut p.general.menubar_icon_shown, mut w)
     import_enum(v, "menubarIcon", MenubarIcon.all(), mut p.general.menubar_icon, mut w)
     import_bool(v, "captureWindowsInBackground", mut p.general.capture_windows_in_background, mut w)
+    // AltTab's menu starts with "System Default", then the languages in `l10n.languages` order.
+    let languages: Vec<Option<l10n.Lang>> = [.None]
+    for l in l10n.languages() { languages.push(.Some(l)) }
+    if v.lookup("language") is .Some(raw) {
+        let found = for i in 0..languages.len() {
+            if raw == "$i" {
+                p.general.language = languages[i]
+                break true
+            }
+        } else { false }
+        if !found { complain(mut w, "language", "unknown choice $raw") }
+    }
 
     let c = p.controls.clone()
     import_enum(v, "shortcutStyle", OnRelease.all(), mut c.on_release, mut w)

@@ -137,6 +137,7 @@ priv fn read_general(key: str, v: toml.Value, mut g: General) -> str {
         "menubar_icon_shown" => read_bool(v, mut g.menubar_icon_shown),
         "menubar_icon" => read_enum(v, MenubarIcon.all(), MenubarIcon.name, mut g.menubar_icon),
         "capture_windows_in_background" => read_bool(v, mut g.capture_windows_in_background),
+        "language" => read_language(v, mut g.language),
         _ => "unknown key",
     }
 }
@@ -232,6 +233,18 @@ priv fn read_exception(key: str, v: toml.Value, mut x: Exception) -> str {
 }
 
 // Each reader returns what is wrong, or "" after storing the value.
+
+priv fn read_language(v: toml.Value, mut out: Option<l10n.Lang>) -> str {
+    let .Str(code) = v else { return "expected a string" }
+    if code == "system" {
+        out = .None
+    } else if l10n.Lang.from_code(code) is .Some(l) {
+        out = .Some(l)
+    } else {
+        return "expected system or a language code such as de or pt-BR"
+    }
+    ""
+}
 
 priv fn read_bool(v: toml.Value, mut out: bool) -> str {
     let .Bool(b) = v else { return "expected true or false" }
