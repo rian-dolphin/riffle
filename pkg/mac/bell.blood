@@ -21,6 +21,12 @@ priv const O_NONBLOCK: i32 = 4
 @derive(Copy)
 pub struct Bell { priv addr: u64 }
 
+/// `CFRunLoopSourceContext` version 0: every field but `perform` zero.
+@repr(C) priv struct SourceContext { head: [u64; 9], perform: std.ffi.CFn<fn(u64) -> ()> }
+
+@c_fn("mac_on_bell")
+priv fn on_bell(_info: u64) {}
+
 /// A bell no thread owns yet; `attach` ties it to the calling thread's run loop.
 priv fn bell_new() -> Bell needs { Sys } {
     let fds: [i32; 2] = [-1, -1]
@@ -29,8 +35,8 @@ priv fn bell_new() -> Bell needs { Sys } {
         let _ = Sys.fcntl(fd, F_SETFL, O_NONBLOCK)
         let _ = Sys.fcntl(fd, F_SETFD, 1)
     }
-    // `CFRunLoopSourceContext` version 0 with every callback null.
-    let context: [u64; 10] = [0; 10]
+    // Without a `perform`, a signal from another thread does not end a run loop that is already waiting.
+    let context = SourceContext { head: [0; 9], perform: Sys.on_bell_fn() }
     let source = Sys.source_new(0, 0, context)
     let addr = Sys.alloc_c(BELL_BYTES)
     Sys.poke_bell(addr, BellMem { source, at_loop: 0, read_fd: fds[0], write_fd: fds[1], lost: 0 }, BELL_BYTES)
