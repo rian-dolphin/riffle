@@ -1,0 +1,255 @@
+/// The window's state and its pure update. The host saves when `dirty` is set and opens `open`.
+namespace settings
+
+/// The rectangle of the control a pop-up menu hangs from, in window points.
+@derive(Copy, Eq, Show)
+pub struct Anchor {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub w: f32 = 0.0
+    pub h: f32 = 0.0
+}
+
+@derive(Copy, Eq, Show)
+pub enum MenuKind {
+    Choice { field: Field, at: u64 }
+    /// The applications an exception can be added for.
+    AddException
+}
+
+@derive(Copy, Eq, Show)
+pub struct Popup {
+    pub kind: MenuKind
+    pub anchor: Anchor
+}
+
+@derive(Copy, Eq, Show)
+pub struct Recording {
+    pub slot: Slot
+    pub at: u64 = 0
+    pub peak: Held = Held {}
+}
+
+/// Something the window asks the system to open.
+@derive(Copy, Eq, Show)
+pub enum Link { SourceCode, AltTab, Blood, ConfigInEditor, ConfigInFinder }
+
+@derive(Eq, Show)
+pub struct State {
+    pub prefs: prefs.Prefs
+    pub page: Page = .General
+    pub search: str = ""
+    /// Selected shortcut, or `GESTURE`.
+    pub shortcut: u64 = 0
+    pub exception: u64 = 0
+    pub popup: Option<Popup> = .None
+    pub recording: Option<Recording> = .None
+    /// `prefs` changed and hasn't been written.
+    pub dirty: bool = false
+    pub open: Option<Link> = .None
+    pub dark: bool = false
+    /// A load or save problem, shown above the page.
+    pub notice: str = ""
+    pub version: str = ""
+    pub config_path: str = ""
+    /// Running applications, offered when adding an exception.
+    pub running: Vec<model.App> = []
+}
+
+@derive(Eq, Show)
+pub enum Msg {
+    Show(Page)
+    Search(str)
+    Set { field: Field, at: u64, value: u64 }
+    OpenMenu { kind: MenuKind, anchor: Anchor }
+    CloseMenu
+    Record { slot: Slot, at: u64 }
+    RecordKey { key: str, held: Held }
+    RecordMods(Held)
+    StopRecording
+    SetKeys { slot: Slot, at: u64, keys: str }
+    SelectShortcut(u64)
+    AddShortcut
+    RemoveShortcut(u64)
+    ResetControls
+    SelectException(u64)
+    AddException(str)
+    RemoveException(u64)
+    RestoreExceptions
+    BundleId { at: u64, text: str }
+    AddTitle(u64)
+    Title { at: u64, ix: u64, text: str }
+    RemoveTitle { at: u64, ix: u64 }
+    Open(Link)
+    Tick
+    Ignore
+}
+
+pub fn State.new(move p: prefs.Prefs) -> State { State { prefs: p } }
+
+/// Takes settings read from disk, keeping the selection where it still exists.
+pub fn State.reload(mut s: State, move p: prefs.Prefs) {
+    s.prefs = p
+    s.dirty = false
+    s.popup = .None
+    s.recording = .None
+    if s.shortcut != GESTURE && s.shortcut >= s.prefs.shortcuts.len() { s.shortcut = 0 }
+    if s.exception >= s.prefs.exceptions.len() { s.exception = 0 }
+}
+
+priv fn record(mut s: State, r: Recording, result: Recorded) {
+    match result {
+        .Pending(peak) => s.recording = .Some(Recording { slot: r.slot, at: r.at, peak })
+        .Abort => s.recording = .None
+        .Commit(keys) => {
+            set_string(mut s.prefs, r.slot, r.at, keys)
+            s.recording = .None
+            s.dirty = true
+        }
+    }
+}
+
+pub fn update(mut s: State, move msg: Msg) {
+    match msg {
+        .Show(page) => {
+            s.page = page
+            s.search = ""
+            s.popup = .None
+            s.recording = .None
+        }
+        .Search(text) => {
+            s.search = text.clone()
+            s.popup = .None
+            s.recording = .None
+        }
+        .Set { field, at, value } => {
+            let before = get(s.prefs, field, at)
+            if access(mut s.prefs, field, at, .Some(value)) != before { s.dirty = true }
+            s.popup = .None
+        }
+        .OpenMenu { kind, anchor } => {
+            s.popup = .Some(Popup { kind, anchor })
+            s.recording = .None
+        }
+        .CloseMenu => s.popup = .None
+        .Record { slot, at } => {
+            s.popup = .None
+            s.recording = .Some(Recording { slot, at })
+        }
+        .RecordKey { key, held } => {
+            if s.recording is .Some(r) {
+                let hold: str = if r.at < s.prefs.shortcuts.len() { s.prefs.shortcuts[r.at].hold.clone() } else { "" }
+                record(mut s, r, record_key(r.slot, r.peak, key, held, hold))
+            }
+        }
+        .RecordMods(held) => {
+            if s.recording is .Some(r) { record(mut s, r, record_mods(r.slot, r.peak, held)) }
+        }
+        .StopRecording => s.recording = .None
+        .SetKeys { slot, at, keys } => {
+            set_string(mut s.prefs, slot, at, keys)
+            s.recording = .None
+            s.dirty = true
+        }
+        .SelectShortcut(i) => {
+            if i == GESTURE || i < s.prefs.shortcuts.len() { s.shortcut = i }
+            s.popup = .None
+            s.recording = .None
+        }
+        .AddShortcut => {
+            let n = s.prefs.shortcuts.len()
+            if n < prefs.MAX_SHORTCUTS {
+                s.prefs.shortcuts.push(prefs.Shortcut.at(n))
+                s.shortcut = n
+                s.dirty = true
+            }
+        }
+        .RemoveShortcut(i) => {
+            if s.prefs.shortcuts.len() > 1 && i < s.prefs.shortcuts.len() {
+                if (try s.prefs.shortcuts.remove(i)).is_err() { return }
+                if s.shortcut != GESTURE && s.shortcut >= s.prefs.shortcuts.len() {
+                    s.shortcut = s.prefs.shortcuts.len() - 1
+                }
+                s.recording = .None
+                s.dirty = true
+            }
+        }
+        .ResetControls => {
+            let on_release = s.prefs.controls.on_release
+            s.prefs.controls = prefs.Controls { on_release }
+            s.recording = .None
+            s.dirty = true
+        }
+        .SelectException(i) => {
+            if i < s.prefs.exceptions.len() { s.exception = i }
+            s.popup = .None
+        }
+        .AddException(bundle_id) => {
+            s.exception = s.prefs.exceptions.len()
+            s.prefs.exceptions.push(prefs.Exception { bundle_id: bundle_id.clone(), hide: .Always })
+            s.popup = .None
+            s.dirty = true
+        }
+        .RemoveException(i) => {
+            if i < s.prefs.exceptions.len() {
+                if (try s.prefs.exceptions.remove(i)).is_err() { return }
+                if s.exception > 0 && s.exception >= s.prefs.exceptions.len() { s.exception -= 1 }
+                s.dirty = true
+            }
+        }
+        .RestoreExceptions => {
+            for d in prefs.default_exceptions() {
+                let present = false
+                for e in s.prefs.exceptions {
+                    if e.bundle_id == d.bundle_id { present = true }
+                }
+                if !present {
+                    s.prefs.exceptions.push(d.clone())
+                    s.dirty = true
+                }
+            }
+        }
+        .BundleId { at, text } => {
+            if at < s.prefs.exceptions.len() {
+                s.prefs.exceptions[at].bundle_id = text.trim()
+                s.dirty = true
+            }
+        }
+        .AddTitle(at) => {
+            if at < s.prefs.exceptions.len() { s.prefs.exceptions[at].titles.push("") }
+        }
+        .Title { at, ix, text } => {
+            if at < s.prefs.exceptions.len() && ix < s.prefs.exceptions[at].titles.len() {
+                s.prefs.exceptions[at].titles[ix] = text.clone()
+                s.dirty = true
+            }
+        }
+        .RemoveTitle { at, ix } => {
+            if at < s.prefs.exceptions.len() && ix < s.prefs.exceptions[at].titles.len() {
+                if (try s.prefs.exceptions[at].titles.remove(ix)).is_err() { return }
+                s.dirty = true
+            }
+        }
+        .Open(link) => s.open = .Some(link)
+        .Tick | .Ignore => {}
+    }
+}
+
+/// The settings as written to disk: an exception without a bundle id, and an empty title
+/// pattern, would match everything, so they stay in the window only.
+pub fn savable(p: prefs.Prefs) -> prefs.Prefs {
+    let out = p.clone()
+    let kept: Vec<prefs.Exception> = []
+    for e in out.exceptions {
+        if e.bundle_id.is_empty() { continue }
+        let copy = e.clone()
+        let titles: Vec<str> = []
+        for t in e.titles {
+            if !t.is_empty() { titles.push(t.clone()) }
+        }
+        copy.titles = titles
+        kept.push(copy)
+    }
+    out.exceptions = kept
+    out
+}

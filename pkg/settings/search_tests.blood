@@ -1,0 +1,16 @@
+namespace settings
+
+test "search finds settings by title, option or page, ignoring case" {
+    assert search("").is_empty() && search("   ").is_empty()
+    assert search("VIM").contains(.Setting(.VimKeys))
+    assert search("menu icon").contains(.Setting(.MenubarIcon))
+    assert search("alphabetical").contains(.Setting(.Order))
+    assert search("quit").contains(.Keys(.QuitApp))
+    assert search("bundle").contains(.Exceptions)
+    assert search("zzzz").is_empty()
+}
+
+test "every target belongs to a page" {
+    assert page_of(.Keys(.Hold)) == .Shortcuts
+    assert page_of(.Setting(.Style)) == .Appearance
+}

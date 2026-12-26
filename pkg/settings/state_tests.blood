@@ -1,0 +1,62 @@
+namespace settings
+
+priv fn fresh() -> State { State.new(prefs.Prefs.new()) }
+
+test "only a change marks the settings dirty" {
+    let s = fresh()
+    update(mut s, .Set { field: .VimKeys, at: 0, value: 0 })
+    assert !s.dirty
+    update(mut s, .Set { field: .VimKeys, at: 0, value: 1 })
+    assert s.dirty && s.prefs.controls.vim_keys
+}
+
+test "shortcuts can be added up to nine and removed down to one" {
+    let s = fresh()
+    for _ in 0..12u64 { update(mut s, .AddShortcut) }
+    assert s.prefs.shortcuts.len() == prefs.MAX_SHORTCUTS && s.shortcut == 8
+    for _ in 0..12u64 { update(mut s, .RemoveShortcut(0)) }
+    assert s.prefs.shortcuts.len() == 1 && s.shortcut == 0
+}
+
+test "recording writes the combo to the recorded slot" {
+    let s = fresh()
+    update(mut s, .Record { slot: .Hold, at: 1 })
+    update(mut s, .RecordMods(Held { cmd: true }))
+    assert s.recording.is_some()
+    update(mut s, .RecordMods(Held {}))
+    assert s.recording.is_none() && s.prefs.shortcuts[1].hold == "cmd" && s.dirty
+}
+
+test "escape leaves the old keys" {
+    let s = fresh()
+    update(mut s, .Record { slot: .Search, at: 0 })
+    update(mut s, .RecordKey { key: "escape", held: Held {} })
+    assert s.recording.is_none() && s.prefs.controls.search == "s" && !s.dirty
+}
+
+test "exceptions can be added, edited, removed and restored" {
+    let s = fresh()
+    let n = s.prefs.exceptions.len()
+    update(mut s, .AddException(""))
+    assert s.exception == n && s.prefs.exceptions.len() == n + 1
+    assert savable(s.prefs).exceptions.len() == n
+    update(mut s, .BundleId { at: n, text: " com.example.app " })
+    update(mut s, .AddTitle(n))
+    assert savable(s.prefs).exceptions[n].bundle_id == "com.example.app"
+    assert savable(s.prefs).exceptions[n].titles.is_empty()
+    update(mut s, .Title { at: n, ix: 0, text: "Debug" })
+    assert savable(s.prefs).exceptions[n].titles.len() == 1
+    update(mut s, .RemoveException(0))
+    assert s.prefs.exceptions.len() == n
+    update(mut s, .RestoreExceptions)
+    assert s.prefs.exceptions.len() == n + 1
+}
+
+test "reloading keeps the selection only where it exists" {
+    let s = fresh()
+    update(mut s, .SelectShortcut(1))
+    let p = prefs.Prefs.new()
+    assert (try p.shortcuts.remove(1)).is_ok()
+    s.reload(p)
+    assert s.shortcut == 0 && !s.dirty
+}

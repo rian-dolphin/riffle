@@ -1,0 +1,71 @@
+/// Finding settings by name.
+namespace settings
+
+/// One thing a search can find.
+@derive(Copy, Eq, Show)
+pub enum Target {
+    Setting(Field)
+    Keys(Slot)
+    Exceptions
+}
+
+priv fn lower(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        out.push_byte(if c >= 'A' && c <= 'Z' { c + 32 } else { c })
+    }
+    out.to_str() ?? ""
+}
+
+/// Every word of `query` appears somewhere in `text`, ignoring ASCII case.
+pub fn matches(text: str, query: str) -> bool {
+    let hay = lower(text)
+    for word in lower(query).split(" ") {
+        if !word.is_empty() && !hay.contains(word) { return false }
+    }
+    true
+}
+
+priv fn haystack(t: Target) -> str {
+    match t {
+        .Setting(f) => {
+            let i = info(f)
+            let text = "${i.title} ${i.help} ${page_title(i.page)}"
+            for o in i.options {
+                text.push(" ")
+                text.push(o)
+            }
+            text
+        }
+        .Keys(slot) => "${slot.title()} shortcut key keyboard hotkey"
+        .Exceptions => "Exceptions blacklist ignore hide application app bundle id window title"
+    }
+}
+
+/// What `query` finds, in page order. An empty query finds nothing.
+pub fn search(query: str) -> Vec<Target> {
+    let out: Vec<Target> = []
+    if query.trim().is_empty() { return out }
+    let all: Vec<Target> = []
+    for f in all_fields() {
+        if f == .ExceptionHide || f == .ExceptionIgnore { continue }
+        all.push(.Setting(f))
+    }
+    all.push(.Keys(.Hold))
+    all.push(.Keys(.Next))
+    for slot in control_slots() { all.push(.Keys(slot)) }
+    all.push(.Exceptions)
+    for t in all {
+        if matches(haystack(t), query) { out.push(t) }
+    }
+    out
+}
+
+pub fn page_of(t: Target) -> Page {
+    match t {
+        .Setting(f) => info(f).page
+        .Keys(_) => .Shortcuts
+        .Exceptions => .Exceptions
+    }
+}

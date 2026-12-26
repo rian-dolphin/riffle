@@ -1,0 +1,354 @@
+/// Every setting that is a switch, a choice or a number, as one table: what to call it, what it
+/// offers, and how to read and write it in `prefs.Prefs`. Values are `u64`: `0`/`1` for a
+/// switch, the option's position for a choice, the number itself for a slider.
+namespace settings
+
+@derive(Copy, Eq, Show)
+pub enum Field {
+    StartAtLogin
+    MenubarShown
+    MenubarIcon
+    CaptureInBackground
+    Style
+    Size
+    Theme
+    ShowOnScreen
+    ShowTitles
+    TitleTruncation
+    DisplayDelay
+    PreviewSelected
+    PreviewFadeIn
+    FadeOut
+    HideColoredCircles
+    HideSpaceNumbers
+    HideStatusIcons
+    OnRelease
+    ShowSearchHint
+    ArrowKeys
+    VimKeys
+    MouseHover
+    CursorFollow
+    Haptic
+    Gesture
+    Apps
+    Spaces
+    Screens
+    Minimized
+    Hidden
+    Fullscreen
+    Windowless
+    Order
+    GroupApps
+    GroupTabs
+    StyleOverride
+    SizeOverride
+    ThemeOverride
+    OnReleaseOverride
+    PreviewOverride
+    ExceptionHide
+    ExceptionIgnore
+}
+
+/// Every field, in the order the pages and search results list them.
+pub fn all_fields() -> Vec<Field> {
+    [
+        .StartAtLogin, .MenubarShown, .MenubarIcon, .CaptureInBackground,
+        .Style, .Size, .Theme, .ShowOnScreen, .ShowTitles, .TitleTruncation, .DisplayDelay,
+        .PreviewSelected, .PreviewFadeIn, .FadeOut, .HideColoredCircles, .HideSpaceNumbers,
+        .HideStatusIcons,
+        .Gesture, .Apps, .Spaces, .Screens, .Minimized, .Hidden, .Fullscreen, .Windowless,
+        .Order, .GroupApps, .GroupTabs, .StyleOverride, .SizeOverride, .ThemeOverride,
+        .OnReleaseOverride, .PreviewOverride,
+        .OnRelease, .ShowSearchHint, .ArrowKeys, .VimKeys, .MouseHover, .CursorFollow, .Haptic,
+        .ExceptionHide, .ExceptionIgnore,
+    ]
+}
+
+/// The longest delay the slider offers; the file may hold up to `prefs.MAX_DISPLAY_DELAY_MS`.
+pub const DELAY_SLIDER_MAX_MS: u64 = 2000
+
+/// The shortcut index that stands for the trackpad gesture's entry.
+pub const GESTURE: u64 = 9
+
+@derive(Copy, Eq, Show)
+pub enum Control { Switch, Segmented, Menu, Slider }
+
+@derive(Eq, Show)
+pub struct Info {
+    pub title: str
+    pub help: str = ""
+    pub control: Control = .Menu
+    /// The choices of a `Segmented` or `Menu` field, in value order.
+    pub options: Vec<str> = []
+    pub page: Page
+}
+
+priv fn info_switch(page: Page, title: str, help: str) -> Info {
+    Info { title: title.clone(), help: help.clone(), control: .Switch, page }
+}
+
+priv fn info_choice(page: Page, control: Control, title: str, options: [str]) -> Info {
+    let list: Vec<str> = []
+    for o in options { list.push(o.clone()) }
+    Info { title: title.clone(), control, options: list, page }
+}
+
+pub fn info(f: Field) -> Info {
+    let show = ["Show", "Hide", "Show at the end"]
+    let styles = ["Thumbnails", "App Icons", "Titles"]
+    let sizes = ["Small", "Medium", "Large", "Auto"]
+    let themes = ["Light", "Dark", "System"]
+    let releases = ["Focus window", "Do nothing", "Search"]
+    match f {
+        .StartAtLogin => info_switch(.General, "Start at login", "")
+        .MenubarShown => info_switch(.General, "Show menu bar icon", "")
+        .MenubarIcon => info_choice(.General, .Menu, "Menu bar icon",
+            ["Outlined", "Filled", "Colored", "Classic outlined", "Classic filled", "Classic colored"])
+        .CaptureInBackground => info_switch(.General, "Capture windows in the background",
+            "Turn off to avoid the screen-recording indicator; thumbnails get staler.")
+        .Style => info_choice(.Appearance, .Segmented, "Style", styles)
+        .Size => info_choice(.Appearance, .Segmented, "Size", sizes)
+        .Theme => info_choice(.Appearance, .Segmented, "Theme", themes)
+        .ShowOnScreen => info_choice(.Appearance, .Menu, "Show on",
+            ["Active screen", "Screen including mouse", "Screen including menu bar"])
+        .ShowTitles => info_choice(.Appearance, .Menu, "Show titles",
+            ["Window title", "Application name", "Application name - Window title"])
+        .TitleTruncation => info_choice(.Appearance, .Segmented, "Title truncation",
+            ["Start", "Middle", "End"])
+        .DisplayDelay => Info { title: "Delay before the switcher appears", control: .Slider, page: .Appearance }
+        .PreviewSelected => info_switch(.Appearance, "Preview selected window", "")
+        .PreviewFadeIn => info_switch(.Appearance, "Fade in the preview", "")
+        .FadeOut => info_switch(.Appearance, "Fade out the switcher", "")
+        .HideColoredCircles => info_switch(.Appearance, "Hide colored circles on mouse hover", "")
+        .HideSpaceNumbers => info_switch(.Appearance, "Hide Space number labels", "")
+        .HideStatusIcons => info_switch(.Appearance, "Hide status icons",
+            "The marks for minimized, hidden and fullscreen windows.")
+        .OnRelease => info_choice(.Shortcuts, .Menu, "After keys are released", releases)
+        .ShowSearchHint => info_switch(.Shortcuts, "Show the search hint", "")
+        .ArrowKeys => info_switch(.Shortcuts, "Select windows using arrow keys", "")
+        .VimKeys => info_switch(.Shortcuts, "Select windows using vim keys", "")
+        .MouseHover => info_switch(.Shortcuts, "Select windows on mouse hover", "")
+        .CursorFollow => info_choice(.Shortcuts, .Menu, "Cursor follows focus",
+            ["Never", "Always", "Only on a different screen"])
+        .Haptic => info_switch(.Shortcuts, "Trackpad haptic feedback", "")
+        .Gesture => info_choice(.Shortcuts, .Menu, "Trackpad gesture",
+            ["Disabled", "3-finger horizontal swipe", "3-finger vertical swipe",
+             "4-finger horizontal swipe", "4-finger vertical swipe"])
+        .Apps => info_choice(.Shortcuts, .Menu, "Show windows from applications",
+            ["All apps", "Active app", "Non-active apps", "Windows under the cursor", "App under the cursor"])
+        .Spaces => info_choice(.Shortcuts, .Menu, "Show windows from Spaces",
+            ["All Spaces", "Visible Spaces", "Non-visible Spaces"])
+        .Screens => info_choice(.Shortcuts, .Menu, "Show windows from screens",
+            ["All screens", "Screen showing the switcher"])
+        .Minimized => info_choice(.Shortcuts, .Menu, "Minimized windows", show)
+        .Hidden => info_choice(.Shortcuts, .Menu, "Hidden windows", show)
+        .Fullscreen => info_choice(.Shortcuts, .Menu, "Fullscreen windows", show)
+        .Windowless => info_choice(.Shortcuts, .Menu, "Apps with no open window", show)
+        .Order => info_choice(.Shortcuts, .Menu, "Order windows by",
+            ["Recently focused first", "Recently created first", "Alphabetical order", "Space order"])
+        .GroupApps => info_choice(.Shortcuts, .Menu, "Group apps",
+            ["One window per app", "All windows"])
+        .GroupTabs => info_choice(.Shortcuts, .Menu, "Group tabs",
+            ["One window for all tabs", "One window per tab"])
+        .StyleOverride => info_choice(.Shortcuts, .Menu, "Style", styles)
+        .SizeOverride => info_choice(.Shortcuts, .Menu, "Size", sizes)
+        .ThemeOverride => info_choice(.Shortcuts, .Menu, "Theme", themes)
+        .OnReleaseOverride => info_choice(.Shortcuts, .Menu, "After keys are released", releases)
+        .PreviewOverride => info_choice(.Shortcuts, .Menu, "Preview selected window", ["Off", "On"])
+        .ExceptionHide => info_choice(.Exceptions, .Menu, "Hide windows",
+            ["Never", "Always", "When no open window", "When the title contains", "When the title does not contain"])
+        .ExceptionIgnore => info_choice(.Exceptions, .Menu, "Ignore shortcuts",
+            ["Never", "Always", "When fullscreen"])
+    }
+}
+
+/// Whether the field belongs to one shortcut rather than to the whole app.
+pub fn per_shortcut(f: Field) -> bool {
+    match f {
+        .Apps | .Spaces | .Screens | .Minimized | .Hidden | .Fullscreen | .Windowless | .Order |
+        .GroupApps | .GroupTabs | .StyleOverride | .SizeOverride | .ThemeOverride |
+        .OnReleaseOverride | .PreviewOverride => true
+        _ => false
+    }
+}
+
+/// An override field offers "same as global" before its own options.
+pub fn override_of(f: Field) -> Option<Field> {
+    match f {
+        .StyleOverride => .Some(.Style)
+        .SizeOverride => .Some(.Size)
+        .ThemeOverride => .Some(.Theme)
+        .OnReleaseOverride => .Some(.OnRelease)
+        .PreviewOverride => .Some(.PreviewSelected)
+        _ => .None
+    }
+}
+
+/// The choices a control for `f` shows, the override's "same as" entry naming the global value.
+pub fn options_of(p: prefs.Prefs, f: Field) -> Vec<str> {
+    let i = info(f)
+    let list: Vec<str> = []
+    if override_of(f) is .Some(global) {
+        let current = get(p, global, 0)
+        let names = info(f).options
+        let name: str = if current < names.len() { names[current].clone() } else { "" }
+        list.push("Same as global ($name)")
+    }
+    for o in i.options { list.push(o.clone()) }
+    list
+}
+
+priv fn flag(mut slot: bool, set: Option<u64>) -> u64 {
+    if set is .Some(v) { slot = v != 0 }
+    if slot { 1 } else { 0 }
+}
+
+priv fn choice<T: std.Copy + std.Eq>(mut slot: T, values: [T], set: Option<u64>) -> u64 {
+    if set is .Some(v) && v < values.len() { slot = values[v].clone() }
+    for i in 0..values.len() {
+        if values[i] == slot { return i }
+    }
+    0
+}
+
+priv fn overriding<T: std.Copy + std.Eq>(mut slot: Option<T>, values: [T], set: Option<u64>) -> u64 {
+    if set is .Some(v) {
+        if v == 0 { slot = .None } else if v <= values.len() { slot = .Some(values[v - 1].clone()) }
+    }
+    if slot is .Some(current) {
+        for i in 0..values.len() {
+            if values[i] == current { return i + 1 }
+        }
+    }
+    0
+}
+
+priv fn general_access(mut g: prefs.General, f: Field, set: Option<u64>) -> u64 {
+    let icons: [prefs.MenubarIcon; 6] = [.Outlined, .Filled, .Colored, .LegacyOutlined, .LegacyFilled, .LegacyColored]
+    match f {
+        .StartAtLogin => flag(mut g.start_at_login, set)
+        .MenubarShown => flag(mut g.menubar_icon_shown, set)
+        .MenubarIcon => choice(mut g.menubar_icon, icons, set)
+        .CaptureInBackground => flag(mut g.capture_windows_in_background, set)
+        _ => 0
+    }
+}
+
+priv fn appearance_access(mut a: prefs.Appearance, f: Field, set: Option<u64>) -> u64 {
+    let styles: [prefs.Style; 3] = [.Thumbnails, .AppIcons, .Titles]
+    let sizes: [prefs.Size; 4] = [.Small, .Medium, .Large, .Auto]
+    let themes: [prefs.Theme; 3] = [.Light, .Dark, .System]
+    let screens: [prefs.ShowOnScreen; 3] = [.Active, .IncludingMouse, .IncludingMenubar]
+    let titles: [prefs.ShowTitles; 3] = [.WindowTitle, .AppName, .AppNameAndWindowTitle]
+    let truncation: [prefs.TitleTruncation; 3] = [.Start, .Middle, .End]
+    match f {
+        .Style => choice(mut a.style, styles, set)
+        .Size => choice(mut a.size, sizes, set)
+        .Theme => choice(mut a.theme, themes, set)
+        .ShowOnScreen => choice(mut a.show_on_screen, screens, set)
+        .ShowTitles => choice(mut a.show_titles, titles, set)
+        .TitleTruncation => choice(mut a.title_truncation, truncation, set)
+        .DisplayDelay => {
+            if set is .Some(v) {
+                a.window_display_delay_ms = std.num.min<u64>(v, prefs.MAX_DISPLAY_DELAY_MS)
+            }
+            a.window_display_delay_ms
+        }
+        .PreviewSelected => flag(mut a.preview_selected_window, set)
+        .PreviewFadeIn => flag(mut a.preview_fade_in, set)
+        .FadeOut => flag(mut a.fade_out_animation, set)
+        .HideColoredCircles => flag(mut a.hide_colored_circles, set)
+        .HideSpaceNumbers => flag(mut a.hide_space_numbers, set)
+        .HideStatusIcons => flag(mut a.hide_status_icons, set)
+        _ => 0
+    }
+}
+
+priv fn controls_access(mut c: prefs.Controls, f: Field, set: Option<u64>) -> u64 {
+    let releases: [prefs.OnRelease; 3] = [.Focus, .Nothing, .Search]
+    let follow: [prefs.CursorFollowFocus; 3] = [.Never, .Always, .DifferentScreen]
+    match f {
+        .OnRelease => choice(mut c.on_release, releases, set)
+        .ShowSearchHint => flag(mut c.show_search_hint, set)
+        .ArrowKeys => flag(mut c.arrow_keys, set)
+        .VimKeys => flag(mut c.vim_keys, set)
+        .MouseHover => flag(mut c.mouse_hover, set)
+        .CursorFollow => choice(mut c.cursor_follow_focus, follow, set)
+        .Haptic => flag(mut c.haptic_feedback, set)
+        _ => 0
+    }
+}
+
+priv fn shortcut_access(mut s: prefs.Shortcut, f: Field, set: Option<u64>) -> u64 {
+    let apps: [prefs.AppsToShow; 5] = [.All, .Active, .NonActive, .UnderCursor, .AppUnderCursor]
+    let spaces: [prefs.SpacesToShow; 3] = [.All, .Visible, .NonVisible]
+    let screens: [prefs.ScreensToShow; 2] = [.All, .ShowingSwitcher]
+    let how: [prefs.ShowHow; 3] = [.Show, .Hide, .ShowAtEnd]
+    let order: [prefs.WindowOrder; 4] = [.RecentlyFocused, .RecentlyCreated, .Alphabetical, .Space]
+    let group_apps: [prefs.GroupApps; 2] = [.MainWindow, .AllWindows]
+    let group_tabs: [prefs.GroupTabs; 2] = [.SingleWindow, .SeparateWindows]
+    let styles: [prefs.Style; 3] = [.Thumbnails, .AppIcons, .Titles]
+    let sizes: [prefs.Size; 4] = [.Small, .Medium, .Large, .Auto]
+    let themes: [prefs.Theme; 3] = [.Light, .Dark, .System]
+    let releases: [prefs.OnRelease; 3] = [.Focus, .Nothing, .Search]
+    let toggles: [bool; 2] = [false, true]
+    match f {
+        .Apps => choice(mut s.apps, apps, set)
+        .Spaces => choice(mut s.spaces, spaces, set)
+        .Screens => choice(mut s.screens, screens, set)
+        .Minimized => choice(mut s.minimized, how, set)
+        .Hidden => choice(mut s.hidden, how, set)
+        .Fullscreen => choice(mut s.fullscreen, how, set)
+        .Windowless => choice(mut s.windowless, how, set)
+        .Order => choice(mut s.order, order, set)
+        .GroupApps => choice(mut s.group_apps, group_apps, set)
+        .GroupTabs => choice(mut s.group_tabs, group_tabs, set)
+        .StyleOverride => overriding(mut s.style, styles, set)
+        .SizeOverride => overriding(mut s.size, sizes, set)
+        .ThemeOverride => overriding(mut s.theme, themes, set)
+        .OnReleaseOverride => overriding(mut s.on_release, releases, set)
+        .PreviewOverride => overriding(mut s.preview_selected_window, toggles, set)
+        _ => 0
+    }
+}
+
+priv fn exception_access(mut e: prefs.Exception, f: Field, set: Option<u64>) -> u64 {
+    let hide: [prefs.HideWhen; 5] = [.Never, .Always, .NoOpenWindow, .TitleContains, .TitleDoesNotContain]
+    let ignore: [prefs.IgnoreWhen; 3] = [.Never, .Always, .Fullscreen]
+    match f {
+        .ExceptionHide => choice(mut e.hide, hide, set)
+        .ExceptionIgnore => choice(mut e.ignore, ignore, set)
+        _ => 0
+    }
+}
+
+/// Writes `set` (when given) to `f` and returns the value now held. `at` picks the shortcut
+/// (`GESTURE` for the gesture's entry) or the exception; other fields ignore it.
+pub fn access(mut p: prefs.Prefs, f: Field, at: u64, set: Option<u64>) -> u64 {
+    if f == .Gesture {
+        let gestures: [prefs.Gesture; 5] = [.Disabled, .ThreeFingerHorizontal, .ThreeFingerVertical,
+            .FourFingerHorizontal, .FourFingerVertical]
+        return choice(mut p.gesture, gestures, set)
+    }
+    if per_shortcut(f) {
+        if at == GESTURE { return shortcut_access(mut p.gesture_shortcut, f, set) }
+        if at >= p.shortcuts.len() { return 0 }
+        return shortcut_access(mut p.shortcuts[at], f, set)
+    }
+    match f {
+        .ExceptionHide | .ExceptionIgnore => {
+            if at >= p.exceptions.len() { return 0 }
+            exception_access(mut p.exceptions[at], f, set)
+        }
+        .StartAtLogin | .MenubarShown | .MenubarIcon | .CaptureInBackground => general_access(mut p.general, f, set)
+        .OnRelease | .ShowSearchHint | .ArrowKeys | .VimKeys | .MouseHover | .CursorFollow | .Haptic =>
+            controls_access(mut p.controls, f, set)
+        _ => appearance_access(mut p.appearance, f, set)
+    }
+}
+
+/// The value `f` holds, without writing.
+pub fn get(p: prefs.Prefs, f: Field, at: u64) -> u64 {
+    let copy = p.clone()
+    access(mut copy, f, at, .None)
+}

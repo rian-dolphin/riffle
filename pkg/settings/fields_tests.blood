@@ -1,0 +1,53 @@
+namespace settings
+
+test "every field reads back what it is given" {
+    for f in all_fields() {
+        let p = prefs.Prefs.new()
+        let i = info(f)
+        let n = options_of(p, f).len()
+        if i.control == .Switch {
+            assert access(mut p, f, 0, .Some(1)) == 1 && access(mut p, f, 0, .Some(0)) == 0
+        } else if i.control == .Slider {
+            assert access(mut p, f, 0, .Some(250)) == 250
+        } else {
+            assert n >= 2
+            for v in 0..n {
+                assert access(mut p, f, 0, .Some(v)) == v
+                assert get(p, f, 0) == v
+            }
+        }
+    }
+}
+
+test "writing a field changes only that setting" {
+    let p = prefs.Prefs.new()
+    let _ = access(mut p, .VimKeys, 0, .Some(1))
+    assert p.controls.vim_keys
+    let q = prefs.Prefs.new()
+    q.controls.vim_keys = true
+    assert p == q
+}
+
+test "per-shortcut fields act on the chosen shortcut or the gesture" {
+    let p = prefs.Prefs.new()
+    let _ = access(mut p, .Apps, 1, .Some(0))
+    let _ = access(mut p, .Apps, GESTURE, .Some(2))
+    assert p.shortcuts[1].apps == .All && p.shortcuts[0].apps == .All
+    assert p.gesture_shortcut.apps == .NonActive
+    assert access(mut p, .Apps, 7, .Some(1)) == 0
+}
+
+test "an override offers the global value first" {
+    let p = prefs.Prefs.new()
+    p.appearance.style = .Titles
+    assert options_of(p, .StyleOverride)[0] == "Same as global (Titles)"
+    assert access(mut p, .StyleOverride, 0, .Some(2)) == 2
+    assert p.shortcuts[0].style == .Some(.AppIcons)
+    assert access(mut p, .StyleOverride, 0, .Some(0)) == 0
+    assert p.shortcuts[0].style == .None
+}
+
+test "the delay is capped" {
+    let p = prefs.Prefs.new()
+    assert access(mut p, .DisplayDelay, 0, .Some(999999)) == prefs.MAX_DISPLAY_DELAY_MS
+}

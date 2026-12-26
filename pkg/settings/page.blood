@@ -1,0 +1,27 @@
+namespace settings
+
+@derive(Copy, Eq, Show)
+pub enum Page { General, Shortcuts, Appearance, Exceptions, About }
+
+pub fn all_pages() -> Vec<Page> { [.General, .Shortcuts, .Appearance, .Exceptions, .About] }
+
+pub fn page_title(p: Page) -> str {
+    match p {
+        .General => "General"
+        .Shortcuts => "Shortcuts"
+        .Appearance => "Appearance"
+        .Exceptions => "Exceptions"
+        .About => "About"
+    }
+}
+
+/// The SF Symbol in the sidebar.
+pub fn page_symbol(p: Page) -> str {
+    match p {
+        .General => "gearshape.fill"
+        .Shortcuts => "command"
+        .Appearance => "paintpalette.fill"
+        .Exceptions => "nosign"
+        .About => "info.circle.fill"
+    }
+}
