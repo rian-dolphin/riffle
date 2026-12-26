@@ -5,7 +5,7 @@ namespace mac
 pub struct Notice { pub at: u64, pub news: News }
 
 pub enum News {
-    /// The list of running apps changed: read `mac.apps()` again.
+    /// The list of running apps changed: send `Job.ReadApps`, or call `mac.apps()`.
     Apps
     AppActivated { pid: i32 }
     AppHidden { pid: i32 }
@@ -53,6 +53,8 @@ pub enum News {
     WindowRead { pid: i32, id: model.WindowId, window: Option<AxWindow> }
     /// Answer to `Job.FindWindows`: only the ones found in time.
     WindowsFound { pid: i32, windows: Vec<AxWindow> }
+    /// Answer to `Job.ReadApps`.
+    AppList { apps: Vec<model.App> }
     /// Answer to `Job.ReadBadges`: every running app with a badge.
     Badges { badges: Vec<Badge> }
     /// Answer to `Job.Survey`.

@@ -123,14 +123,23 @@ priv fn settle(mut hub: mac.Hub, ms: u64, what: str, pid: i32, ids: Vec<model.Wi
 priv fn windows(mut hub: mac.Hub, pid: i32) needs { mac.Sys, std.sys.Stdio } {
     let ids: Vec<model.WindowId> = [s.id for s in mac.survey().surfaces if s.pid == pid && s.level == 0]
     say("windows ${[i.raw for i in ids]}")
-    if ids.len() < 2 { return say("needs an app with two windows") }
     hub.watch_windows(ids)
     hub.ask(.Watch { pid })
     settle(mut hub, 700, "watch", pid, ids)
+    if ids.len() < 2 { return say("the rest needs an app with two windows") }
     let a = ids[0]
     let b = ids[1]
     hub.focus(pid, b, false)
     settle(mut hub, 500, "focus ${b.raw}", pid, ids)
+    // How long a switch holds the main thread, once warm.
+    for _ in 0..4 {
+        for w in [a, b] {
+            let t0 = mac.now()
+            hub.focus(pid, w, false)
+            say("focus call took ${(mac.now() - t0) / 1000} us")
+            settle(mut hub, 150, "focus ${w.raw}", pid, ids)
+        }
+    }
     hub.focus(pid, a, false)
     settle(mut hub, 500, "focus ${a.raw}", pid, ids)
     hub.ask(.Capture { id: b, width: 600, height: 400 })

@@ -1,0 +1,51 @@
+namespace mac
+
+test "a focus click is a down or up at a point no window covers, naming its window" {
+    let r = click_record(model.WindowId { raw: 0x0102_0304 }, true, 1)
+    assert r.len() == 0x100 && r[0x04] == 0xF8 && r[0x08] == 1 && r[0x3A] == 0x10 && r[0xC4] == 1
+    assert r[0x3C] == 4 && r[0x3D] == 3 && r[0x3E] == 2 && r[0x3F] == 1
+    // 300000.0 in both coordinate pairs.
+    for at in [0x10u64, 0x18, 0x20, 0x28] { assert r[at + 7] == 0x41 && r[at + 6] == 0x12 && r[at + 5] == 0x4F && r[at + 4] == 0x80 }
+    let up = click_record(model.WindowId { raw: 1 }, false, 0)
+    assert up[0x08] == 2 && up[0xC4] == 0
+}
+
+test "everything about one app goes to one worker" {
+    let lane = job_lane(.Watch { pid: 77 })
+    let id = model.WindowId { raw: 5 }
+    assert lane < SKY_LANE && job_lane(.Raise { pid: 77, id }) == lane && job_lane(.Restore { pid: 77, id }) == lane
+    assert job_lane(.Capture { id, width: 1, height: 1 }) < LANES && job_lane(.Survey) == SKY_LANE
+}
+
+test "every notification macOS sends us decodes to its own news" {
+    assert decode(Record { kind: 1325, id: 9, space: 3, at: 0, pid: 0, pad: 0, object: 0 }) is .WindowJoinedSpace { id, space } && id.raw == 9 && space == 3
+    for kind in SKY_EVENTS {
+        let news = decode(Record { kind, id: 9, space: 3, at: 0, pid: 0, pad: 0, object: 0 })
+        assert (news is .SpaceChanged) == (kind == 1329 || kind == 1401)
+    }
+}
+
+test "text survives CoreFoundation, and other types read as nothing" {
+    provide { Sys } {
+        let title = "Ünïcode 🪟 title"
+        let token = Sys.pool_push()
+        defer Sys.pool_pop(token)
+        assert text(.Some(cf(title))) == title
+        assert text(.Some(cf(""))) == "" && text(.None) == "" && text(.Some(cf_bool(true))) == ""
+        assert boolean(.Some(cf_bool(true))) == .Some(true) && boolean(.Some(cf("true"))) is .None
+        let numbers = [number(.Some(n)) for n in elements(.Some(cf_numbers([7, 0xFFFF_FFFF])))]
+        assert numbers == [7, 0xFFFF_FFFF]
+    }
+}
+
+test "records come out of a bell in order, and an overflow is reported once" {
+    provide { Sys } {
+        let b = bell_new()
+        for i in 0..3u32 { bell_post(b, Record { kind: 811, id: i, space: 0, at: 0, pid: 0, pad: 0, object: 0 }) }
+        for i in 0..3u32 { assert bell_take(b) is .Some(r) && r.id == i }
+        assert bell_take(b) is .None && !bell_take_lost(b)
+        for i in 0..5000u32 { bell_post(b, Record { kind: 811, id: i, space: 0, at: 0, pid: 0, pad: 0, object: 0 }) }
+        assert bell_take_lost(b) && !bell_take_lost(b)
+        bell_free(b)
+    }
+}

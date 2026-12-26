@@ -25,6 +25,7 @@ pub struct Touch {
 @derive(Copy, Eq, Show)
 pub enum TouchPhase { Began, Moved, Still, Ended }
 
+@derive(Copy, Eq, Show)
 pub enum Verdict {
     Pass
     /// Nothing else gets this event.
@@ -233,14 +234,16 @@ pub fn CommandTab.take() -> CommandTab needs { Sys, std.sys.Process } fails { st
 pub fn CommandTab.give_back(move c: CommandTab) needs { Sys, std.sys.Process } {
     let CommandTab { keeper } = c
     set_system_command_tab(true)
-    try { let _ = keeper.close_exit()? } catch { std.sys.IoError { .. } => {} }
+    // It switches Command-Tab on once more; nothing is lost if it already died.
+    let _ = keeper.close_exit() ?? .Unknown
 }
 
 /// The helper: waits until the process that started it is gone, whatever killed it.
 pub fn restore_command_tab() needs { Sys, std.sys.Stdio } {
     // Ctrl-C or a closed terminal signals the whole group; `1` is `SIG_IGN`.
     for s in [1i32, 2, 3, 15] { let _ = Sys.signal(s, 1) }
-    let _ = try { std.sys.Stdio.read_all_bytes(std.u64.MAX)? }
+    // A failed read means the same as the end: nobody is left to hold the other end.
+    let _ = std.sys.Stdio.read_all_bytes(std.u64.MAX) ?? std.bytes.Bytes.new()
     set_system_command_tab(true)
 }
 

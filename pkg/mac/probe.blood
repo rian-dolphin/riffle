@@ -1,6 +1,7 @@
 /// Prints what this Mac looks like through `mac`, with timings. Changes nothing.
 ///
-/// - `probe`: apps, screens, Spaces and windows, then every regular app's own account of its windows.
+/// - `probe`: apps, screens, Spaces and windows, then every regular app's own account of its
+///   windows, and thumbnail timings.
 /// - `probe watch [seconds]`: notices as they arrive.
 /// - `probe soak [rounds]`: repeats every read, for a leak check from outside (`ps -o rss`, `leaks`).
 namespace mac.probe
@@ -19,7 +20,7 @@ priv fn timed<R>(what: str, f: () -> R) -> R needs { std.sys.Stdio } {
 pub fn main() needs { std.sys.Stdio, std.sys.Env, std.sys.Threads } {
     let args = std.os.args()
     let mode = if args.is_empty() { "" } else { args[0] }
-    let n = if args.len() > 1 { std.num.parse_u64(args[1]) catch { _ => 10 } } else { 10 }
+    let n = if args.len() > 1 { std.num.parse_u64(args[1]) ?? 10 } else { 10 }
     provide { mac.Sys } {
         mac.join_app_kit()
         let hub = mac.Hub.open()
@@ -30,6 +31,7 @@ pub fn main() needs { std.sys.Stdio, std.sys.Env, std.sys.Threads } {
         } else {
             facts()
             ask_apps(mut hub)
+            pictures(mut hub)
         }
         let t0 = mac.now()
         mac.Hub.close(move hub)
@@ -74,6 +76,34 @@ priv fn ask_apps(mut hub: mac.Hub) needs { mac.Sys, std.sys.Stdio } {
                     } else { say("+$ms ms: app $pid did not answer") }
                 }
                 .Badges { badges } => say("+$ms ms: badges $badges")
+                _ => {}
+            }
+        }
+    }
+}
+
+/// Times thumbnails of every window a switcher would show, and their apps' icons.
+priv fn pictures(mut hub: mac.Hub) needs { mac.Sys, std.sys.Stdio } {
+    let rows: Vec<mac.Surface> = [s.clone() for s in mac.survey().surfaces if s.level == 0 && s.parent.raw == 0 && s.frame.w > 100.0]
+    let t0 = mac.now()
+    for s in rows { hub.ask(.Capture { id: s.id, width: 600, height: 400 }) }
+    for s in rows { hub.ask(.Icon { pid: s.pid, px: 128 }) }
+    let waiting = rows.len() * 2
+    while waiting > 0 && mac.now() < t0 + 5000 * MS {
+        hub.wait(0.5)
+        while hub.next() is .Some(n) {
+            let ms = (n.at - t0) / MS
+            match n.news {
+                .Captured { id, image } => {
+                    waiting -= 1
+                    say("+$ms ms: window ${id.raw} ${if image is .Some(i) { "${i.width}x${i.height}" } else { "failed" }}")
+                    if image is .Some(i) { i.release() }
+                }
+                .Icon { image, .. } => {
+                    waiting -= 1
+                    if waiting == 0 { say("+$ms ms: last icon") }
+                    if image is .Some(i) { i.release() }
+                }
                 _ => {}
             }
         }
@@ -157,6 +187,7 @@ priv fn describe(news: mac.News) -> str {
         .AppWindows { pid, read } => "app $pid: ${if read is .Some(r) { r.windows.len() } else { 0 }} windows"
         .WindowRead { id, .. } => "read ${id.raw}"
         .WindowsFound { pid, windows } => "found ${windows.len()} in $pid"
+        .AppList { apps } => "${apps.len()} apps"
         .Badges { badges } => "$badges"
         .Survey { .. } => "survey"
         .Surfaces { rows, .. } => "${rows.len()} surfaces"
