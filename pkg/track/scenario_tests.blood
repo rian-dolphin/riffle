@@ -624,3 +624,22 @@ test "a switch macOS didn't make is taken back once the front app is read again"
     d.rest(1500)
     assert d.s.front() == SAFARI && d.s.windows()[0].id == wid(a)
 }
+
+test "a surface nobody can describe stops costing a search at every opening" {
+    let s = State.new(1)
+    let _ = reduce(mut s, .AppSeen(AppFacts { pid: SAFARI, name: "Safari" }), 1)
+    let _ = reduce(mut s, .Surfaces { issued: 2, scope: .All, visible: [1], rows: [Surface { id: wid(9), pid: SAFARI, frame: model.Rect { w: 500.0, h: 400.0 }, spaces: [1] }] }, 3)
+    let searches: u64 = 0
+    let now: u64 = 10_000
+    for _ in 0..50 {
+        now += 1000
+        for fx in reduce(mut s, .Refresh, now) {
+            if fx is .ReadApp { want, .. } && !want.is_empty() {
+                searches += 1
+                let _ = reduce(mut s, .Described { pid: SAFARI, issued: now, windows: [] }, now + 1)
+            }
+        }
+    }
+    // While it might only be slow, and not fifty times.
+    assert searches >= 4 && searches <= 6
+}

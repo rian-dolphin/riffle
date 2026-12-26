@@ -18,6 +18,9 @@ priv const CHOICE_MS: u64 = 400
 priv const FADE_MS: u64 = 300
 priv const MAX_FADES: u64 = 3
 priv const MAX_ASKS: u64 = 4
+/// Asking for a window that accessibility doesn't list costs a quarter of a second of searching. Some
+/// surfaces are never found, so after `MAX_ASKS` they are only looked for this often.
+priv const SEEK_MS: u64 = 60_000
 /// How many apps `Refresh` re-reads for a change nobody announced, longest unread first.
 priv const BACKSTOP_APPS: u64 = 5
 priv const FOCUS_RETRY_MS: [u64; 4] = [200, 1000, 2000, 5000]
@@ -118,7 +121,7 @@ priv fn refresh(mut s: State, now: u64, mut fx: Vec<Effect>) {
         let pid = s.procs[p].facts.pid
         if !has_windows(s, pid) { continue }
         s.procs[p].failures = 0
-        if wanted(s, pid).is_empty() { rest.push(p) } else { due.push(p) }
+        if worth_asking(s, pid, now).is_empty() { rest.push(p) } else { due.push(p) }
     }
     rest.sort_by { a, b => s.procs[a].asked_at.cmp(s.procs[b].asked_at) }
     for i in 0..std.num.min(rest.len(), BACKSTOP_APPS) { due.push(rest[i]) }
@@ -143,6 +146,14 @@ priv fn wanted(s: State, pid: i32) -> Vec<model.WindowId> {
     ]
 }
 
+/// `wanted`, less the ones asked for in vain, unless that was long ago.
+priv fn worth_asking(s: State, pid: i32, now: u64) -> Vec<model.WindowId> {
+    let again = if proc_at(s, pid) is .Some(p) { s.procs[p].sought_at == 0 || now >= s.procs[p].sought_at + SEEK_MS } else { true }
+    let want = wanted(s, pid)
+    if !again { want.retain { id => if win_at(s, id) is .Some(i) { s.wins[i].asked < MAX_ASKS } else { false } } }
+    want
+}
+
 /// Background tabs that a tab bar lists and nobody has found the window of.
 priv fn missing_tabs(s: State, pid: i32) -> u64 {
     let missing: u64 = 0
@@ -164,7 +175,9 @@ priv fn read_app(mut s: State, pid: i32, after: u64, now: u64, mut fx: Vec<Effec
     let tabs: u64 = if missing == s.procs[p].searched { 0 } else { missing }
     s.procs[p].searched = missing
     s.procs[p].asked_at = now
-    fx.push(.ReadApp { pid, want: wanted(s, pid), tabs, after })
+    let want = worth_asking(s, pid, now)
+    for id in want { if win_at(s, id) is .Some(i) && s.wins[i].asked >= MAX_ASKS { s.procs[p].sought_at = now } }
+    fx.push(.ReadApp { pid, want: move want, tabs, after })
 }
 
 /// Read a window again along with the rest of its app: tabs change together.

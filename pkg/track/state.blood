@@ -70,6 +70,8 @@ priv struct Proc {
     asked_at: u64 = 0
     failures: u64 = 0
     focus_failures: u64 = 0
+    /// When windows it failed to describe `MAX_ASKS` times were last asked for.
+    sought_at: u64 = 0
     /// Missing background tabs at the last search, so a fruitless search isn't repeated.
     searched: u64 = 0
 }
