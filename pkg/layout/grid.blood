@@ -128,7 +128,7 @@ pub fn limits(style: prefs.Style, sizes: Sizes, metrics: Metrics, frame: model.R
 
 /// The size a thumbnail is drawn at inside `limit`. Keeps the aspect ratio. A window smaller than
 /// the limit keeps its size, so windows are never drawn above 100%. An icon fills the limit.
-pub fn thumbnail_size(width: f64, height: f64, is_icon: bool, limit: Size) -> Size {
+priv fn thumbnail_size(width: f64, height: f64, is_icon: bool, limit: Size) -> Size {
     if width <= 0.0 || height <= 0.0 { return Size {} }
     if !is_icon && width < limit.w && height < limit.h { return Size { w: width, h: height } }
     let thumb_h = std.f64.min(height, limit.h)
@@ -203,7 +203,7 @@ priv fn place_tile(style: prefs.Style, sizes: Sizes, metrics: Metrics, d: Limits
 /// A packed grid: the tiles' origins in the document, the rows (tile indexes), each tile's row and
 /// column, and the document's extent. Both extents include the padding after the last tile.
 @derive(Eq, Show)
-pub struct Packed {
+priv struct Packed {
     pub origins: Vec<Point> = []
     pub rows: Vec<Vec<u64>> = []
     pub row_of: Vec<u64> = []
@@ -218,7 +218,7 @@ pub struct Packed {
 /// edge would pass `width_max`. A tile wider than the grid takes the first row. With `rtl` the
 /// origins are mirrored against the wider of `width_max` and the document. Advances and rows are
 /// floored, so a half-point of rounding never wraps a row that fits.
-pub fn pack(widths: [f64], tile_h: f64, width_max: f64, pad: f64, rtl: bool) -> Packed {
+priv fn pack(widths: [f64], tile_h: f64, width_max: f64, pad: f64, rtl: bool) -> Packed {
     let n = widths.len()
     let advance = pad
     let y = pad
@@ -322,7 +322,7 @@ pub fn grid(items: [Content], style: prefs.Style, sizes: Sizes, metrics: Metrics
 }
 
 /// Where a box of `w` by `h` sits centred in `area`, rounded down to whole points.
-pub fn center_in(area: model.Rect, w: f64, h: f64) -> Point {
+priv fn center_in(area: model.Rect, w: f64, h: f64) -> Point {
     Point {
         x: (area.x + std.f64.max(area.w - w, 0.0) * 0.5).floor(),
         y: (area.y + std.f64.max(area.h - h, 0.0) * 0.5).floor(),
@@ -331,7 +331,7 @@ pub fn center_in(area: model.Rect, w: f64, h: f64) -> Point {
 
 /// Where a row's tiles start to sit centred in `within`: the offset from the packed origins. A full
 /// row or an empty one is not moved, and a row wider than `within` is not pulled back either.
-pub fn centering_offset(row: [u64], widths: [f64], pad: f64, within: f64) -> f64 {
+priv fn centering_offset(row: [u64], widths: [f64], pad: f64, within: f64) -> f64 {
     if row.len() == 0 { return 0.0 }
     let row_w: f64 = pad
     for i in row { row_w = row_w + widths[i] + pad }
@@ -340,7 +340,7 @@ pub fn centering_offset(row: [u64], widths: [f64], pad: f64, within: f64) -> f64
 
 /// The index of the first candidate that `fits`, or the last one when none does; `None` when there
 /// are no candidates. `fits` is called once per candidate, in order, and not after the first that fits.
-pub fn first_that_fits<T>(candidates: [T], fits: T -> bool) -> Option<u64> {
+priv fn first_that_fits<T>(candidates: [T], fits: T -> bool) -> Option<u64> {
     let n = candidates.len()
     for k in 0..n {
         if fits(candidates[k]) || k + 1 == n { return .Some(k) }
