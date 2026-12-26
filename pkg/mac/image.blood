@@ -7,6 +7,8 @@ pub struct Image { priv raw: u64, pub width: u64, pub height: u64 }
 
 /// The `CGImageRef`, valid until `release`.
 pub fn Image.cg(i: Image) -> Ref { Ref { raw: i.raw } }
+/// The same as an address, for `panel.Image.from_raw`.
+pub fn Image.address(i: Image) -> u64 { i.raw }
 pub fn Image.release(i: Image) needs { Sys } { Sys.release(i.cg()) }
 
 priv const CAPTURE_IGNORE_CLIP: u32 = 0x800
