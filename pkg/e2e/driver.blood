@@ -144,9 +144,13 @@ fn ours_in_front() -> bool needs { mac.Sys } {
     a.executable.ends_with("/e2e-window") || a.executable.ends_with("/build/alttab")
 }
 
-fn send(code: u16, down: bool, flags: u64) needs { World } {
+fn send(code: u16, down: bool, flags: u64) needs { World, std.sys.Stdio } {
     // Releases always go out: a key must never stay down.
-    if down && !ours_in_front() { return }
+    if down && !ours_in_front() {
+        let front = mac.frontmost()
+        say("     kept key $code back: ${if mac.app(front) is .Some(a) { a.executable } else { "process $front" }} is in front")
+        return
+    }
     let e = Post.key(0, code, down)
     Post.set_flags(e, flags)
     Post.post(0, e)
@@ -162,17 +166,17 @@ priv fn click(kind: u32, x: f64, y: f64) needs { World } {
     Post.release(e)
 }
 
-priv fn hold() needs { World } {
+priv fn hold() needs { World, std.sys.Stdio } {
     send(59, true, CTRL)
     send(58, true, HOLD)
 }
 
-priv fn let_go() needs { World } {
+priv fn let_go() needs { World, std.sys.Stdio } {
     send(58, false, CTRL)
     send(59, false, 0)
 }
 
-fn tap(code: u16, flags: u64) needs { World } {
+fn tap(code: u16, flags: u64) needs { World, std.sys.Stdio } {
     send(code, true, flags)
     send(code, false, flags)
 }
@@ -433,11 +437,11 @@ fn Rig.run(mut r: Rig, name: str) needs { World, std.sys.Stdio, std.sys.Unix, st
             tap(F19, HOLD)
             r.pause(100)
             tap(46, HOLD)
-            r.pause(900)
-            r.check("m minimizes the selected window", r.row(B) is .Some(w) && w.minimized, "${r.row(B)}")
+            r.check("m minimizes the selected window", r.until(3000) { mut q => q.row(B) is .Some(w) && w.minimized }, "${r.row(B)}")
+            r.pause(700)
             tap(46, HOLD)
-            r.pause(900)
-            r.check("and m again brings it back", r.row(B) is .Some(w) && !w.minimized, "${r.row(B)}")
+            r.check("and m again brings it back", r.until(3000) { mut q => q.row(B) is .Some(w) && !w.minimized }, "${r.row(B)}")
+            r.pause(300)
             tap(53, HOLD)
             let_go()
             r.visit([D, A])
@@ -466,6 +470,8 @@ fn Rig.run(mut r: Rig, name: str) needs { World, std.sys.Stdio, std.sys.Unix, st
             tap(F19, HOLD)
             tap(1, HOLD)
             let_go()
+            // Posted at once, the letters would still count as typed with the keys held.
+            r.pause(10)
             for code in [2u16, 0, 46] { tap(code, 0) }
             tap(36, 0)
             r.expect_front("and so does typing without waiting for the panel", D)
