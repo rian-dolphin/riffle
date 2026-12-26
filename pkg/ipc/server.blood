@@ -1,0 +1,209 @@
+/// The daemon's side. `Server.open` claims the socket on the calling thread, so a second daemon is
+/// refused before it does anything else; `serve` then runs on a thread of the caller's until
+/// `Stopper.stop`.
+namespace ipc
+
+/// A claimed socket, listening. Only one per path can exist on the machine.
+pub linear struct Server {
+    priv path: str
+    priv listener: std.os.Fd
+    /// Holds the `flock` that makes this the only daemon; the kernel drops it if the process dies.
+    priv lock: std.os.Fd
+    /// Readable once the `Stopper` is gone.
+    priv stop: std.os.Fd
+}
+
+/// Ends the matching `serve`, from any thread.
+pub linear struct Stopper { priv fd: std.os.Fd }
+
+@derive(Eq, Show)
+pub enum ServerError {
+    /// Another daemon holds the path.
+    AlreadyRunning
+    Io { error: std.sys.IoError }
+}
+
+pub fn ServerError.message(e: ServerError) -> str {
+    match e {
+        .AlreadyRunning => "AltTab is already running."
+        .Io { error } => "Can't open the command socket: $error"
+    }
+}
+
+@derive(Copy)
+pub struct Limits {
+    /// How long a client has to send its request.
+    pub request_ms: u64 = 2000
+    /// How long a client has to take its reply.
+    pub reply_ms: u64 = 1000
+    /// Clients still sending at once; one more drops the oldest.
+    pub clients: u64 = 16
+}
+
+/// Claims `path`, creating its folder, and listens on a socket only this user can open. A socket left by
+/// a daemon that died is replaced. Sockets paths are limited to 103 bytes.
+pub fn Server.open(path: str) -> (Server, Stopper)
+    needs { std.sys.Fs, std.sys.Unix, std.sys.Net }
+    fails { ServerError }
+{
+    try {
+        claim(path)?
+    } catch {
+        std.sys.IoError { path: at, kind } => fail ServerError.Io { error: std.sys.io(kind, at) }
+        _ => ?
+    }
+}
+
+priv fn claim(path: str) -> (Server, Stopper)
+    needs { std.sys.Fs, std.sys.Unix, std.sys.Net }
+    fails { ServerError, std.sys.IoError }
+{
+    if (try std.path.parent(path)) is .Ok(dir) { std.sys.Fs.make_dir_all(dir)? }
+    let lock: std.os.Fd = std.sys.Fs.open("$path.lock", std.sys.OpenHow.ReadWriteCreateNoFollow)?
+    errdefer std.sys.Fs.close_quiet(move lock)
+    try { std.sys.Fs.lock(lock, .ExclusiveNonBlocking)? } catch {
+        e => if e.kind is .WouldBlock { fail ServerError.AlreadyRunning } else { fail e }
+    }
+    // Holding the lock, no live daemon owns what is at `path`.
+    try { std.sys.Fs.remove(path)? } catch {
+        e => if !(e.kind is .NotFound) { fail e }
+    }
+    let listener: std.os.Fd = std.sys.Unix.listen_with_mode(path, 16, 0o600)?
+    errdefer std.sys.Net.close_quiet(move listener)
+    std.sys.Net.set_nonblocking(listener, true)?
+    let (stop, stopper): (std.os.Fd, std.os.Fd) = std.sys.Unix.pair()?
+    (Server { path: path.clone(), listener, lock, stop }, Stopper { fd: stopper })
+}
+
+/// Gives the socket up without serving, or once `serve` is done with it.
+pub fn Server.close(move s: Server) needs { std.sys.Fs, std.sys.Net } {
+    let Server { path, listener, lock, stop } = s
+    std.sys.Net.close_quiet(move listener)
+    std.sys.Net.close_quiet(move stop)
+    // A socket that stays is replaced by the next `open`.
+    let _ = std.sys.Fs.remove(path) ?? ()
+    std.sys.Fs.close_quiet(move lock)
+}
+
+pub fn Stopper.stop(move s: Stopper) needs { std.sys.Net } {
+    let Stopper { fd } = s
+    std.sys.Net.close_quiet(move fd)
+}
+
+priv linear struct Client {
+    fd: std.os.Fd
+    got: std.bytes.Bytes
+    deadline: u64
+}
+
+priv fn Client.drop(move c: Client) needs { std.sys.Net } {
+    let Client { fd, .. } = c
+    std.sys.Net.close_quiet(move fd)
+}
+
+priv const ON_LISTENER: u64 = 0
+priv const ON_STOP: u64 = 1
+priv const ON_CLIENT: u64 = 2
+
+/// Serves until the `Stopper` is used, then removes the socket. Blocks, so run it on its own thread.
+///
+/// `handle` is called for one request at a time, on this thread, and holds up every other client until
+/// it returns: give it its own time limit (`Mailbox.ask` has one). Connections from other users, and
+/// lines it can't read, never reach it.
+pub fn serve(move server: Server, limits: Limits, handle: (move Request) -> Reply)
+    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.os.Libc }
+{
+    let clients: Vec<Client> = Vec.new_linear()
+    // A poller that can't be opened or fed (out of descriptors) ends the server, not the daemon.
+    run(server, mut clients, limits, handle) ?? ()
+    clients.drain_with { move c => c.drop() }
+    server.close()
+}
+
+priv fn run(server: Server, mut clients: Vec<Client>, limits: Limits, handle: (move Request) -> Reply)
+    needs { std.sys.Net, std.sys.Poll, std.os.Libc }
+    fails { std.sys.IoError }
+{
+    let events: Vec<std.sys.PollEvent> = []
+    loop {
+        // A fresh set each round: it is small, and nothing has to be kept in step with `clients`.
+        let poller = std.sys.Poll.open()?
+        defer { std.sys.Poll.close(mut poller) ?? () }
+        let read = std.sys.Interest.of(.Readable)
+        std.sys.Poll.register(mut poller, server.listener.borrow().raw_fd(), std.sys.Token { raw: ON_LISTENER }, read)?
+        std.sys.Poll.register(mut poller, server.stop.borrow().raw_fd(), std.sys.Token { raw: ON_STOP }, read)?
+        let soonest: Option<u64> = .None
+        for c in clients {
+            std.sys.Poll.register(mut poller, c.fd.borrow().raw_fd(), std.sys.Token { raw: ON_CLIENT }, read)?
+            if soonest is .None || c.deadline < (soonest ?? 0) { soonest = .Some(c.deadline) }
+        }
+        let now = std.perf.now_ns()
+        let wait: Option<u64> = if soonest is .Some(at) { .Some(if at > now { at - now } else { 0 }) } else { .None }
+        let _ = std.sys.Poll.wait(mut poller, mut events, wait)?
+        for e in events { if e.token.raw == ON_STOP { return } }
+
+        // Every client's socket is non-blocking, so asking each is cheaper than matching events to them.
+        let current: Vec<Client> = std.mem.replace(mut clients, Vec.new_linear())
+        current.drain_with { move c => attend(c, mut clients, limits, handle) }
+
+        for e in events { if e.token.raw == ON_LISTENER { admit(server.listener, mut clients, limits) } }
+    }
+}
+
+priv fn admit(listener: std.os.Fd, mut clients: Vec<Client>, limits: Limits) needs { std.sys.Net, std.os.Libc } {
+    let fd: std.os.Fd = std.sys.Net.accept_nonblocking(listener) catch { std.sys.IoError { .. } => return }
+    if !same_user(fd) {
+        std.sys.Net.close_quiet(move fd)
+        return
+    }
+    if clients.len() >= limits.clients && clients.len() > 0 {
+        clients.reverse()
+        if (try clients.pop_linear()) is .Ok(oldest) { oldest.drop() }
+        clients.reverse()
+    }
+    clients.push_linear(Client { fd, got: std.bytes.Bytes.new(), deadline: deadline_in(limits.request_ms) })
+}
+
+/// The socket's mode already keeps other users out; this also holds if its folder or mode is changed.
+/// `std.sys.Unix.peer` would do, but that service can't be used on a thread.
+priv fn same_user(fd: std.os.Fd) -> bool needs { std.os.Libc } {
+    try {
+        let peer: std.os.UnixPeer = std.os.unix_peer(fd)?
+        std.os.current_euid() == .Some(peer.uid())
+    } catch {
+        std.os.Errno { .. } => false
+    }
+}
+
+/// Reads what `c` has sent; answers and drops it once its line is whole, keeps it in `waiting` otherwise.
+priv fn attend(move c: Client, mut waiting: Vec<Client>, limits: Limits, handle: (move Request) -> Reply)
+    needs { std.sys.Net, std.sys.Poll, std.os.Libc }
+{
+    let ended = false
+    while !ended && c.got.len() <= MAX_REQUEST && newline(c.got.view_of()) is .None {
+        let n: u64 = std.sys.Net.recv_upto(c.fd, mut c.got, MAX_REQUEST + 1) catch {
+            e => {
+                ended = !(e.kind is .WouldBlock)
+                break
+            }
+        }
+        ended = n == 0
+    }
+    let reply: Reply = if newline(c.got.view_of()) is .Some(end) {
+        let line: [u8] = c.got.view_of()[0..end]
+        try {
+            let request = decode_request(line)?
+            handle(move request)
+        } catch {
+            e => .Failed { message: e.message() }
+        }
+    } else if c.got.len() > MAX_REQUEST {
+        .Failed { message: ProtocolError.TooLong.message() }
+    } else {
+        if ended || std.perf.now_ns() >= c.deadline { c.drop() } else { waiting.push_linear(c) }
+        return
+    }
+    // A client that left or stopped reading is its own problem.
+    let _ = send_line(c.fd, encode_reply(reply), deadline_in(limits.reply_ms)) ?? false
+    c.drop()
+}

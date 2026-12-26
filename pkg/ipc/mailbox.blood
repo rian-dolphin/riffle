@@ -1,0 +1,66 @@
+/// Hands requests from the server's thread to the thread that owns the state, and its replies back.
+namespace ipc
+
+/// A request waiting for its answer.
+pub linear struct Letter {
+    pub request: Request
+    priv back: std.sync.Sink<Reply>
+}
+
+/// The owning thread's side.
+pub linear struct Mailbox { priv inbox: std.sync.Channel<Letter> }
+
+/// The server thread's side.
+pub linear struct Postbox { priv to: std.sync.Sink<Letter> }
+
+pub fn Mailbox.open() -> Mailbox { Mailbox { inbox: std.sync.Channel.unbounded() } }
+
+/// For the server's thread; `close` it there.
+pub fn Mailbox.postbox(m: Mailbox) -> Postbox { Postbox { to: m.inbox.sink() } }
+
+/// The next request, without waiting. Answer each one.
+pub fn Mailbox.take(m: Mailbox) -> Option<Letter> {
+    match move m.inbox.try_recv() {
+        .Ok(letter) => .Some(letter)
+        .Err(_) => .None
+    }
+}
+
+pub fn Mailbox.close(move m: Mailbox) {
+    let Mailbox { inbox } = m
+    inbox.close_drain { move letter => letter.drop() }
+}
+
+pub fn Letter.answer(move l: Letter, move reply: Reply) {
+    let Letter { back, .. } = l
+    // Nobody is listening any more if `ask` gave up.
+    let _ = back.try_send(move reply)
+    std.sync.Sink.release(move back)
+}
+
+priv fn Letter.drop(move l: Letter) {
+    let Letter { back, .. } = l
+    std.sync.Sink.release(move back)
+}
+
+/// Posts `request`, calls `ring` to wake the owner, and waits up to `timeout_ms` for its answer.
+pub fn Postbox.ask(p: Postbox, move request: Request, timeout_ms: u64, ring: () -> ()) -> Reply {
+    let answer: std.sync.Channel<Reply> = std.sync.Channel.new(1)
+    match move p.to.try_send(Letter { request, back: answer.sink() }) {
+        .Ok(_) => {}
+        // The mailbox is closed: the wait below ends at once.
+        .Err(.Full { item }) | .Err(.Closed { item }) => item.drop()
+    }
+    ring()
+    let reply: Reply = match move answer.recv_timeout(timeout_ms * 1_000_000) {
+        .Ok(reply) => reply
+        .Err(_) => .Failed { message: "AltTab is busy; try again" }
+    }
+    std.sync.Channel.release(move answer)
+    reply
+}
+
+pub fn Postbox.close(move p: Postbox) {
+    let Postbox { to } = p
+    std.sync.Sink.release(move to)
+}

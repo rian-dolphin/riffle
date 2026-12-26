@@ -1,0 +1,40 @@
+/// Lines over a non-blocking socket, against a deadline: what client and server share.
+namespace ipc
+
+/// `std.perf.now_ns` value `ms` from now.
+priv fn deadline_in(ms: u64) -> u64 { std.perf.now_ns() + ms * 1_000_000 }
+
+/// Waits until `fd` is ready for `interest`; `false` once `deadline` passes.
+priv fn await_ready(fd: std.os.Fd, interest: std.sys.InterestFlag, deadline: u64) -> bool needs { std.sys.Poll } fails { std.sys.IoError } {
+    let poller = std.sys.Poll.open()?
+    defer { std.sys.Poll.close(mut poller) ?? () }
+    std.sys.Poll.register(mut poller, fd.borrow().raw_fd(), std.sys.Token { raw: 0 }, std.sys.Interest.of(interest))?
+    let events: Vec<std.sys.PollEvent> = []
+    loop {
+        let now = std.perf.now_ns()
+        if now >= deadline { break false }
+        if std.sys.Poll.wait(mut poller, mut events, .Some(deadline - now))? > 0 { break true }
+    }
+}
+
+/// `false` once `deadline` passes with bytes still unsent.
+priv fn send_line(fd: std.os.Fd, line: str, deadline: u64) -> bool needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    let out = std.bytes.Bytes.new()
+    out.push_str(line)
+    out.push_byte('\n')
+    let sent: u64 = 0
+    while sent < out.len() {
+        let n: u64 = std.sys.Net.send_from(fd, out, sent) catch {
+            e => if e.kind is .WouldBlock { 0 } else { fail e }
+        }
+        sent += n
+        if n == 0 && !await_ready(fd, .Writable, deadline)? { return false }
+    }
+    true
+}
+
+/// Where the first newline of `bytes` is.
+priv fn newline(bytes: [u8]) -> Option<u64> {
+    for i in 0..bytes.len() { if bytes[i] == '\n' { return .Some(i) } }
+    .None
+}

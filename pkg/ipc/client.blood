@@ -1,0 +1,76 @@
+/// The command line's side: connect, send one request, read one reply.
+namespace ipc
+
+@derive(Eq, Show)
+pub enum ClientError {
+    /// Nothing is listening at the socket path.
+    NotRunning
+    TimedOut
+    /// The daemon closed the connection without replying.
+    Closed
+    Protocol { error: ProtocolError }
+    Io { error: std.sys.IoError }
+}
+
+pub fn ClientError.message(e: ClientError) -> str {
+    match e {
+        .NotRunning => "AltTab isn't running. Start it with `alttab`."
+        .TimedOut => "AltTab didn't answer in time."
+        .Closed => "AltTab closed the connection without answering."
+        .Protocol { error } => "Bad answer from AltTab: ${error.message()}"
+        .Io { error } => "Can't talk to AltTab: $error"
+    }
+}
+
+/// `timeout_ms` bounds the whole exchange; make it longer than the server's handler may take.
+pub fn ask(path: str, request: Request, timeout_ms: u64) -> Reply
+    needs { std.sys.Unix, std.sys.Net, std.sys.Poll }
+    fails { ClientError }
+{
+    try {
+        exchange(path, request, deadline_in(timeout_ms))?
+    } catch {
+        std.sys.IoError { path: at, kind } => fail ClientError.Io { error: std.sys.io(kind, at) }
+        _ => ?
+    }
+}
+
+priv fn dial(path: str) -> std.os.Fd needs { std.sys.Unix } fails { ClientError, std.sys.IoError } {
+    try { std.sys.Unix.connect(path)? } catch {
+        e => if not_listening(e.kind) { fail ClientError.NotRunning } else { fail e }
+    }
+}
+
+/// No socket file, or one left behind by a daemon that died.
+priv fn not_listening(kind: std.sys.IoKind) -> bool {
+    match kind {
+        .NotFound => true
+        .Other { code } => code == std.os.ECONNREFUSED
+        _ => false
+    }
+}
+
+priv fn exchange(path: str, request: Request, deadline: u64) -> Reply
+    needs { std.sys.Unix, std.sys.Net, std.sys.Poll }
+    fails { ClientError, std.sys.IoError }
+{
+    let fd: std.os.Fd = dial(path)?
+    defer std.sys.Net.close_quiet(move fd)
+    std.sys.Net.set_nonblocking(fd, true)?
+    if !send_line(fd, encode_request(request), deadline)? { fail ClientError.TimedOut }
+    let got = std.bytes.Bytes.new()
+    let scanned: u64 = 0
+    loop {
+        if newline(got.view_of()[scanned..]) is .Some(i) {
+            let line: [u8] = got.view_of()[0..scanned + i]
+            break try { decode_reply(line)? } catch { e => fail ClientError.Protocol { error: e } }
+        }
+        scanned = got.len()
+        if scanned > MAX_REPLY { fail ClientError.Protocol { error: .TooLong } }
+        if !await_ready(fd, .Readable, deadline)? { fail ClientError.TimedOut }
+        let n: u64 = std.sys.Net.recv(fd, mut got) catch {
+            e => if e.kind is .WouldBlock { continue } else { fail e }
+        }
+        if n == 0 { fail ClientError.Closed }
+    }
+}
