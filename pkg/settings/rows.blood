@@ -1,0 +1,125 @@
+/// The rows that edit one setting or one key binding, used by the pages and the search results.
+namespace settings
+
+/// The row for `f`; `at` picks the shortcut or exception it belongs to.
+fn setting_row(mut v: ui.View<Msg>, s: State, f: Field, at: u64, c: Palette) {
+    let i = info(f)
+    let value = get(s.prefs, f, at)
+    let key = "$f"
+    let title = i.title.clone()
+    let help = i.help.clone()
+    form_row(mut v, key, title, help, c) { mut v =>
+        match i.control {
+            .Switch => {
+                let next: u64 = if value == 0 { 1 } else { 0 }
+                switch_control(mut v, "control", title, value != 0, c, .Set { field: f, at, value: next })
+            }
+            .Segmented => segmented(mut v, "control", i.options, value, c) { n => Msg.Set { field: f, at, value: n } }
+            .Menu => {
+                let options = options_of(s.prefs, f)
+                let current: str = if value < options.len() { options[value].clone() } else { "" }
+                popup_button(mut v, "control", current, .Choice { field: f, at }, c)
+            }
+            .Slider => {
+                label(mut v, "value", "$value ms", c.muted, 12.0)
+                slider(mut v, "control", title, value, DELAY_SLIDER_MAX_MS, 10, c) { x => Msg.Set { field: f, at, value: x } }
+            }
+        }
+    }
+}
+
+/// The box that shows a binding and, once clicked, records a new one.
+fn recorder(mut v: ui.View<Msg>, s: State, slot: Slot, at: u64, c: Palette) {
+    let keys = string_of(s.prefs, slot, at)
+    let recording = s.recording is .Some(r) && r.slot == slot && r.at == at
+    let shown: str = if recording {
+        let held: str = if s.recording is .Some(r) { pretty_held(r.peak) } else { "" }
+        if held.is_empty() {
+            if slot == .Hold { "Press modifiers…" } else { "Type shortcut…" }
+        } else { "$held…" }
+    } else if keys.is_empty() {
+        "Record"
+    } else {
+        pretty(keys)
+    }
+    let msg: Msg = if recording { .StopRecording } else { .Record { slot, at } }
+    let ink = if recording { c.accent } else if keys.is_empty() { c.muted } else { c.text }
+    let st = v.style(ui.Style {
+        bg: .Some(if recording { c.card } else { c.control }),
+        hover_bg: .Some(if recording { c.card } else { c.control_hover }),
+        border: .Some(if recording { c.accent } else { c.control }),
+        border_w: if recording { 2.0 } else { 0.0 },
+        color: .Some(ink), radius: 6.0, pad: ui.Insets.xy(6.0, 3.0),
+        font: ui.Font.aligned(13.0, ui.FACE_REGULAR, .Center),
+    })
+    v.button_box("record", shown, .Fixed(132.0), .Fixed(24.0), st, msg)
+    let clear = v.style(ui.Style {
+        bg: .Some(ui.Color.clear()), hover_bg: .Some(c.control), color: .Some(c.muted), radius: 10.0,
+        pad: ui.Insets.zero(), opacity: if keys.is_empty() { 0.0 } else { 1.0 },
+        font: ui.Font.aligned(14.0, ui.FACE_REGULAR, .Center),
+    })
+    let unbind: Msg = if keys.is_empty() { .Ignore } else { .SetKeys { slot, at, keys: "" } }
+    v.button_box("clear", "×", .Fixed(20.0), .Fixed(20.0), clear, unbind)
+}
+
+fn keys_row(mut v: ui.View<Msg>, s: State, slot: Slot, at: u64, c: Palette, found: Vec<Clash>) {
+    let help: str = ""
+    for clash in found {
+        let same = clash.slot == slot || (slot == .Hold && clash.slot == .Next)
+        let mine = slot != .Hold && slot != .Next || clash.shortcut == at
+        if same && mine && slot != .Hold { help = clash.message.clone() }
+    }
+    let key = "$slot"
+    let pad = v.style(ui.Style { pad: ui.Insets.xy(12.0, 7.0) })
+    v.row(key, ui.Box { style: pad, align: .Center, gap: 8.0, min_h: 38.0 }) { mut v =>
+        v.col("labels", ui.Box { gap: 3.0 }) { mut v =>
+            label(mut v, "title", slot.title(), c.text)
+            if !help.is_empty() { label(mut v, "clash", help, c.warning, 11.0) }
+        }
+        recorder(mut v, s, slot, at, c)
+    }
+}
+
+priv fn mods_of(m: ui.Mods) -> Held { Held { ctrl: m.ctrl, alt: m.opt, shift: m.shift, cmd: m.cmd } }
+
+priv fn key_name(k: ui.KeyIn) -> str {
+    match k {
+        .Tab => "tab"
+        .Enter => "return"
+        .Escape => "escape"
+        .Backspace => "delete"
+        .Delete => "forwarddelete"
+        .Space => "space"
+        .Left => "left"
+        .Right => "right"
+        .Up => "up"
+        .Down => "down"
+        .Home => "home"
+        .End => "end"
+        .PageUp => "pageup"
+        .PageDown => "pagedown"
+        .F { n } => "f$n"
+        .Char { ch } => key_of_char(ch)
+        _ => ""
+    }
+}
+
+/// What an input event means to the recorder that holds keyboard focus.
+pub fn recorder_reply(move e: ui.InputEvent) -> ui.Reply<Msg> {
+    let held = mods_of(e.mods)
+    match e.kind {
+        .Key { key, repeat } => {
+            if repeat { return .Take }
+            .Send(.RecordKey { key: key_name(key), held })
+        }
+        .Text { text } => {
+            for ch in text.chars() {
+                return .Send(.RecordKey { key: key_of_char(ch), held })
+            }
+            .Take
+        }
+        .Mods => .Send(.RecordMods(held))
+        .Blur => .Send(.StopRecording)
+        _ => .Pass
+    }
+}

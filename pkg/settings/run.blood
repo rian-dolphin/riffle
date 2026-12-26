@@ -1,0 +1,97 @@
+/// The window's process: opens it, routes messages through the config file, and follows the
+/// system's appearance.
+namespace settings
+
+@derive(Eq, Show)
+pub struct Options {
+    /// The TOML file to edit; created on the first change if missing.
+    pub config_path: str
+    pub version: str = ""
+    /// Running applications, offered when adding an exception.
+    pub running: Vec<model.App> = []
+    /// Close by itself after this long (for smoke tests); `0` stays open.
+    pub quit_after_ms: u64 = 0
+}
+
+/// How often the config file and the system appearance are checked.
+priv const POLL_MS: i64 = 700
+
+priv fn open_target(path: str, link: Link) needs { std.sys.Process } {
+    let cmd = std.sys.command("/usr/bin/open")
+    match link {
+        .SourceCode => cmd.args.push("https://github.com/rian-dolphin/alttab-blood")
+        .AltTab => cmd.args.push("https://github.com/lwouis/alt-tab-macos")
+        .Blood => cmd.args.push("https://github.com/anomalyco/blood")
+        .ConfigInEditor => {
+            cmd.args.push("-t")
+            cmd.args.push(path.clone())
+        }
+        .ConfigInFinder => {
+            cmd.args.push("-R")
+            cmd.args.push(path.clone())
+        }
+    }
+    let _ = std.sys.Process.run(cmd) catch {
+        std.sys.IoError { .. } => return
+        std.sys.Nonzero { .. } => return
+    }
+}
+
+priv fn window_spec(dark: bool) -> ui.app.WindowSpec {
+    ui.app.WindowSpec {
+        kind: .Standard {
+            initial_size: ui.app.Size { w: WINDOW_W, h: WINDOW_H },
+            min: .Some(ui.app.Size { w: 760.0, h: 480.0 }),
+            toolbar: .Unified { sidebar_w: 0.0 },
+        },
+        theme: if dark { .Dark } else { .Light },
+        capacity: 2048,
+    }
+}
+
+/// The state the window starts with: the file loaded, the appearance read.
+priv fn start(move opts: Options, mut file: ConfigFile, dark: bool) -> State needs { std.sys.Fs } {
+    let s = State { prefs: prefs.Prefs.new(), dark, version: opts.version.clone(), config_path: file.path.clone(), running: opts.running.clone() }
+    // A missing file must show as such in the About and General pages, not stop the window.
+    file.sync(mut s, true)
+    s
+}
+
+/// Runs the settings window until it is closed. `0`, or `2` when no window could be opened.
+pub fn run(move opts: Options) -> u8 needs { ui.WindowHost, LookSys, std.sys.Fs, std.sys.Process } {
+    let quit_after = opts.quit_after_ms
+    let file = ConfigFile.at(opts.config_path)
+    let state = start(move opts, mut file, system_is_dark())
+    let runner = ui.app.Runner.open<ui.app.Main, Msg>()
+    defer runner.close()
+    let opened = false
+    while runner.next(mut state,
+        { s, mut shell =>
+            shell.window_with(ui.app.MAIN, "AltTab Settings", window_spec(s.dark))
+            shell.every("poll", std.time.millis(POLL_MS), .Tick)
+            if quit_after > 0 { shell.every("quit", std.time.millis(quit_after.to_i64()), .Quit) }
+        },
+        { _, s, mut v => draw(s, mut v) },
+        { mut s, move msg, mut cmds =>
+            match msg {
+                .Quit => cmds.quit()
+                .Tick => {
+                    s.dark = system_is_dark()
+                    file.sync(mut s, false)
+                }
+                .Record { slot, at } => {
+                    file.apply(mut s, .Record { slot, at })
+                    cmds.focus(capture_id())
+                }
+                _ => file.apply(mut s, move msg)
+            }
+            if s.open is .Some(link) {
+                s.open = .None
+                open_target(file.path, link)
+            }
+        })
+    {
+        opened = true
+    }
+    if !opened && runner.open_error_count() > 0 { 2 } else { 0 }
+}

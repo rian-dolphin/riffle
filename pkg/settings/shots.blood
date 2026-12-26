@@ -1,0 +1,67 @@
+/// A development tool: draws every page, light and dark, into PNGs without opening a window.
+/// `blood build settings.shots.main -o shots && ./shots OUT_DIR [CONFIG]`
+namespace settings.shots
+
+priv fn shoot(mut s: settings.State, path: str, h: f32 = settings.WINDOW_H) -> bool needs { ui.WindowHost } {
+    let theme: ui.tokens.Theme = if s.dark { .Dark } else { .Light }
+    let sh = ui.Window.open(settings.WINDOW_W, h, "shot", theme, .Headless {})
+    if !sh.is_open() { return false }
+    defer sh.close()
+    let w = ui.Scene.open<settings.Msg>(4096, settings.WINDOW_W, h)
+    w.prefer(.Instant)
+    let text = sh.host_text()
+    // A second frame settles anything sized from measured text.
+    for _ in 0..3u64 {
+        let kind = w.step_host_with(s, mut sh, settings.draw)
+        let _ = sh.present_offscreen(mut w, kind, false)
+        w.invalidate()
+    }
+    sh.screenshot(path)
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, std.sys.Host } {
+        let args = std.os.args()
+        if args.is_empty() { return 2 }
+        let dir = args[0].clone()
+        let p = if args.len() > 1 {
+            let (loaded, _) = prefs.parse(std.sys.Fs.read_text(args[1]) ?? "")
+            loaded
+        } else { prefs.Prefs.new() }
+        for dark in [false, true] {
+            let mode = if dark { "dark" } else { "light" }
+            let s = settings.State { prefs: p.clone(), dark, version: "0.1.0", config_path: "~/.config/alttab/config.toml" }
+            for page in settings.all_pages() {
+                settings.update(mut s, .Show(page))
+                if !shoot(mut s, "$dir/${settings.page_title(page)}-$mode.png") { return 1 }
+                // Tall enough to show everything that scrolls.
+                if !shoot(mut s, "$dir/${settings.page_title(page)}-full-$mode.png", 1900.0) { return 1 }
+            }
+            settings.update(mut s, .Show(.Appearance))
+            let anchor = settings.Anchor { x: 660.0, y: 328.0, w: 160.0, h: 24.0 }
+            settings.update(mut s, .OpenMenu { kind: .Choice { field: .ShowTitles, at: 0 }, anchor })
+            if !shoot(mut s, "$dir/menu-$mode.png") { return 1 }
+            settings.update(mut s, .Search("window"))
+            if !shoot(mut s, "$dir/search-$mode.png") { return 1 }
+            settings.update(mut s, .Show(.Shortcuts))
+            settings.update(mut s, .Record { slot: .Next, at: 0 })
+            if !shoot(mut s, "$dir/recording-$mode.png") { return 1 }
+            settings.update(mut s, .StopRecording)
+            settings.update(mut s, .SetKeys { slot: .CloseWindow, at: 0, keys: "h" })
+            settings.update(mut s, .Set { field: .VimKeys, at: 0, value: 1 })
+            settings.update(mut s, .AddShortcut)
+            settings.update(mut s, .SelectShortcut(1))
+            settings.update(mut s, .SetKeys { slot: .Next, at: 1, keys: "tab" })
+            s.notice = "Config line 3: unknown key “sizee”"
+            if !shoot(mut s, "$dir/clash-$mode.png", 1900.0) { return 1 }
+            settings.update(mut s, .Show(.Exceptions))
+            s.notice = ""
+            s.running = [model.App { pid: 1, bundle_id: "com.apple.Safari", name: "Safari" }, model.App { pid: 2, bundle_id: "com.apple.mail", name: "Mail" }]
+            settings.update(mut s, .Set { field: .ExceptionHide, at: 0, value: 3 })
+            settings.update(mut s, .AddTitle(0))
+            settings.update(mut s, .OpenMenu { kind: .AddException, anchor: settings.Anchor { x: 747.0, y: 69.0, w: 93.0, h: 24.0 } })
+            if !shoot(mut s, "$dir/add-$mode.png") { return 1 }
+        }
+        0
+    }
+}

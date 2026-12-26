@@ -1,0 +1,42 @@
+/// Colors matching the system's settings windows, light and dark.
+namespace settings
+
+@derive(Copy)
+pub struct Palette {
+    pub window: ui.Color
+    pub sidebar: ui.Color
+    pub card: ui.Color
+    pub line: ui.Color
+    pub text: ui.Color
+    pub muted: ui.Color
+    pub accent: ui.Color
+    pub on_accent: ui.Color
+    /// The fill of buttons, segmented tracks and recorders.
+    pub control: ui.Color
+    pub control_hover: ui.Color
+    /// The selected segment and the pop-up menu.
+    pub raised: ui.Color
+    pub switch_off: ui.Color
+    pub danger: ui.Color
+    pub warning: ui.Color
+}
+
+priv fn rgb(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
+
+pub fn palette(dark: bool) -> Palette {
+    if dark {
+        Palette {
+            window: rgb(0x1f1f21), sidebar: rgb(0x2a2a2d), card: rgb(0x2b2b2e), line: rgb(0x3d3d41),
+            text: rgb(0xf2f2f4), muted: rgb(0x9d9da3), accent: rgb(0x0a7cf0), on_accent: rgb(0xffffff),
+            control: rgb(0x48484c), control_hover: rgb(0x55555a), raised: rgb(0x6a6a70),
+            switch_off: rgb(0x55555a), danger: rgb(0xff6961), warning: rgb(0xffb340),
+        }
+    } else {
+        Palette {
+            window: rgb(0xf4f4f5), sidebar: rgb(0xe7e7ea), card: rgb(0xffffff), line: rgb(0xe3e3e6),
+            text: rgb(0x1d1d1f), muted: rgb(0x6c6c72), accent: rgb(0x007aff), on_accent: rgb(0xffffff),
+            control: rgb(0xebebee), control_hover: rgb(0xdfdfe3), raised: rgb(0xffffff),
+            switch_off: rgb(0xd1d1d6), danger: rgb(0xd70015), warning: rgb(0xa85a00),
+        }
+    }
+}

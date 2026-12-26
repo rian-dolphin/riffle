@@ -82,6 +82,7 @@ pub enum Msg {
     RemoveTitle { at: u64, ix: u64 }
     Open(Link)
     Tick
+    Quit
     Ignore
 }
 
@@ -231,7 +232,7 @@ pub fn update(mut s: State, move msg: Msg) {
             }
         }
         .Open(link) => s.open = .Some(link)
-        .Tick | .Ignore => {}
+        .Tick | .Ignore | .Quit => {}
     }
 }
 

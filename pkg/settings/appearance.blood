@@ -1,0 +1,27 @@
+/// Whether the system is in dark mode. `ui` doesn't report it, so ask CoreFoundation:
+/// `AppleInterfaceStyle` is set (to "Dark") in the global domain only in dark mode, and every
+/// application's preference search list includes that domain.
+namespace settings
+
+pub extern service LookSys {
+    fn cf_string(alloc: u64, text: std.ffi.CStr, encoding: u32) -> u64 = "CFStringCreateWithCString";
+    fn copy_preference(key: u64, app: u64) -> u64 = "CFPreferencesCopyAppValue";
+    fn synchronize(app: u64) -> u8 = "CFPreferencesAppSynchronize";
+    fn release(value: u64) = "CFRelease";
+}
+
+const UTF8: u32 = 0x08000100
+
+pub fn system_is_dark() -> bool needs { LookSys } {
+    provide { std.mem.Arena } {
+        let app = LookSys.cf_string(0, c"com.alttab-blood.settings", UTF8)
+        let key = LookSys.cf_string(0, c"AppleInterfaceStyle", UTF8)
+        // Without this, a long-running process keeps the value it first read.
+        let _ = LookSys.synchronize(app)
+        let value = LookSys.copy_preference(key, app)
+        if value != 0 { LookSys.release(value) }
+        LookSys.release(key)
+        LookSys.release(app)
+        value != 0
+    }
+}

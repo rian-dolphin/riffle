@@ -1,0 +1,176 @@
+/// The whole window: sidebar, page, and the pop-up menu over them.
+namespace settings
+
+pub const WINDOW_W: f32 = 860.0
+pub const WINDOW_H: f32 = 640.0
+priv const SIDEBAR_W: f32 = 204.0
+/// The height of the transparent title bar the content runs under.
+priv const TITLE_BAR: f32 = 52.0
+
+/// The node the recorder focuses to receive keys.
+pub fn capture_id() -> ui.Id { ui.key("root").child("capture") }
+
+priv fn tile_color(p: Page) -> u32 {
+    match p {
+        .General => 0x8e8e93
+        .Shortcuts => 0x5856d6
+        .Appearance => 0x0a84ff
+        .Exceptions => 0xff453a
+        .About => 0x636366
+    }
+}
+
+priv fn sidebar(mut v: ui.View<Msg>, s: State, c: Palette) {
+    let st = v.style(ui.Style { bg: .Some(c.sidebar), pad: ui.Insets { left: 10.0, right: 10.0 } })
+    v.col("sidebar", ui.Box { style: st, w: .Fixed(SIDEBAR_W), h: .Fill, gap: 2.0 }) { mut v =>
+        gap(mut v, "titlebar", 0.0, TITLE_BAR)
+        let field = v.style(ui.Style {
+            bg: .Some(c.card), border: .Some(c.line), border_w: 1.0, radius: 7.0,
+            color: .Some(c.text), caret_ink: .Some(c.accent), pad: ui.Insets.xy(8.0, 4.0), font: ui.Font.sized(13.0, 0),
+        })
+        v.field("search", "Search", s.search, ui.FieldSpec { h: .Fixed(28.0), style: field }) { move t => Msg.Search(t) }
+        gap(mut v, "below-search", 0.0, 8.0)
+        for page in all_pages() {
+            let on = s.page == page && s.search.trim().is_empty()
+            let row = v.style(ui.Style {
+                bg: .Some(if on { c.accent } else { ui.Color.clear() }),
+                hover_bg: .Some(if on { c.accent } else { c.control_hover }),
+                radius: 7.0, pad: ui.Insets.xy(7.0, 0.0),
+            })
+            let key = "$page"
+            v.row(key, ui.Box { style: row, h: .Fixed(32.0), align: .Center, gap: 9.0 }) { mut v =>
+                v.on_click(.Show(page))
+                v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                let tile = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(tile_color(page), 1.0)), radius: 5.0 })
+                v.col("tile", ui.Box { style: tile, w: .Fixed(21.0), h: .Fixed(21.0), align: .Center, justify: .Center }) { mut v =>
+                    v.system_symbol("icon", page_symbol(page), 15.0, 12.0, 2, .Color(ui.Color.from_rgb(0xffffff, 1.0)))
+                }
+                label(mut v, "name", page_title(page), if on { c.on_accent } else { c.text })
+            }
+        }
+    }
+}
+
+priv fn content(mut v: ui.View<Msg>, s: State, c: Palette) {
+    v.col("content", ui.Box { h: .Fill }) { mut v =>
+        let head = v.style(ui.Style { pad: ui.Insets { left: 32.0 } })
+        v.row("header", ui.Box { style: head, h: .Fixed(TITLE_BAR), align: .Center }) { mut v =>
+            let title: str = if s.search.trim().is_empty() { page_title(s.page) } else { "Search results" }
+            label(mut v, "title", title, c.text, 15.0, ui.FACE_SEMIBOLD)
+        }
+        let line = v.style(ui.Style { bg: .Some(c.line) })
+        v.rect("rule", ui.Box { style: line, h: .Fixed(1.0) })
+        // A page keyed by name keeps its own scroll position.
+        let key: str = if s.search.trim().is_empty() { "${s.page}" } else { "results" }
+        v.scroll(key, ui.Box { h: .Fill }) { mut v =>
+            let pad = v.style(ui.Style { pad: ui.Insets { left: 20.0, right: 20.0, top: 16.0, bottom: 24.0 } })
+            v.col("body", ui.Box { style: pad, gap: 10.0 }) { mut v =>
+                if !s.notice.is_empty() {
+                    let st = v.style(ui.Style { bg: .Some(c.card), border: .Some(c.warning), border_w: 1.0, radius: 8.0, pad: ui.Insets.xy(12.0, 8.0) })
+                    v.row("notice", ui.Box { style: st }) { mut v => label(mut v, "text", s.notice, c.warning, 12.0) }
+                }
+                page_body(mut v, s, c)
+            }
+        }
+    }
+}
+
+/// The entries of the open pop-up: a label, whether it is ticked, and what it does.
+priv fn popup_entries(s: State, kind: MenuKind) -> Vec<(str, bool, Msg)> {
+    let out: Vec<(str, bool, Msg)> = []
+    match kind {
+        .Choice { field, at } => {
+            let value = get(s.prefs, field, at)
+            let options = options_of(s.prefs, field)
+            for i in 0..options.len() {
+                out.push((options[i].clone(), i == value, Msg.Set { field, at, value: i }))
+            }
+        }
+        .AddException => {
+            for app in s.running {
+                if app.bundle_id.is_empty() { continue }
+                let listed = false
+                for e in s.prefs.exceptions {
+                    if e.bundle_id == app.bundle_id { listed = true }
+                }
+                if listed { continue }
+                let name: str = if app.name.is_empty() { app.bundle_id.clone() } else { app.name.clone() }
+                out.push((name, false, Msg.AddException(app.bundle_id.clone())))
+            }
+            out.push(("Other (type a bundle ID)…", false, Msg.AddException("")))
+        }
+    }
+    out
+}
+
+priv const ITEM_H: f32 = 24.0
+priv const MENU_MAX_H: f32 = 340.0
+
+priv fn popup_menu(mut v: ui.View<Msg>, s: State, p: Popup, c: Palette) {
+    let entries = popup_entries(s, p.kind)
+    let widest = p.anchor.w
+    for e in entries { widest = std.num.max<f32>(widest, fitted(mut v, e.0, 10.0) + 26.0) }
+    let w = std.num.min<f32>(widest, 340.0)
+    let vp = v.vp()
+    let n = entries.len()
+    let h = std.num.min<f32>(n.to_f32() * ITEM_H + 12.0, MENU_MAX_H)
+    let x = std.num.max<f32>(8.0, std.num.min<f32>(p.anchor.x + p.anchor.w - w, vp.w - w - 8.0))
+    let below = p.anchor.y + p.anchor.h + 4.0
+    let y = if below + h <= vp.h - 8.0 { below } else { std.num.max<f32>(8.0, p.anchor.y - h - 4.0) }
+    let shade = v.style(ui.Style { overlay: true, pad: ui.Insets { left: x, top: y } })
+    v.col("popup", ui.Box { style: shade, h: .Fill }) { mut v =>
+        v.on_click(.CloseMenu)
+        v.key(.Escape, ui.Mods {}, .CloseMenu)
+        let panel = v.style(ui.Style {
+            overlay: true, bg: .Some(c.card), border: .Some(c.line), border_w: 1.0, radius: 8.0,
+            pad: ui.Insets.all(5.0), shadow_blur: 18.0, shadow_dy: 6.0, shadow_alpha: 0.3, clip_children: true,
+        })
+        v.col("panel", ui.Box { style: panel, w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+            v.scroll("items", ui.Box { h: .Fill }) { mut v =>
+                v.col("list", ui.Box {}) { mut v =>
+                    for i in 0..n {
+                        let st = v.style(ui.Style {
+                            bg: .Some(ui.Color.clear()), hover_bg: .Some(c.accent), color: .Some(c.text),
+                            hover_color: .Some(c.on_accent), radius: 5.0,
+                            pad: ui.Insets { left: 22.0, right: 6.0, top: 3.0, bottom: 3.0 },
+                            font: ui.Font.sized(13.0, ui.FACE_REGULAR),
+                        })
+                        menu_item(mut v, i, entries[i].0, entries[i].1, st, entries[i].2.clone(), c)
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn menu_item(mut v: ui.View<Msg>, i: u64, text: str, ticked: bool, st: ui.StyleId, move msg: Msg, c: Palette) {
+    v.row_ix(i, ui.Box { h: .Fixed(ITEM_H) }) { mut v =>
+        v.stack("item", ui.Box { h: .Fill }) { mut v =>
+            v.button_box("hit", text, .Fill, .Fill, st, msg)
+            v.describe(if ticked { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+            if ticked {
+                v.row("tick", ui.Box { h: .Fill, align: .Center }) { mut v =>
+                    v.decorative()
+                    gap(mut v, "lead", 6.0, 0.0)
+                    v.system_symbol("s", "checkmark", 12.0, 10.0, 3, .Color(c.accent))
+                }
+            }
+        }
+    }
+}
+
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    let c = palette(s.dark)
+    let st = v.style(ui.Style { bg: .Some(c.window) })
+    v.stack("root", ui.Box { style: st, h: .Fill }) { mut v =>
+        v.row("main", ui.Box { h: .Fill }) { mut v =>
+            sidebar(mut v, s, c)
+            let line = v.style(ui.Style { bg: .Some(c.line) })
+            v.rect("edge", ui.Box { style: line, w: .Fixed(1.0), h: .Fill })
+            content(mut v, s, c)
+        }
+        v.spacer("capture", .Fixed(1.0), .Fixed(1.0))
+        v.on_input { move e => recorder_reply(move e) }
+        if s.popup is .Some(p) { popup_menu(mut v, s, p, c) }
+    }
+}

@@ -1,0 +1,331 @@
+/// The five pages and the search results.
+namespace settings
+
+priv fn setting_card(mut v: ui.View<Msg>, key: str, s: State, fields: [Field], at: u64, c: Palette) {
+    card(mut v, key, c) { mut v =>
+        for i in 0..fields.len() {
+            if i > 0 {
+                let line = "line$i"
+                divider(mut v, line, c)
+            }
+            setting_row(mut v, s, fields[i], at, c)
+        }
+    }
+}
+
+priv fn general_page(mut v: ui.View<Msg>, s: State, c: Palette) {
+    let system: [Field; 2] = [.StartAtLogin, .CaptureInBackground]
+    setting_card(mut v, "system", s, system, 0, c)
+    let menubar: [Field; 2] = [.MenubarShown, .MenubarIcon]
+    section_title(mut v, "menubar-title", "Menu bar", c)
+    setting_card(mut v, "menubar", s, menubar, 0, c)
+    section_title(mut v, "file-title", "Settings file", c)
+    card(mut v, "file", c) { mut v =>
+        let path = s.config_path.clone()
+        form_row(mut v, "path", "Plain TOML, reloaded when saved", path, c) { mut v =>
+            push_button(mut v, "edit", "Edit", c, .Open(.ConfigInEditor))
+            push_button(mut v, "reveal", "Show in Finder", c, .Open(.ConfigInFinder))
+        }
+    }
+}
+
+priv fn appearance_page(mut v: ui.View<Msg>, s: State, c: Palette) {
+    let look: [Field; 3] = [.Style, .Size, .Theme]
+    setting_card(mut v, "look", s, look, 0, c)
+    section_title(mut v, "titles-title", "Screen and titles", c)
+    let titles: [Field; 3] = [.ShowOnScreen, .ShowTitles, .TitleTruncation]
+    setting_card(mut v, "titles", s, titles, 0, c)
+    section_title(mut v, "motion-title", "Timing and preview", c)
+    let motion: [Field; 4] = [.DisplayDelay, .FadeOut, .PreviewSelected, .PreviewFadeIn]
+    setting_card(mut v, "motion", s, motion, 0, c)
+    section_title(mut v, "marks-title", "Thumbnail marks", c)
+    let marks: [Field; 3] = [.HideStatusIcons, .HideSpaceNumbers, .HideColoredCircles]
+    setting_card(mut v, "marks", s, marks, 0, c)
+}
+
+/// The strip that picks which shortcut the cards below edit.
+priv fn shortcut_tabs(mut v: ui.View<Msg>, s: State, c: Palette) {
+    let n = s.prefs.shortcuts.len()
+    let names: Vec<str> = []
+    for i in 0..n {
+        let next = s.prefs.shortcuts[i].next.clone()
+        let hold = s.prefs.shortcuts[i].hold.clone()
+        let shown: str = if next.is_empty() { "not set" } else {
+            let (h, _) = split_combo(hold)
+            let (m, key) = split_combo(next)
+            pretty(combo(h.union(m), key))
+        }
+        names.push("${i + 1}   $shown")
+    }
+    names.push("Gesture")
+    let track = v.style(ui.Style { pad: ui.Insets { left: 2.0 } })
+    let per_line: u64 = 5
+    v.col("tabs", ui.Box { gap: 6.0, style: track }) { mut v =>
+        let lines = (names.len() + per_line) / per_line
+        for line in 0..lines {
+            v.row_ix(line, ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                for k in 0..per_line {
+                    let i = line * per_line + k
+                    if i < names.len() {
+                        let target = if i == n { GESTURE } else { i }
+                        let on = s.shortcut == target
+                        let st = v.style(ui.Style {
+                            bg: .Some(if on { c.accent } else { c.card }),
+                            hover_bg: .Some(if on { c.accent } else { c.control }),
+                            color: .Some(if on { c.on_accent } else { c.text }),
+                            border: .Some(if on { c.accent } else { c.line }), border_w: 1.0,
+                            radius: 7.0, pad: ui.Insets.xy(6.0, 4.0),
+                            font: ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center),
+                        })
+                        v.row_ix(k, ui.Box { w: .Fixed(92.0) }) { mut v =>
+                            v.button_box("tab", names[i], .Fill, .Fixed(28.0), st, .SelectShortcut(target))
+                            v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                        }
+                    } else if i == names.len() && n < prefs.MAX_SHORTCUTS {
+                        push_button(mut v, "add", "+ Add", c, .AddShortcut)
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn shortcut_cards(mut v: ui.View<Msg>, s: State, c: Palette, found: Vec<Clash>) {
+    let at = s.shortcut
+    section_title(mut v, "trigger-title", "Trigger", c)
+    card(mut v, "trigger", c) { mut v =>
+        if at == GESTURE {
+            setting_row(mut v, s, .Gesture, 0, c)
+        } else {
+            keys_row(mut v, s, .Hold, at, c, found)
+            divider(mut v, "l1", c)
+            keys_row(mut v, s, .Next, at, c, found)
+        }
+    }
+    section_title(mut v, "filter-title", "Windows to show", c)
+    let filtering: [Field; 7] = [.Apps, .Spaces, .Screens, .Minimized, .Hidden, .Fullscreen, .Windowless]
+    setting_card(mut v, "filter", s, filtering, at, c)
+    section_title(mut v, "order-title", "Ordering and grouping", c)
+    let ordering: [Field; 3] = [.Order, .GroupApps, .GroupTabs]
+    setting_card(mut v, "order", s, ordering, at, c)
+    section_title(mut v, "override-title", "Appearance for this shortcut", c)
+    let overrides: [Field; 5] = [.StyleOverride, .SizeOverride, .ThemeOverride, .OnReleaseOverride, .PreviewOverride]
+    setting_card(mut v, "override", s, overrides, at, c)
+    if at != GESTURE && s.prefs.shortcuts.len() > 1 {
+        v.row("remove-row", ui.Box { align: .Center }) { mut v =>
+            flex(mut v, "lead")
+            let title = "Remove Shortcut ${at + 1}"
+            danger_button(mut v, "remove", title, c, .RemoveShortcut(at))
+        }
+    }
+}
+
+priv fn shortcuts_page(mut v: ui.View<Msg>, s: State, c: Palette) {
+    let found = clashes(s.prefs)
+    shortcut_tabs(mut v, s, c)
+    let key = "shortcut${s.shortcut}"
+    v.col(key, ui.Box { gap: 10.0 }) { mut v => shortcut_cards(mut v, s, c, found) }
+
+    let rule = v.style(ui.Style { bg: .Some(c.line) })
+    v.rect("rule", ui.Box { style: rule, h: .Fixed(1.0) })
+    section_title(mut v, "open-title", "While the switcher is open (all shortcuts)", c)
+    card(mut v, "keys", c) { mut v =>
+        let slots = control_slots()
+        for i in 0..slots.len() {
+            if i > 0 {
+                let line = "line$i"
+                divider(mut v, line, c)
+            }
+            keys_row(mut v, s, slots[i], 0, c, found)
+        }
+    }
+    v.row("reset-row", ui.Box { align: .Center }) { mut v =>
+        flex(mut v, "lead")
+        push_button(mut v, "reset", "Restore default keys and options", c, .ResetControls)
+    }
+    let behaviour: [Field; 7] = [.OnRelease, .ArrowKeys, .VimKeys, .MouseHover, .CursorFollow, .Haptic, .ShowSearchHint]
+    section_title(mut v, "behaviour-title", "Selection and behaviour", c)
+    setting_card(mut v, "behaviour", s, behaviour, 0, c)
+}
+
+priv fn exception_summary(e: prefs.Exception) -> str {
+    let hide = info(.ExceptionHide).options
+    let ignore = info(.ExceptionIgnore).options
+    let p = prefs.Prefs.new()
+    p.exceptions.clear()
+    p.exceptions.push(e.clone())
+    let h = get(p, .ExceptionHide, 0)
+    let i = get(p, .ExceptionIgnore, 0)
+    let out: str = ""
+    if h != 0 && h < hide.len() { out.push("Hide: ${hide[h]}") }
+    if i != 0 && i < ignore.len() {
+        if !out.is_empty() { out.push("  ·  ") }
+        out.push("Ignore shortcuts: ${ignore[i]}")
+    }
+    if out.is_empty() { out.push("No effect yet") }
+    out
+}
+
+priv fn text_field(mut v: ui.View<Msg>, key: str, hint: str, value: str, w: f32, c: Palette, send: |move str| -> Msg) {
+    let st = v.style(ui.Style {
+        bg: .Some(c.window), border: .Some(c.line), border_w: 1.0, radius: 6.0,
+        color: .Some(c.text), caret_ink: .Some(c.accent), pad: ui.Insets.xy(8.0, 4.0), font: ui.Font.sized(13.0, 0),
+    })
+    v.field(key, hint, value, ui.FieldSpec { w: .Fixed(w), h: .Fixed(26.0), style: st }, send)
+}
+
+priv fn exception_editor(mut v: ui.View<Msg>, s: State, at: u64, c: Palette) {
+    let bundle = s.prefs.exceptions[at].bundle_id.clone()
+    divider(mut v, "l0", c)
+    form_row(mut v, "bundle", "Bundle ID", "Matches every app whose id starts with this, e.g. com.example.", c) { mut v =>
+        text_field(mut v, "id", "Bundle ID", bundle, 260.0, c) { move t => Msg.BundleId { at, text: t } }
+    }
+    divider(mut v, "l1", c)
+    setting_row(mut v, s, .ExceptionHide, at, c)
+    let hide = s.prefs.exceptions[at].hide
+    if hide == .TitleContains || hide == .TitleDoesNotContain {
+        let pad = v.style(ui.Style { pad: ui.Insets { left: 12.0, right: 12.0, bottom: 8.0 } })
+        v.col("titles", ui.Box { style: pad, gap: 6.0 }) { mut v =>
+            let n = s.prefs.exceptions[at].titles.len()
+            for ix in 0..n {
+                let title = s.prefs.exceptions[at].titles[ix].clone()
+                v.row_ix(ix, ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                    flex(mut v, "lead")
+                    text_field(mut v, "t", "Text in the window title", title, 260.0, c) { move t => Msg.Title { at, ix, text: t } }
+                    push_button(mut v, "del", "−", c, .RemoveTitle { at, ix })
+                }
+            }
+            v.row("more", ui.Box { align: .Center }) { mut v =>
+                flex(mut v, "lead")
+                push_button(mut v, "add", "Add a title pattern", c, .AddTitle(at))
+            }
+        }
+    }
+    divider(mut v, "l2", c)
+    setting_row(mut v, s, .ExceptionIgnore, at, c)
+    divider(mut v, "l3", c)
+    form_row(mut v, "remove", "", "", c) { mut v =>
+        danger_button(mut v, "remove", "Remove exception", c, .RemoveException(at))
+    }
+}
+
+priv fn exceptions_page(mut v: ui.View<Msg>, s: State, c: Palette) {
+    let pad = v.style(ui.Style { pad: ui.Insets { left: 12.0 } })
+    v.row("head", ui.Box { style: pad, align: .Center, gap: 8.0 }) { mut v =>
+        label(mut v, "about", "Apps to hide from the switcher, or to leave the keyboard to.", c.muted, 12.0)
+        flex(mut v, "lead")
+        push_button(mut v, "restore", "Restore defaults", c, .RestoreExceptions)
+        popup_button(mut v, "add", "Add app", .AddException, c)
+    }
+    if s.prefs.exceptions.is_empty() {
+        card(mut v, "empty", c) { mut v =>
+            form_row(mut v, "none", "No exceptions", "", c) { mut _v => }
+        }
+        return
+    }
+    card(mut v, "list", c) { mut v =>
+        for i in 0..s.prefs.exceptions.len() {
+            let open = i == s.exception
+            v.col_ix(i, ui.Box {}) { mut v =>
+                if i > 0 { divider(mut v, "line", c) }
+                let id = s.prefs.exceptions[i].bundle_id.clone()
+                let name: str = if id.is_empty() { "New exception" } else { id }
+                let summary = exception_summary(s.prefs.exceptions[i])
+                let st = v.style(ui.Style {
+                    pad: ui.Insets.xy(12.0, 7.0), radius: 8.0,
+                    hover_bg: .Some(c.control), bg: .Some(ui.Color.clear()),
+                })
+                v.row("row", ui.Box { style: st, align: .Center, gap: 10.0 }) { mut v =>
+                    v.on_click(.SelectException(i))
+                    v.col("labels", ui.Box { gap: 3.0 }) { mut v =>
+                        label(mut v, "name", name, c.text, 13.0, if open { ui.FACE_SEMIBOLD } else { 0 })
+                        label(mut v, "summary", summary, c.muted, 11.0)
+                    }
+                    v.system_symbol("chevron", if open { "chevron.down" } else { "chevron.right" }, 16.0, 10.0, 3, .Color(c.muted))
+                }
+                if open { exception_editor(mut v, s, i, c) }
+            }
+        }
+    }
+}
+
+priv fn about_page(mut v: ui.View<Msg>, s: State, c: Palette) {
+    v.col("hero", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+        gap(mut v, "top", 0.0, 24.0)
+        let tile = v.style(ui.Style { bg: .Some(c.accent), radius: 22.0, squircle: true })
+        v.col("icon", ui.Box { style: tile, w: .Fixed(96.0), h: .Fixed(96.0), align: .Center, justify: .Center }) { mut v =>
+            v.system_symbol("glyph", "macwindow.on.rectangle", 64.0, 44.0, 2, .Color(c.on_accent))
+        }
+        label(mut v, "name", "AltTab", c.text, 24.0, ui.FACE_BOLD)
+        let version = "Version ${s.version}"
+        label(mut v, "version", version, c.muted, 12.0)
+        label(mut v, "what", "Windows-style alt-tab for macOS, rewritten in Blood.", c.text)
+        label(mut v, "credit", "After AltTab by Louis Pontoise and contributors (GPL-3.0).", c.muted, 12.0)
+        v.row("links", ui.Box { w: .Hug, gap: 8.0 }) { mut v =>
+            push_button(mut v, "source", "Source code", c, .Open(.SourceCode))
+            push_button(mut v, "alttab", "Original AltTab", c, .Open(.AltTab))
+            push_button(mut v, "blood", "Blood language", c, .Open(.Blood))
+        }
+    }
+}
+
+priv fn results_page(mut v: ui.View<Msg>, s: State, c: Palette) {
+    let hits = search(s.search)
+    if hits.is_empty() {
+        let text = "No settings match “${s.search}”."
+        label(mut v, "none", text, c.muted)
+        return
+    }
+    let at = if s.shortcut < s.prefs.shortcuts.len() || s.shortcut == GESTURE { s.shortcut } else { 0 }
+    let found = clashes(s.prefs)
+    for page in all_pages() {
+        let here: Vec<Target> = []
+        for h in hits {
+            if page_of(h) == page { here.push(h) }
+        }
+        if here.is_empty() { continue }
+        let key = "$page"
+        v.col(key, ui.Box { gap: 8.0 }) { mut v =>
+            let pad = v.style(ui.Style { pad: ui.Insets { left: 12.0 } })
+            v.row("head", ui.Box { style: pad, align: .Center }) { mut v =>
+                let title: str = if page == .Shortcuts && at != GESTURE {
+                    "Shortcuts (editing Shortcut ${at + 1})"
+                } else { page_title(page) }
+                label(mut v, "title", title, c.text, 13.0, ui.FACE_SEMIBOLD)
+                flex(mut v, "lead")
+                push_button(mut v, "go", "Open page", c, .Show(page))
+            }
+            card(mut v, "card", c) { mut v =>
+                for i in 0..here.len() {
+                    v.col_ix(i, ui.Box {}) { mut v =>
+                        if i > 0 { divider(mut v, "line", c) }
+                        match here[i] {
+                            .Setting(f) => setting_row(mut v, s, f, if per_shortcut(f) { at } else { 0 }, c)
+                            .Keys(slot) => {
+                                let shortcut = if at < s.prefs.shortcuts.len() { at } else { 0 }
+                                keys_row(mut v, s, slot, if slot == .Hold || slot == .Next { shortcut } else { 0 }, c, found)
+                            }
+                            .Exceptions => form_row(mut v, "exceptions", "Exceptions", "Per-app hiding and ignored shortcuts.", c) { mut v =>
+                                push_button(mut v, "open", "Edit…", c, .Show(.Exceptions))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn page_body(mut v: ui.View<Msg>, s: State, c: Palette) {
+    if !s.search.trim().is_empty() {
+        results_page(mut v, s, c)
+        return
+    }
+    match s.page {
+        .General => general_page(mut v, s, c)
+        .Shortcuts => shortcuts_page(mut v, s, c)
+        .Appearance => appearance_page(mut v, s, c)
+        .Exceptions => exceptions_page(mut v, s, c)
+        .About => about_page(mut v, s, c)
+    }
+}

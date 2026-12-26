@@ -1,0 +1,81 @@
+/// The config file: read, watched for outside edits, and written without losing comments.
+namespace settings
+
+/// The config file and its text as the window last read or wrote it.
+@derive(Eq, Show)
+pub struct ConfigFile {
+    pub path: str
+    pub seen: str = ""
+}
+
+/// Follows symlinks, so saving a linked config (a dotfiles checkout) writes the target rather
+/// than replacing the link with a regular file.
+pub fn ConfigFile.at(path: str) -> ConfigFile needs { std.sys.Fs } {
+    let real = std.path.resolve(path) ?? path.clone()
+    ConfigFile { path: real }
+}
+
+/// The file's text, `""` when there is none yet, `.None` when it can't be read as text.
+priv fn read_disk(path: str) -> Option<str> needs { std.sys.Fs } {
+    if !(std.sys.Fs.exists(path) ?? false) { return .Some("") }
+    try {
+        .Some(std.sys.Fs.read_text(path)?)
+    } catch {
+        std.sys.IoError { .. } => .None
+        std.Malformed { .. } => .None
+    }
+}
+
+priv fn warning_notice(warnings: Vec<prefs.Warning>) -> str {
+    if warnings.is_empty() { return "" }
+    let line = warnings[0].line
+    let message = warnings[0].message.clone()
+    let more = warnings.len() - 1
+    let tail: str = if more == 0 { "" } else { " (and $more more)" }
+    "Config line $line: $message$tail"
+}
+
+/// Loads the file into `s` when it differs from what was last seen. The first call always loads.
+pub fn ConfigFile.sync(mut file: ConfigFile, mut s: State, first: bool) needs { std.sys.Fs } {
+    let disk = read_disk(file.path)
+    let .Some(text) = disk else {
+        s.notice = "The config file can't be read, so changes here won't be saved."
+        return
+    }
+    if !first && text == file.seen { return }
+    let (p, warnings) = prefs.parse(text)
+    s.reload(p)
+    s.notice = warning_notice(warnings)
+    file.seen = text
+}
+
+priv fn parent_of(path: str) -> str {
+    std.path.parent(path) ?? ""
+}
+
+/// Writes the settings held by `s`, editing the file's current text in place.
+pub fn ConfigFile.save(mut file: ConfigFile, mut s: State) needs { std.sys.Fs } {
+    s.dirty = false
+    let .Some(text) = read_disk(file.path) else {
+        s.notice = "Not saved: the config file can't be read."
+        return
+    }
+    let next = prefs.update_toml(text, savable(s.prefs))
+    try {
+        let dir = parent_of(file.path)
+        if !dir.is_empty() { std.sys.Fs.make_dir_all(dir)? }
+        std.sys.Fs.write_atomic(file.path, std.bytes.of_str(next))?
+        file.seen = next.clone()
+        s.notice = ""
+    } catch {
+        std.sys.IoError { kind, .. } => s.notice = "Not saved: $kind"
+    }
+}
+
+/// Applies one message against the file: outside edits are picked up first, so a change made
+/// here is added to them instead of overwriting them.
+pub fn ConfigFile.apply(mut file: ConfigFile, mut s: State, move msg: Msg) needs { std.sys.Fs } {
+    file.sync(mut s, false)
+    update(mut s, msg)
+    if s.dirty { file.save(mut s) }
+}

@@ -1,0 +1,56 @@
+namespace settings
+
+priv fn written(path: str) -> str needs { std.sys.Fs } {
+    std.sys.Fs.read_text(path) ?? ""
+}
+
+test "a change is saved at once and comments survive" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("config.toml", "# mine\n[controls]\nvim_keys = false # keys\n")?
+        let file = ConfigFile.at("config.toml")
+        let s = State {prefs: prefs.Prefs.new()}
+        file.sync(mut s, true)
+        assert !s.prefs.controls.vim_keys && s.notice == ""
+        file.apply(mut s, .Set { field: .VimKeys, at: 0, value: 1 })
+        let text = written("config.toml")
+        assert text.contains("# mine") && text.contains("vim_keys = true # keys")
+        assert !s.dirty && file.seen == text
+    }
+}
+
+test "a missing file starts from the defaults and is created on the first change" {
+    provide { std.sys.MemFs } {
+        let file = ConfigFile.at("dir/config.toml")
+        let s = State { prefs: prefs.Prefs.new() }
+        file.sync(mut s, true)
+        assert s.prefs == prefs.Prefs.new()
+        file.apply(mut s, .Show(.About))
+        assert !(std.sys.Fs.exists("dir/config.toml") ?? true)
+        file.apply(mut s, .Set { field: .Haptic, at: 0, value: 0 })
+        let (p, warnings) = prefs.parse(written("dir/config.toml"))
+        assert !p.controls.haptic_feedback && warnings.is_empty()
+    }
+}
+
+test "an outside edit is picked up, and kept by the next change" {
+    provide { std.sys.MemFs } {
+        let file = ConfigFile.at("config.toml")
+        let s = State { prefs: prefs.Prefs.new() }
+        file.sync(mut s, true)
+        std.sys.write_text("config.toml", "[controls]\nmouse_hover = true\n")?
+        file.apply(mut s, .Set { field: .VimKeys, at: 0, value: 1 })
+        assert s.prefs.controls.mouse_hover && s.prefs.controls.vim_keys
+        let (p, _) = prefs.parse(written("config.toml"))
+        assert p.controls.mouse_hover && p.controls.vim_keys
+    }
+}
+
+test "a broken line is reported" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("config.toml", "nonsense =\n")?
+        let file = ConfigFile.at("config.toml")
+        let s = State { prefs: prefs.Prefs.new() }
+        file.sync(mut s, true)
+        assert s.notice.starts_with("Config line 1")
+    }
+}

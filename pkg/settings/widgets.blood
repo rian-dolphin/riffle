@@ -1,0 +1,194 @@
+/// The controls, drawn to look like the Mac's.
+namespace settings
+
+priv fn text_style(mut v: ui.View<Msg>, color: ui.Color, size: f32, face: u8) -> ui.StyleId {
+    v.style(ui.Style { color: .Some(color), font: ui.Font.sized(size, face) })
+}
+
+fn label(mut v: ui.View<Msg>, key: str, text: str, color: ui.Color, size: f32 = 13.0, face: u8 = 0) {
+    let st = text_style(mut v, color, size, face)
+    v.text(key, text, st)
+}
+
+fn gap(mut v: ui.View<Msg>, key: str, w: f32, h: f32) {
+    v.spacer(key, .Fixed(w), .Fixed(h))
+}
+
+fn flex(mut v: ui.View<Msg>, key: str) {
+    v.spacer(key, .Fill, .Fixed(0.0))
+}
+
+/// A hairline between the rows of a card.
+fn divider(mut v: ui.View<Msg>, key: str, c: Palette) {
+    let pad = v.style(ui.Style { pad: ui.Insets { left: 12.0, right: 12.0 } })
+    v.row(key, ui.Box { style: pad }) { mut v =>
+        let line = v.style(ui.Style { bg: .Some(c.line) })
+        v.rect("line", ui.Box { style: line, h: .Fixed(1.0) })
+    }
+}
+
+/// The rounded box a group of rows sits in.
+fn card(mut v: ui.View<Msg>, key: str, c: Palette, body: |mut ui.View<Msg>| -> ()) {
+    let st = v.style(ui.Style { bg: .Some(c.card), radius: 10.0, border_w: 1.0, border: .Some(c.line), pad: ui.Insets.all(1.0) })
+    v.col(key, ui.Box { style: st }) { mut v => body(mut v) }
+}
+
+fn section_title(mut v: ui.View<Msg>, key: str, title: str, c: Palette) {
+    let pad = v.style(ui.Style { pad: ui.Insets { left: 12.0, top: 6.0 } })
+    v.row(key, ui.Box { style: pad }) { mut v => label(mut v, "t", title, c.text, 13.0, ui.FACE_SEMIBOLD) }
+}
+
+/// One line of a card: a title, an optional explanation, and a control at the trailing edge.
+fn form_row(mut v: ui.View<Msg>, key: str, title: str, help: str, c: Palette, control: |mut ui.View<Msg>| -> ()) {
+    let pad = v.style(ui.Style { pad: ui.Insets.xy(12.0, 7.0) })
+    v.row(key, ui.Box { style: pad, align: .Center, gap: 12.0, min_h: 38.0 }) { mut v =>
+        v.col("labels", ui.Box { gap: 3.0 }) { mut v =>
+            label(mut v, "title", title, c.text)
+            if !help.is_empty() { label(mut v, "help", help, c.muted, 11.0) }
+        }
+        control(mut v)
+    }
+}
+
+/// Where a pop-up hangs from, when `e` is a click or an activating key.
+priv fn activation(e: ui.InputEvent, kind: MenuKind) -> ui.Reply<Msg> {
+    let anchor = Anchor { x: e.rect.x, y: e.rect.y, w: e.rect.w, h: e.rect.h }
+    match e.kind {
+        .Down { .. } => .Send(.OpenMenu { kind, anchor })
+        .Key { key, .. } => {
+            if key == .Enter || key == .Space || key == .Down { .Send(.OpenMenu { kind, anchor }) } else { .Pass }
+        }
+        _ => .Pass
+    }
+}
+
+priv fn button_style(mut v: ui.View<Msg>, c: Palette, color: ui.Color, pad_x: f32) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(c.control), hover_bg: .Some(c.control_hover), pressed_bg: .Some(c.line),
+        color: .Some(color), radius: 6.0, pad: ui.Insets.xy(pad_x, 4.0),
+        font: ui.Font.aligned(13.0, ui.FACE_REGULAR, .Center),
+    })
+}
+
+/// The width a button needs for `text`.
+priv fn fitted(mut v: ui.View<Msg>, text: str, pad_x: f32) -> f32 {
+    v.measure_text(text, ui.Font.sized(13.0, ui.FACE_REGULAR)) + 2.0 * pad_x + 2.0
+}
+
+fn push_button(mut v: ui.View<Msg>, key: str, title: str, c: Palette, move msg: Msg) {
+    let w = fitted(mut v, title, 12.0)
+    let st = button_style(mut v, c, c.text, 12.0)
+    v.button_box(key, title, .Fixed(w), .Fixed(24.0), st, msg)
+}
+
+fn danger_button(mut v: ui.View<Msg>, key: str, title: str, c: Palette, move msg: Msg) {
+    let w = fitted(mut v, title, 12.0)
+    let st = button_style(mut v, c, c.danger, 12.0)
+    v.button_box(key, title, .Fixed(w), .Fixed(24.0), st, msg)
+}
+
+/// The pull-down control: the current choice and a double chevron.
+fn popup_button(mut v: ui.View<Msg>, key: str, current: str, kind: MenuKind, c: Palette) {
+    let w = fitted(mut v, current, 10.0) + 20.0
+    v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(24.0) }) { mut v =>
+        let st = v.style(ui.Style {
+            bg: .Some(c.control), hover_bg: .Some(c.control_hover), color: .Some(c.text), radius: 6.0,
+            pad: ui.Insets { left: 10.0, right: 26.0, top: 4.0, bottom: 4.0 },
+            font: ui.Font.sized(13.0, ui.FACE_REGULAR),
+        })
+        v.button_box("hit", current, .Fill, .Fill, st, .Ignore)
+        v.on_input { move e => activation(e, kind) }
+        v.row("chevron", ui.Box { h: .Fill, align: .Center }) { mut v =>
+            v.decorative()
+            flex(mut v, "lead")
+            v.system_symbol("s", "chevron.up.chevron.down", 14.0, 9.0, 3, .Color(c.muted))
+            gap(mut v, "trail", 7.0, 0.0)
+        }
+    }
+}
+
+fn switch_control(mut v: ui.View<Msg>, key: str, title: str, on: bool, c: Palette, move toggle: Msg) {
+    v.stack(key, ui.Box { w: .Fixed(38.0), h: .Fixed(22.0) }) { mut v =>
+        let track = v.style(ui.Style {
+            bg: .Some(if on { c.accent } else { c.switch_off }), corners: .Capsule, pad: ui.Insets.zero(),
+            color: .Some(ui.Color.clear()), font: ui.Font.sized(1.0, 0),
+        })
+        v.button_box("hit", title, .Fill, .Fill, track, toggle)
+        v.describe(if on { ui.CHECKED } else { 0 }, "")
+        let pad = v.style(ui.Style { pad: ui.Insets.all(2.0) })
+        v.row("visual", ui.Box { style: pad, h: .Fill }) { mut v =>
+            v.decorative()
+            if on { flex(mut v, "lead") }
+            let knob = v.style(ui.Style { bg: .Some(c.on_accent), corners: .Capsule, shadow_blur: 3.0, shadow_dy: 1.0, shadow_alpha: 0.2 })
+            v.rect("knob", ui.Box { style: knob, w: .Fixed(18.0), h: .Fixed(18.0) })
+        }
+    }
+}
+
+fn segmented(mut v: ui.View<Msg>, key: str, options: [str], selected: u64, c: Palette, pick: |u64| -> Msg) {
+    let widest: f32 = 0.0
+    for o in options { widest = std.num.max<f32>(widest, fitted(mut v, o, 12.0)) }
+    let n = options.len()
+    let total = widest * n.to_f32() + 4.0
+    let track = v.style(ui.Style { bg: .Some(c.control), radius: 7.0, pad: ui.Insets.all(2.0) })
+    v.row(key, ui.Box { style: track, w: .Fixed(total), h: .Fixed(26.0) }) { mut v =>
+        for i in 0..n {
+            let on = i == selected
+            let st = v.style(ui.Style {
+                bg: .Some(if on { c.raised } else { ui.Color.clear() }),
+                color: .Some(c.text), radius: 5.0, pad: ui.Insets.xy(4.0, 3.0),
+                shadow_blur: if on { 3.0 } else { 0.0 }, shadow_dy: if on { 1.0 } else { 0.0 },
+                shadow_alpha: if on { 0.18 } else { 0.0 },
+                font: ui.Font.aligned(13.0, ui.FACE_REGULAR, .Center),
+            })
+            v.row_ix(i, ui.Box { w: .Fixed(widest), h: .Fill }) { mut v =>
+                v.button_box("b", options[i], .Fill, .Fill, st, pick(i))
+                v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+            }
+        }
+    }
+}
+
+priv const SLIDER_W: f32 = 200.0
+priv const KNOB: f32 = 18.0
+
+/// The value under a pointer at `x` in a slider whose frame starts at `left`, in steps of `step`.
+pub fn slider_value(x: f32, left: f32, max: u64, step: u64) -> u64 {
+    let ratio = ui.clamp01((x - left - KNOB * 0.5) / (SLIDER_W - KNOB))
+    let raw = (ratio * max.to_f32()).to_u64()
+    std.num.min<u64>(max, (raw + step / 2) / step * step)
+}
+
+fn slider(mut v: ui.View<Msg>, key: str, title: str, value: u64, max: u64, step: u64, c: Palette, pick: |u64| -> Msg) {
+    let ratio = ui.clamp01(value.to_f32() / max.to_f32())
+    let knob_x = ratio * (SLIDER_W - KNOB)
+    v.stack(key, ui.Box { w: .Fixed(SLIDER_W), h: .Fixed(22.0) }) { mut v =>
+        let clear = v.style(ui.Style {
+            bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), pad: ui.Insets.zero(), font: ui.Font.sized(1.0, 0),
+        })
+        v.button_box("hit", title, .Fill, .Fill, clear, .Ignore)
+        v.on_drag { e =>
+            if e.kind is .Cancel { return .None }
+            let next = slider_value(e.x, e.rect.x, max, step)
+            if next == value { .None } else { .Some(pick(next)) }
+        }
+        v.on_key(.Left, ui.Mods {}, pick(if value < step { 0 } else { value - step }))
+        v.on_key(.Right, ui.Mods {}, pick(std.num.min<u64>(max, value + step)))
+        v.row("track", ui.Box { h: .Fill, align: .Center }) { mut v =>
+            v.decorative()
+            let filled = v.style(ui.Style { bg: .Some(c.accent), corners: .Capsule })
+            v.rect("fill", ui.Box { style: filled, w: .Fixed(knob_x + KNOB * 0.5), h: .Fixed(4.0) })
+            let rest = v.style(ui.Style { bg: .Some(c.switch_off), corners: .Capsule })
+            v.rect("rest", ui.Box { style: rest, w: .Fill, h: .Fixed(4.0) })
+        }
+        v.row("knob-row", ui.Box { h: .Fill, align: .Center }) { mut v =>
+            v.decorative()
+            gap(mut v, "lead", knob_x, 0.0)
+            let knob = v.style(ui.Style {
+                bg: .Some(c.on_accent), corners: .Capsule, border_w: 0.5, border: .Some(c.line),
+                shadow_blur: 3.0, shadow_dy: 1.0, shadow_alpha: 0.3,
+            })
+            v.rect("knob", ui.Box { style: knob, w: .Fixed(KNOB), h: .Fixed(KNOB) })
+        }
+    }
+}
