@@ -46,3 +46,12 @@ test "chords are each shortcut's, forwards and backwards" {
 test "modifiers survive the trip through event flags" {
     for bits in 0..32u8 { assert Mods.from_event_flags(Mods.of(bits).event_flags()) == Mods.of(bits) }
 }
+
+test "a shortcut that can't be read is told, with what takes its place" {
+    let p = prefs.Prefs.new()
+    assert unreadable(p) == []
+    p.shortcuts[0].next = "tba"
+    p.controls.cancel = ""
+    p.controls.search = "nope+"
+    assert unreadable(p) == [("shortcuts.0.next", "\"tba\" is not a shortcut, using \"tab\""), ("controls.search", "\"nope+\" is not a shortcut, using \"s\"")]
+}

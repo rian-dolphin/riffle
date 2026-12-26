@@ -107,3 +107,30 @@ pub fn Bindings.chords(b: Bindings) -> Vec<Chord> {
     }
     out
 }
+
+/// What the settings say that can't be read as a key, and what is used instead: `(path in the file, message)`.
+pub fn unreadable(p: prefs.Prefs) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for i in 0..p.shortcuts.len() {
+        let usual = prefs.Shortcut.at(i)
+        note_unreadable(mut out, "shortcuts.$i.hold", p.shortcuts[i].hold, usual.hold)
+        note_unreadable(mut out, "shortcuts.$i.next", p.shortcuts[i].next, usual.next)
+    }
+    let c = p.controls
+    let d = prefs.Controls {}
+    note_unreadable(mut out, "controls.focus_window", c.focus_window, d.focus_window)
+    note_unreadable(mut out, "controls.previous_window", c.previous_window, d.previous_window)
+    note_unreadable(mut out, "controls.cancel", c.cancel, d.cancel)
+    note_unreadable(mut out, "controls.close_window", c.close_window, d.close_window)
+    note_unreadable(mut out, "controls.minimize_window", c.minimize_window, d.minimize_window)
+    note_unreadable(mut out, "controls.fullscreen_window", c.fullscreen_window, d.fullscreen_window)
+    note_unreadable(mut out, "controls.quit_app", c.quit_app, d.quit_app)
+    note_unreadable(mut out, "controls.hide_app", c.hide_app, d.hide_app)
+    note_unreadable(mut out, "controls.search", c.search, d.search)
+    out
+}
+
+priv fn note_unreadable(mut out: Vec<(str, str)>, path: str, text: str, usual: str) {
+    if text.trim().is_empty() || Combo.parse(text) is .Some(_) { return }
+    out.push((path.clone(), "\"$text\" is not a shortcut, using ${if usual == "" { "none" } else { "\"$usual\"" }}"))
+}
