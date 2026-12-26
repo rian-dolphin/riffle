@@ -124,7 +124,7 @@ test "a missing translation falls back to English" {
 
 test "marks are filled by name, in any order" {
     assert fill(.English, .ClashShortcuts, [("second", "2"), ("keys", "⌥⇥"), ("first", "1")]) == "⌥⇥ opens both Shortcut 1 and Shortcut 2."
-    assert fill(.English, .QuitAlttab, []) == "Quit {app}"
+    assert fill(.English, .QuitSwitcher, []) == "Quit {app}"
     assert placeholders("{b} and {a} and {b}") == ["a", "b", "b"]
 }
 

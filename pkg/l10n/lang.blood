@@ -1,4 +1,4 @@
-/// The languages AltTab offers, and which of them to use.
+/// The languages Riffle offers, and which of them to use.
 namespace l10n
 
 @derive(Copy, Eq, Show)

@@ -227,7 +227,7 @@ pub enum Key {
     MenuShow
     MenuSettings
     MenuCheckPermissions
-    QuitAlttab
+    QuitSwitcher
     // Permission window
     PermissionsTitle
     PermissionsGuide

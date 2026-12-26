@@ -54,7 +54,7 @@ pub fn App.set_menu_icon(mut a: App, icon: Option<prefs.MenubarIcon>) needs { Na
                     Kit.set_template(image, true)
                     if colored { Kit.set_tint(button, Kit.accent(class(c"NSColor"))) }
                     Kit.set_image(button, image)
-                    Kit.set_tool_tip(button, ns("AltTab"))
+                    Kit.set_tool_tip(button, ns("Riffle"))
                 }
             }
         }
@@ -67,7 +67,7 @@ priv fn make_menu(target: Obj, lang: l10n.Lang) -> Obj needs { Kit } {
         (l10n.text(lang, .MenuShow), "", TAG_SHOW),
         (l10n.text(lang, .MenuSettings), ",", TAG_SETTINGS),
         (l10n.text(lang, .MenuCheckPermissions), "", TAG_PERMISSIONS),
-        (l10n.fill(lang, .QuitAlttab, [("app", "AltTab")]), "q", TAG_QUIT),
+        (l10n.fill(lang, .QuitSwitcher, [("app", "Riffle")]), "q", TAG_QUIT),
     ]
     for i in items {
         if i.2 == TAG_SETTINGS || i.2 == TAG_QUIT { Kit.add_item(menu, Kit.separator(class(c"NSMenuItem"))) }
@@ -81,12 +81,12 @@ priv fn make_menu(target: Obj, lang: l10n.Lang) -> Obj needs { Kit } {
 priv const WIDTH: f64 = 560.0
 priv const ROW: f64 = 84.0
 
-/// What macOS lets AltTab do.
+/// What macOS lets Riffle do.
 @derive(Copy, Eq, Show)
 pub struct Granted { pub accessibility: bool, pub screen_recording: bool }
 
-/// Shows what AltTab may and may not do, with a button for each permission that is missing. Call again
-/// when one changes. With nothing missing it says AltTab is ready and which `keys` open it, such as "⌥⇥".
+/// Shows what Riffle may and may not do, with a button for each permission that is missing. Call again
+/// when one changes. With nothing missing it says Riffle is ready and which `keys` open it, such as "⌥⇥".
 /// Never activates this app; the user's click does.
 pub fn App.show_permissions(mut a: App, granted: Granted, keys: str) needs { Native } {
     pooled() {
@@ -106,7 +106,7 @@ pub fn App.show_permissions(mut a: App, granted: Granted, keys: str) needs { Nat
                 // Titled and closable.
                 let w = Kit.init_window(Kit.alloc(class(c"NSWindow")), Box4 { x: 0.0, y: 0.0, w: WIDTH, h }, 1 | 2, 2, false)
                 Kit.set_released_when_closed(w, false)
-                Kit.set_title(w, ns("AltTab"))
+                Kit.set_title(w, ns("Riffle"))
                 if Kit.standard_button(w, 0) is .Some(close) {
                     Kit.set_target(close, a.target)
                     Kit.set_action(close, Kit.selector(c"pick:"))
