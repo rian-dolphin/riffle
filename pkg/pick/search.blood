@@ -1,0 +1,306 @@
+/// Type-to-search over app names and window titles. Tiers, best first: exact, prefix, prefix of a
+/// word, substring, initials of words, and a word with a typo. Case, accents and spaces in either
+/// text are ignored.
+namespace pick
+
+const EXACT: u64 = 1000
+const PREFIX: u64 = 800
+const WORD_PREFIX: u64 = 600
+const SUBSTRING: u64 = 400
+const INITIALS: u64 = 200
+const TYPO: u64 = 100
+
+/// One searchable scalar: folded, plus what it was and where it came from.
+@derive(Copy)
+priv struct Unit {
+    priv c: u32
+    priv raw: u32
+    priv start: u64
+    priv end: u64
+    /// Starts a word, counting camelCase humps.
+    priv word: bool
+    /// Starts a word bounded by punctuation or space only, so "GitHub" stays whole for typos.
+    priv hard: bool
+}
+
+priv fn units(text: str) -> Vec<Unit> {
+    let out: Vec<Unit> = Vec.with_capacity(text.len())
+    let prev_alnum = false
+    let prev_lower = false
+    let at: u64 = 0
+    while at < text.len() {
+        let d = std.text.decode_char(text, at)
+        let c: u32 = d.c
+        let start = at
+        at += d.len
+        if is_combining(c) {
+            if out.len() > 0 {
+                let last = out.len() - 1
+                out[last].end = at
+            }
+            continue
+        }
+        let alnum = std.text.is_alphanumeric(d.c)
+        if !std.text.is_whitespace(d.c) {
+            let upper = std.text.lower_char(d.c) != c
+            out.push(Unit {
+                c: fold(c)
+                raw: c
+                start: start
+                end: at
+                word: alnum && (!prev_alnum || (prev_lower && upper))
+                hard: alnum && !prev_alnum
+            })
+        }
+        prev_alnum = alnum
+        prev_lower = std.text.upper_char(d.c) != c
+    }
+    out
+}
+
+/// Typed text, prepared once and matched against every window.
+pub struct Query {
+    priv units: Vec<Unit>
+    priv has_upper: bool
+}
+
+pub fn Query.new(text: str) -> Query {
+    let us = units(text)
+    let has_upper = false
+    for u in us {
+        if std.text.lower_char(std.text.Char(u.raw)) != u.raw { has_upper = true }
+    }
+    Query { units: us, has_upper: has_upper }
+}
+
+pub fn Query.is_empty(q: Query) -> bool {
+    q.units.len() == 0
+}
+
+/// The text that decides what matches: two queries with equal keys match the same things.
+pub fn Query.text_key(q: Query) -> str {
+    let out = std.bytes.Bytes.new()
+    for u in q.units {
+        out.push_u64(u.c.to_u64())
+        out.push_byte(32u8)
+    }
+    out.to_str() ?? ""
+}
+
+pub struct Match {
+    pub score: u64
+    /// 1 (exact) to 6 (typo).
+    pub tier: u64
+    pub spans: Vec<Span>
+}
+
+/// A range of unit indexes `[from, to)`.
+@derive(Copy)
+priv struct Range {
+    priv from: u64
+    priv to: u64
+}
+
+priv fn words(t: [Unit], hard: bool) -> Vec<Range> {
+    let out: Vec<Range> = []
+    let open = false
+    let from: u64 = 0
+    for i in 0..t.len() {
+        let starts = if hard { t[i].hard } else { t[i].word }
+        let alnum = std.text.is_alphanumeric(std.text.Char(t[i].c))
+        if open && (starts || !alnum) {
+            out.push(Range { from: from, to: i })
+            open = false
+        }
+        if starts {
+            from = i
+            open = true
+        }
+    }
+    if open { out.push(Range { from: from, to: t.len() }) }
+    out
+}
+
+priv fn occurs_at(t: [Unit], q: [Unit], at: u64) -> bool {
+    if at + q.len() > t.len() { return false }
+    for k in 0..q.len() {
+        if t[at + k].c != q[k].c { return false }
+    }
+    true
+}
+
+priv fn span_of(t: [Unit], r: Range) -> Span {
+    Span { start: t[r.from].start, end: t[r.to - 1].end }
+}
+
+/// How good a match at unit range `r` is within its tier; never reaches the next tier up.
+priv fn bonus(t: [Unit], q: Query, r: Range, tier: u64, case_hits: u64) -> u64 {
+    let total: u64 = if r.from < 60 { 60 - r.from } else { 0 }
+    let at_boundary = r.from == 0 || t[r.from].word
+    if at_boundary { total += 15 }
+    if tier <= 4 && at_boundary {
+        let ends = r.to >= t.len() || t[r.to].word || !std.text.is_alphanumeric(std.text.Char(t[r.to].c))
+        if ends { total += 10 }
+    }
+    let ratio = (60 * q.units.len() + t.len()) / (2 * t.len())
+    total += if ratio < 30 { ratio } else { 30 }
+    if q.has_upper && tier <= 5 {
+        total += if case_hits < 6 { 5 * case_hits } else { 30 }
+    }
+    total
+}
+
+priv fn contiguous(t: [Unit], q: Query, r: Range, tier: u64, base: u64, ceiling: u64) -> Match {
+    let hits: u64 = 0
+    for k in 0..q.units.len() {
+        if t[r.from + k].raw == q.units[k].raw { hits += 1 }
+    }
+    let score = base + bonus(t, q, r, tier, hits)
+    Match { score: if score < ceiling { score } else { ceiling - 1 }, tier: tier, spans: [span_of(t, r)] }
+}
+
+priv fn initials(t: [Unit], q: Query, ws: [Range]) -> Option<Match> {
+    let found: Vec<u64> = []
+    let hits: u64 = 0
+    for w in ws {
+        let next = found.len()
+        if next >= q.units.len() { break }
+        if t[w.from].c == q.units[next].c {
+            if t[w.from].raw == q.units[next].raw { hits += 1 }
+            found.push(w.from)
+        }
+    }
+    if found.len() < q.units.len() { return .None }
+    let spans: Vec<Span> = []
+    for i in found {
+        spans.push(Span { start: t[i].start, end: t[i].end })
+    }
+    let first = found[0]
+    let r = Range { from: first, to: found[found.len() - 1] + 1 }
+    let score = INITIALS + bonus(t, q, r, 5, hits)
+    .Some(Match { score: if score < SUBSTRING { score } else { SUBSTRING - 1 }, tier: 5, spans: spans })
+}
+
+/// Damerau-Levenshtein distances from `q` to every prefix of `word[..n]`: element `m` of the
+/// result is the distance to the first `m` units.
+priv fn distances(q: [Unit], word: [Unit], n: u64) -> Vec<u64> {
+    let before: Vec<u64> = Vec.filled(n + 1, 0u64)
+    let prev: Vec<u64> = Vec.with_capacity(n + 1)
+    for j in 0..=n {
+        prev.push(j)
+    }
+    for i in 1..=q.len() {
+        let row: Vec<u64> = Vec.with_capacity(n + 1)
+        row.push(i)
+        for j in 1..=n {
+            let cost: u64 = if q[i - 1].c == word[j - 1].c { 0 } else { 1 }
+            let best = std.num.min(prev[j - 1] + cost, std.num.min(prev[j] + 1, row[j - 1] + 1))
+            if i >= 2 && j >= 2 && q[i - 1].c == word[j - 2].c && q[i - 2].c == word[j - 1].c {
+                best = std.num.min(best, before[j - 2] + 1)
+            }
+            row.push(best)
+        }
+        before = std.mem.replace(mut prev, move row)
+    }
+    prev
+}
+
+/// A word (or the start of one) within a typo or two of the query. One edit is allowed up to nine
+/// characters, two beyond that; queries under three characters get none.
+priv fn typo(t: [Unit], q: Query) -> Option<Match> {
+    let n = q.units.len()
+    if n < 3 { return .None }
+    let max_edits: u64 = if n <= 9 { 1 } else { 2 }
+    let best: u64 = 0
+    let best_range = Range { from: 0, to: 0 }
+    for w in words(t, true) {
+        let len = w.to - w.from
+        let lo = n - max_edits
+        let hi = std.num.min(len, n + max_edits)
+        if lo > hi { continue }
+        let dist = distances(q.units.view_of(), t[w.from..w.to], hi)
+        for m in lo..=hi {
+            if dist[m] > max_edits { continue }
+            let partial = std.num.min(30u64, 5 * (len - m))
+            let base = TYPO - 25 * dist[m] - partial
+            let r = Range { from: w.from, to: w.from + m }
+            let score = std.num.min(base + bonus(t, q, r, 6, 0), INITIALS - 1)
+            if score > best {
+                best = score
+                best_range = r
+            }
+        }
+    }
+    if best == 0 { return .None }
+    .Some(Match { score: best, tier: 6, spans: [span_of(t, best_range)] })
+}
+
+/// The best match of `q` in `text`, or `None`. An empty query matches nothing.
+pub fn match_text(q: Query, text: str) -> Option<Match> {
+    let us = units(text)
+    let t: [Unit] = us.view_of()
+    let needle: [Unit] = q.units.view_of()
+    let n = needle.len()
+    if n == 0 || t.len() == 0 { return .None }
+    if n == t.len() && occurs_at(t, needle, 0) {
+        return .Some(contiguous(t, q, Range { from: 0, to: n }, 1, EXACT, 2 * EXACT))
+    }
+    if occurs_at(t, needle, 0) {
+        return .Some(contiguous(t, q, Range { from: 0, to: n }, 2, PREFIX, EXACT))
+    }
+    let ws = words(t, false)
+    for w in ws {
+        if w.from > 0 && w.to - w.from >= n && occurs_at(t, needle, w.from) {
+            return .Some(contiguous(t, q, Range { from: w.from, to: w.from + n }, 3, WORD_PREFIX, PREFIX))
+        }
+    }
+    for at in 0..t.len() {
+        if occurs_at(t, needle, at) {
+            return .Some(contiguous(t, q, Range { from: at, to: at + n }, 4, SUBSTRING, WORD_PREFIX))
+        }
+    }
+    if initials(t, q, ws.view_of()) is .Some(m) { return .Some(m) }
+    typo(t, q)
+}
+
+/// A row with its rank; app-name matches outrank equal title matches by 2%.
+priv struct Ranked {
+    priv rank: u64
+    priv row: Row
+}
+
+/// `shown` narrowed to the rows matching `text`, best first and then most recently focused, with
+/// the matched ranges filled in. Text with nothing to search for returns `shown` unchanged.
+pub fn search(shown: Shown, windows: [model.Window], apps: [model.App], text: str) -> Shown {
+    let q = Query.new(text)
+    let out = Shown { current_drawn: shown.current_drawn, pick_recent: shown.pick_recent }
+    if q.is_empty() {
+        for r in shown.rows {
+            out.rows.push(r.clone())
+        }
+        return out
+    }
+    let ranked: Vec<Ranked> = []
+    for r in shown.rows {
+        let row = r.clone()
+        let rank: u64 = 0
+        row.app_spans = []
+        row.title_spans = []
+        if match_text(q, apps[r.app].name) is .Some(m) {
+            rank = m.score * 102
+            row.app_spans = m.spans.clone()
+        }
+        if match_text(q, windows[r.window].title) is .Some(m) {
+            rank = std.num.max(rank, m.score * 100)
+            row.title_spans = m.spans.clone()
+        }
+        if rank > 0 { ranked.push(Ranked { rank: rank, row: row }) }
+    }
+    ranked.sort_by { a, b =>
+        if a.rank != b.rank { b.rank.cmp(a.rank) } else { a.row.focus_order.cmp(b.row.focus_order) }
+    }
+    for r in ranked {
+        out.rows.push(r.row.clone())
+    }
+    out
+}

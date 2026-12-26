@@ -1,0 +1,41 @@
+/// The rows the switcher shows. Rows point into the `model` lists they were built from, so they
+/// are only meaningful next to those lists.
+namespace pick
+
+/// Identifies a row across refreshes. Windowless stand-ins all have window id 0, so the pid is
+/// what tells them apart.
+@derive(Copy, Eq, Show)
+pub struct Key {
+    pub id: model.WindowId
+    pub pid: i32
+}
+
+/// A matched byte range `[start, end)` of an app name or window title.
+@derive(Copy, Eq, Show)
+pub struct Span {
+    pub start: u64
+    pub end: u64
+}
+
+pub struct Row {
+    pub key: Key
+    /// Index into the windows the rows were built from.
+    pub window: u64
+    /// Index into the apps.
+    pub app: u64
+    pub focus_order: u64 = 0
+    pub minimized: bool = false
+    pub windowless: bool = false
+    /// Filled by `search`, for highlighting.
+    pub app_spans: Vec<Span> = []
+    pub title_spans: Vec<Span> = []
+}
+
+pub struct Shown {
+    pub rows: Vec<Row> = []
+    /// Whether the window the user is looking at is one of the rows. The default selection steps
+    /// over the first row only when it is.
+    pub current_drawn: bool = true
+    /// The order is not by recency, so the default selection looks for the most recent window.
+    pub pick_recent: bool = false
+}

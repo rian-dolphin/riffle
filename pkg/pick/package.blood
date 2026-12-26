@@ -1,0 +1,7 @@
+/// `pick`: which windows the switcher shows, in what order, search, and the selected row.
+Package {
+    name: "pick"
+    version: "0.1.0"
+    caps: []
+    deps: [Dep { name: "model" }]
+}

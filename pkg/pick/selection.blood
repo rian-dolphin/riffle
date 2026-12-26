@@ -1,0 +1,193 @@
+/// Which row is selected while the switcher is open. Until the user moves it, the selection is the
+/// default pick, re-derived as the rows settle; once they have, it follows that window.
+namespace pick
+
+pub struct Selection {
+    priv at: Option<u64> = .None
+    priv target: Option<Key> = .None
+    priv user_picked: bool = false
+    priv at_open: Vec<Key> = []
+    /// Who takes over if `heirs_for` leaves the list, recorded before acting on it.
+    priv heirs: Vec<Key> = []
+    priv heirs_for: Option<Key> = .None
+    priv query: str = ""
+}
+
+/// The selection as the switcher opens on `shown`.
+pub fn Selection.open(shown: Shown) -> Selection {
+    let s = Selection {}
+    for r in shown.rows {
+        s.at_open.push(r.key)
+    }
+    s.pick_default(shown)
+    s
+}
+
+/// The selected row's index, `None` when there are no rows.
+pub fn Selection.index(s: Selection) -> Option<u64> {
+    s.at
+}
+
+pub fn Selection.key(s: Selection) -> Option<Key> {
+    s.target
+}
+
+priv fn position(rows: [Row], key: Key) -> Option<u64> {
+    for i in 0..rows.len() {
+        if rows[i].key == key { return .Some(i) }
+    }
+    .None
+}
+
+priv fn put(mut s: Selection, shown: Shown, index: u64) {
+    s.at = .Some(index)
+    s.target = .Some(shown.rows[index].key)
+}
+
+/// The initial choice: the window used before the current one, which is the second row unless the
+/// current window is not among the rows.
+priv fn default_index(s: Selection, shown: Shown) -> u64 {
+    let rows: [Row] = shown.rows.view_of()
+    if shown.pick_recent {
+        let best: Option<u64> = .None
+        for i in 0..rows.len() {
+            if rows[i].windowless { continue }
+            if best is .Some(b) && rows[b].focus_order <= rows[i].focus_order { continue }
+            best = .Some(i)
+        }
+        if best is .Some(b) { return b }
+    }
+    if rows.len() >= 2 && rows[0].minimized && rows[1].minimized { return 0 }
+    // Windows that appeared after opening and lengthened the list are stepped over; one that only
+    // replaced a departed window pushed nothing down.
+    let arrivals: u64 = if rows.len() > s.at_open.len() { rows.len() - s.at_open.len() } else { 0 }
+    let first: Option<u64> = .None
+    for i in 0..rows.len() {
+        if arrivals > 0 && !s.at_open.contains(rows[i].key) {
+            arrivals -= 1
+            continue
+        }
+        if first is .Some(f) { return if shown.current_drawn { i } else { f } }
+        if !shown.current_drawn { return i }
+        first = .Some(i)
+    }
+    if first is .Some(f) { return f }
+    if shown.current_drawn && rows.len() > 1 { 1 } else { 0 }
+}
+
+priv fn Selection.pick_default(mut s: Selection, shown: Shown) {
+    s.user_picked = false
+    s.heirs = []
+    s.heirs_for = .None
+    if shown.rows.len() == 0 {
+        s.at = .None
+        s.target = .None
+        return
+    }
+    let i = default_index(s, shown)
+    put(mut s, shown, i)
+}
+
+/// The rows changed while the switcher is open (and no new text was typed).
+pub fn Selection.refresh(mut s: Selection, shown: Shown) {
+    let n = shown.rows.len()
+    if n == 0 {
+        s.at = .None
+        s.target = .None
+        s.user_picked = false
+        return
+    }
+    if !s.user_picked {
+        if s.query.is_empty() {
+            s.pick_default(shown)
+        } else {
+            put(mut s, shown, 0)
+        }
+        return
+    }
+    if s.target is .Some(t) {
+        if position(shown.rows.view_of(), t) is .Some(i) {
+            put(mut s, shown, i)
+            return
+        }
+        if s.heirs_for is .Some(owner) && owner == t {
+            for heir in s.heirs {
+                if position(shown.rows.view_of(), heir) is .Some(i) {
+                    put(mut s, shown, i)
+                    return
+                }
+            }
+        }
+    }
+    let i = std.num.min(s.at ?? 0, n - 1)
+    put(mut s, shown, i)
+}
+
+/// The typed text changed; `shown` is the result of searching for it. New text selects the best
+/// match, and clearing it restores the default pick.
+pub fn Selection.searched(mut s: Selection, shown: Shown, text: str) {
+    let key = Query.new(text).text_key()
+    if key == s.query {
+        s.refresh(shown)
+        return
+    }
+    let cleared = key.is_empty()
+    s.query = key
+    if cleared {
+        s.pick_default(shown)
+    } else {
+        s.user_picked = false
+        if shown.rows.len() == 0 {
+            s.at = .None
+            s.target = .None
+        } else {
+            put(mut s, shown, 0)
+        }
+    }
+}
+
+/// Next (`step` 1) or previous (-1). Wraps around unless `wrap` is false (key repeat), where it
+/// stops at either end.
+pub fn Selection.cycle(mut s: Selection, shown: Shown, step: i64, wrap: bool) {
+    let n = shown.rows.len()
+    if n == 0 { return }
+    s.user_picked = true
+    s.heirs_for = .None
+    let from: u64 = std.num.min(s.at ?? 0, n - 1)
+    let forward = step >= 0
+    let by: u64 = (if forward { step } else { 0 - step }).to_u64() % n
+    let past_end = if forward { from + by >= n } else { by > from }
+    if past_end && !wrap { return }
+    let to = if forward { (from + by) % n } else { (from + n - by) % n }
+    put(mut s, shown, to)
+}
+
+/// Selects row `index`: a click, a hover, or a move up or down worked out by the layout.
+pub fn Selection.move_to(mut s: Selection, shown: Shown, index: u64) {
+    if index >= shown.rows.len() { return }
+    s.user_picked = true
+    s.heirs_for = .None
+    put(mut s, shown, index)
+}
+
+/// Call before closing, minimizing or hiding the selected window, so that the selection lands on
+/// its neighbour whichever of the focus change and the removal is reported first. `first` are rows
+/// to prefer that are not shown yet, such as the other tabs of a tab being closed.
+pub fn Selection.before_action(mut s: Selection, shown: Shown, first: [Key]) {
+    let .Some(at) = s.at else { return }
+    let .Some(target) = s.target else { return }
+    s.user_picked = true
+    s.heirs = []
+    for k in first {
+        if position(shown.rows.view_of(), k).is_none() { s.heirs.push(k) }
+    }
+    for i in (at + 1)..shown.rows.len() {
+        s.heirs.push(shown.rows[i].key)
+    }
+    let i = std.num.min(at, shown.rows.len())
+    while i > 0 {
+        i -= 1
+        s.heirs.push(shown.rows[i].key)
+    }
+    s.heirs_for = .Some(target)
+}

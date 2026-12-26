@@ -1,0 +1,160 @@
+namespace pick
+
+priv fn tier(query: str, text: str) -> u64 {
+    if match_text(Query.new(query), text) is .Some(m) { m.tier } else { 0 }
+}
+
+priv fn score(query: str, text: str) -> u64 {
+    if match_text(Query.new(query), text) is .Some(m) { m.score } else { 0 }
+}
+
+priv fn spans(query: str, text: str) -> Vec<Span> {
+    if match_text(Query.new(query), text) is .Some(m) { m.spans.clone() } else { [] }
+}
+
+test "exact ignores case and spaces" {
+    assert tier("kyoto", "Kyoto") == 1
+    assert tier("Kyoto", "kyoto") == 1
+    assert tier(" kyoto ", "Kyoto") == 1
+    assert tier("kyoto", "Ky oto") == 1
+    assert tier("kyoto", "Kyoto Trip") != 1
+}
+
+test "text prefix, then word prefix" {
+    assert tier("chr", "Chrome - About") == 2
+    assert tier("chr", "My Chrome") != 2
+    assert tier("chr", "Google Chrome") == 3
+    assert tier("dev", "Chrome DevTools") == 3
+    assert tier("dev", "MyDevTools") == 3
+    assert tier("kyo", "Airbnb | Kyoto - Locations") == 3
+    assert tier("kyo", "Trip-Kyoto") == 3
+    assert tier("project", "🎉 Project · GitHub") == 3
+    assert tier("func", "my_func_name") == 3
+    assert tier("name", "my_func_name") == 3
+    assert tier("readme", "project.readme.md") == 3
+    assert tier("settings", "app/main/settings") == 3
+    assert tier("title", "App: Title") == 3
+    assert tier("3", "Mac mini 3") == 3
+    assert tier("2024", "Report 2024 Q1") == 3
+    assert tier("v2", "App v2.0") == 3
+    assert tier("dev", "🎉 MyDevTools - v2") == 3
+}
+
+test "substring and initials" {
+    assert tier("rome", "Google Chrome") == 4
+    assert tier("oogl", "Google") == 4
+    assert tier("github", "🎉 Project · GitHub") == 4
+    assert tier("cd", "Chrome DevTools") == 5
+    assert tier("vsc", "Visual Studio Code") == 5
+    assert tier("gcd", "Google Chrome DevTools") == 5
+    assert tier("pg", "🎉 Project · GitHub") == 5
+}
+
+test "typos" {
+    for pair in [["tokio", "Tokyo"], ["shrome", "Chrome"], ["chrime", "Chrome"], ["tkyo", "Tokyo"],
+        ["develpoment", "Development"], ["chrme", "Chrome"], ["chrrome", "Chrome"], ["kio", "Kyoto"],
+        ["chrm", "Chrome"], ["gthub", "GitHub"], ["kiot", "Kyoto"], ["xevelopment", "Development"],
+        ["development", "developmnet"], ["chinkansen", "shinkansen"], ["shikansen", "shinkansen"],
+        ["shikansen", "Tokyo Shinkansen Schedule"], ["chinkansen", "Shinkansen - Wikipedia"]] {
+        assert tier(pair[0], pair[1]) == 6
+    }
+}
+
+test "rejections" {
+    assert tier("xio", "Kyoto") == 0
+    assert tier("ky", "général (Channel) - Engineering Managers Community - Slack") == 0
+    assert tier("ky", "japan permanent residency - Google Search") == 0
+    assert tier("ky", "kno") == 0
+    assert tier("k", "abcdef") == 0
+    assert tier("a", "Apple") == 2
+    assert tier("p", "Apple") == 4
+    assert tier("kyo", "Skzo") == 0
+    assert tier("chrome", "ahromf") == 0
+    assert tier("kb", "known attractions") == 0
+    assert tier("xyzqw", "Hello World") == 0
+    assert tier("abc", "Quick brown fox jumps over the lazy dog") == 0
+    assert tier("anything", "🎉🚀⭐") == 0
+    assert tier("anything", "") == 0
+    assert tier("", "Anything") == 0
+    assert tier("\t\n", "Anything") == 0
+}
+
+test "accents fold both ways" {
+    assert tier("general", "général (Channel) - Engineering Managers") == 2
+    assert tier("cafe", "Café Wifi") == 2
+    assert tier("cafe", "CAFÉ Wifi") == 2
+    assert tier("general", "App: général") == 3
+    assert tier("cafe", "Trip - Café Wifi") == 3
+    assert tier("général", "general settings") == 2
+    assert tier("éléphant", "ELEPHANT") == 1
+}
+
+test "ranges are bytes of the original text" {
+    // "Café" is five bytes.
+    assert spans("cafe", "Café Wifi") == [Span { start: 0, end: 5 }]
+    // Decomposed text: the combining accent belongs to the letter before it.
+    assert spans("cafe", "Cafe\u{301} Wifi") == [Span { start: 0, end: 6 }]
+    assert spans("chr", "Google Chrome") == [Span { start: 7, end: 10 }]
+    assert spans("rome", "Google Chrome") == [Span { start: 9, end: 13 }]
+    assert spans("cd", "Chrome DevTools") == [Span { start: 0, end: 1 }, Span { start: 7, end: 8 }]
+    assert spans("kio", "Kyoto") == [Span { start: 0, end: 3 }]
+}
+
+test "scores order the tiers" {
+    assert score("chr", "chr") > score("chr", "Chrome")
+    assert score("chr", "Chrome") > score("chr", "Google Chrome")
+    assert score("chr", "Google Chrome") > score("chr", "abchrxx")
+    assert tier("chr", "abchrxx") == 4
+    assert score("chr", "Chrome xxxxxx") > score("chr", "Aaaaa Bbbbb Chrome")
+    assert score("tokyo", "Tokyo") > score("tokio", "Tokyo")
+    assert score("chrome", "Google Chrome - About") > score("chrome", "abcdchromexyz")
+    assert score("tokio", "Tokyo") > score("kio", "Kyoto")
+    assert score("kio", "Kyoto") > score("kio", "kyototokyolongname")
+    assert score("kioto", "Kyoto") > score("kio", "Kyoto")
+    let kyoto = score("kyo", "Airbnb | Kyoto - Locations de vacances et logements - Kyoto")
+    let noise = score("kyo", "Underrated Osaka: 10 lesser known attractions & hidden gems - Home in the World")
+    assert kyoto > noise * 2
+}
+
+test "typed capitals prefer the same capitals, within a tier" {
+    assert score("chrome", "Chrome") == score("chrome", "chrome")
+    assert score("Chrome", "ChromeOS") > score("Chrome", "chromeos")
+    assert score("Ch", "Chrome") > score("Ch", "chrome")
+    assert score("Chrome", "Google Chrome") > score("Chrome", "google chrome")
+    assert score("CD", "Chrome DevTools") > score("cd", "Chrome DevTools")
+    assert score("Rome", "Google Chrome") > score("rome", "google chrome")
+    assert score("Chro", "Chronicle") > score("Chro", "Mozilla Chronicle")
+}
+
+test "other scripts" {
+    assert tier("xyz", "東京タワー") == 0
+    assert tier("東京", "東京タワー") == 2
+}
+
+priv fn row(window: u64, app: u64, order: u64) -> Row {
+    Row { key: Key { id: model.WindowId { raw: window.to_u32() + 1 }, pid: app.to_i32() }, window: window, app: app, focus_order: order }
+}
+
+priv fn win(id: u32, title: str) -> model.Window {
+    model.Window { id: model.WindowId { raw: id }, pid: 0, title: title.clone() }
+}
+
+test "search keeps matches, app names first, then recency" {
+    let apps: Vec<model.App> = [model.App { pid: 0, name: "Terminal" }, model.App { pid: 1, name: "Notes" }]
+    let windows: Vec<model.Window> = [win(1, "notes.txt"), win(2, "zzz"), win(3, "Notes"), win(4, "bash")]
+    let shown = Shown { rows: [row(0, 0, 0), row(1, 1, 3), row(2, 0, 2), row(3, 0, 1)] }
+    let found = search(shown, windows.view_of(), apps.view_of(), "notes")
+    assert found.rows.len() == 3
+    // The app named Notes, then the window titled Notes, then the prefix match.
+    assert found.rows[0].window == 1
+    assert found.rows[1].window == 2
+    assert found.rows[2].window == 0
+    assert found.rows[0].app_spans == [Span { start: 0, end: 5 }]
+    assert found.rows[0].title_spans.len() == 0
+    let terms = search(shown, windows.view_of(), apps.view_of(), "term")
+    assert terms.rows.len() == 3
+    assert terms.rows[0].window == 0
+    assert terms.rows[1].window == 3
+    assert search(shown, windows.view_of(), apps.view_of(), "  ").rows.len() == 4
+    assert search(shown, windows.view_of(), apps.view_of(), "qqqq").rows.len() == 0
+}

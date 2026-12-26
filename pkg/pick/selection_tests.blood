@@ -1,0 +1,157 @@
+namespace pick
+
+priv fn key(id: u32) -> Key {
+    Key { id: model.WindowId { raw: id }, pid: id.to_i32() }
+}
+
+/// Rows with window ids `ids`, most recently focused first unless `orders` says otherwise.
+priv fn shown(ids: [u32]) -> Shown {
+    let out = Shown {}
+    for i in 0..ids.len() {
+        out.rows.push(Row { key: key(ids[i]), window: i, app: 0, focus_order: ids[i].to_u64() })
+    }
+    out
+}
+
+priv fn selected(s: Selection) -> u32 {
+    if s.key() is .Some(k) { k.id.raw } else { 0 }
+}
+
+test "opens on the second row" {
+    assert Selection.open(shown([])).index().is_none()
+    assert Selection.open(shown([1])).index() == .Some(0)
+    assert Selection.open(shown([1, 2, 3])).index() == .Some(1)
+}
+
+test "two minimized rows on top open on the first" {
+    let s = shown([1, 2, 3])
+    s.rows[0].minimized = true
+    s.rows[1].minimized = true
+    assert Selection.open(s).index() == .Some(0)
+}
+
+test "opens on the first row when the current window is not shown" {
+    let s = shown([2, 3])
+    s.current_drawn = false
+    assert Selection.open(s).index() == .Some(0)
+}
+
+test "name and space orders open on the most recent window" {
+    let s = shown([5, 2, 9])
+    s.pick_recent = true
+    assert Selection.open(s).index() == .Some(1)
+    s.rows[1].windowless = true
+    assert Selection.open(s).index() == .Some(0)
+}
+
+test "a window that appears after opening is stepped over" {
+    let s = Selection.open(shown([1, 2, 3]))
+    let after = shown([9, 1, 2, 3])
+    s.refresh(after)
+    assert selected(s) == 2
+}
+
+test "a window that replaced another is not stepped over" {
+    let s = Selection.open(shown([1, 2, 3]))
+    s.refresh(shown([9, 2, 3]))
+    assert selected(s) == 2
+}
+
+test "when everything is new the second row is still chosen" {
+    let s = Selection.open(shown([]))
+    s.refresh(shown([1, 2]))
+    assert selected(s) == 2
+}
+
+test "the default follows the rows until the user moves" {
+    let s = Selection.open(shown([1, 2, 3]))
+    s.refresh(shown([1, 3, 2]))
+    assert selected(s) == 3
+}
+
+test "cycling wraps, and stops at the ends on key repeat" {
+    let rows = shown([1, 2, 3])
+    let s = Selection.open(rows)
+    s.cycle(rows, 1, true)
+    assert selected(s) == 3
+    s.cycle(rows, 1, false)
+    assert selected(s) == 3
+    s.cycle(rows, 1, true)
+    assert selected(s) == 1
+    s.cycle(rows, -1, false)
+    assert selected(s) == 1
+    s.cycle(rows, -1, true)
+    assert selected(s) == 3
+}
+
+test "a chosen window is followed through insertions, removals and reorders" {
+    let rows = shown([1, 2, 3, 4])
+    let s = Selection.open(rows)
+    s.cycle(rows, 1, true)
+    for now in [shown([9, 1, 2, 3, 4]), shown([3, 4]), shown([4, 2, 1, 3]), shown([1, 2, 4, 5, 3])] {
+        s.refresh(now)
+        assert selected(s) == 3
+        assert now.rows[s.index() ?? 99].key == key(3)
+    }
+}
+
+test "a removed selection goes to the window now in its place" {
+    let rows = shown([1, 2, 3, 4])
+    let s = Selection.open(rows)
+    s.move_to(rows, 2)
+    s.refresh(shown([1, 2, 4]))
+    assert selected(s) == 4
+    s.refresh(shown([1]))
+    assert selected(s) == 1
+    s.refresh(shown([]))
+    assert s.index().is_none() && s.key().is_none()
+    s.refresh(shown([7, 8]))
+    assert selected(s) == 8
+}
+
+test "closing lands on the next window whichever of focus and removal comes first" {
+    let rows = shown([1, 2, 3])
+    for focus_first in [true, false] {
+        let s = Selection.open(rows)
+        s.move_to(rows, 0)
+        s.before_action(rows, [])
+        if focus_first { s.refresh(shown([2, 1, 3])) }
+        s.refresh(shown([2, 3]))
+        assert selected(s) == 2
+    }
+}
+
+test "closing a tab prefers the sibling that takes its place" {
+    let rows = shown([1, 2, 3])
+    let s = Selection.open(rows)
+    s.move_to(rows, 0)
+    s.before_action(rows, [key(8)])
+    s.refresh(shown([2, 3, 8]))
+    assert selected(s) == 8
+}
+
+test "closing the last row takes the one before, skipping others that left" {
+    let rows = shown([1, 2, 3, 4])
+    let s = Selection.open(rows)
+    s.move_to(rows, 3)
+    s.before_action(rows, [])
+    s.refresh(shown([1, 2]))
+    assert selected(s) == 2
+}
+
+test "typing selects the best match and clearing restores the default" {
+    let rows = shown([1, 2, 3])
+    let s = Selection.open(rows)
+    s.cycle(rows, 1, true)
+    s.searched(shown([3, 2]), "x")
+    assert s.index() == .Some(0) && selected(s) == 3
+    s.refresh(shown([2, 3]))
+    assert selected(s) == 2
+    s.cycle(shown([2, 3]), 1, true)
+    s.searched(shown([2, 3]), "x ")
+    assert selected(s) == 3
+    s.searched(shown([1, 2, 3]), "")
+    assert selected(s) == 2
+    s.searched(shown([]), "zzz")
+    assert s.index().is_none()
+}
