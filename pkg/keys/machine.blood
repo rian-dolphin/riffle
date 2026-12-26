@@ -132,11 +132,15 @@ priv fn Machine.end_session(mut m: Machine) {
 /// The switcher closed for a reason the machine didn't decide (a click, a focus change).
 pub fn Machine.close(mut m: Machine) { m.end_session() }
 
-/// A session opened with no keys held (CLI, menu bar): releasing keys never commits it. Does
-/// nothing for a slot that is not configured.
+/// A session opened with no keys held (CLI, menu bar): releasing keys never commits it. Asked again while
+/// it is open, it steps to the next window. Does nothing for a slot that is not configured.
 pub fn Machine.open_external(mut m: Machine, b: Bindings, shortcut: u64) -> Reaction {
     let r = Reaction {}
     if shortcut >= b.count && shortcut != GESTURE_SLOT { return r }
+    if m.open && m.slot == shortcut {
+        r.push(.Next { wrap: true })
+        return r
+    }
     let search = b.slots[shortcut].on_release == .Search
     m.end_session()
     m.open = true

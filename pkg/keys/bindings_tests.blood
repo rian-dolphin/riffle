@@ -35,3 +35,14 @@ test "a control that can't be read keeps its default, and an empty one is unboun
     let b = Bindings.from_prefs(p)
     assert b.cancel == Combo { key: .Some(53) } && b.close.is_empty()
 }
+
+test "chords are each shortcut's, forwards and backwards" {
+    let p = prefs.Prefs.new()
+    p.shortcuts[1].next = ""
+    let alt = Mods.of(ALT)
+    assert Bindings.from_prefs(p).chords() == [Chord { key: KEY_TAB, mods: alt }, Chord { key: KEY_TAB, mods: alt.or(Mods.of(SHIFT)) }]
+}
+
+test "modifiers survive the trip through event flags" {
+    for bits in 0..32u8 { assert Mods.from_event_flags(Mods.of(bits).event_flags()) == Mods.of(bits) }
+}

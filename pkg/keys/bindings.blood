@@ -87,3 +87,23 @@ pub fn Bindings.from_prefs(p: prefs.Prefs) -> Bindings {
         gesture: p.gesture,
     }
 }
+
+/// One press that opens a shortcut's list or steps through it.
+@derive(Copy, Eq, Show)
+pub struct Chord { pub key: u16, pub mods: Mods }
+
+/// Every chord that opens or steps, backwards too. Those with `fn` are left out: no hot key can have it.
+pub fn Bindings.chords(b: Bindings) -> Vec<Chord> {
+    let out: Vec<Chord> = []
+    for i in 0..b.count {
+        let s = b.slots[i]
+        let .Some(key) = s.next.key else { continue }
+        let mods = s.hold.or(s.next.mods)
+        if mods.has(Mods.of(FN)) { continue }
+        for m in [mods, mods.or(if reverse_mods(b) is .Some(back) { back } else { Mods {} })] {
+            let c = Chord { key, mods: m }
+            if !m.has(Mods.of(FN)) && !out.contains(c) { out.push(c) }
+        }
+    }
+    out
+}

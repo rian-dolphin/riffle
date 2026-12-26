@@ -368,6 +368,17 @@ test "a session opened without keys is driven bare and never commits on release"
     assert r.took() == [NEXT, .Commit]
 }
 
+test "opening the same list from outside again steps through it" {
+    let r = Rig.new()
+    let first = r.m.open_external(r.b, 0)
+    let _ = r.apply(first)
+    let again = r.m.open_external(r.b, 0)
+    let _ = r.apply(again)
+    let other = r.m.open_external(r.b, 1)
+    let _ = r.apply(other)
+    assert r.took() == [opened(0), NEXT, opened(1)]
+}
+
 test "a held key keeps its first decision" {
     let r = Rig.new()
     // W went down before the switcher opened: the app has it, so the app gets its release.

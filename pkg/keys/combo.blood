@@ -34,6 +34,15 @@ pub fn Mods.from_event_flags(flags: u64) -> Mods {
     Mods { bits }
 }
 
+/// The other way round.
+pub fn Mods.event_flags(m: Mods) -> u64 {
+    let flags: u64 = 0
+    for (bit, flag) in [(CTRL, 0x40000u64), (ALT, 0x80000), (SHIFT, 0x20000), (CMD, 0x100000), (FN, 0x800000)] {
+        if m.bits & bit != 0 { flags |= flag }
+    }
+    flags
+}
+
 priv struct ModName { bit: u8, name: str, symbol: str }
 
 priv fn mod_name(i: u64) -> ModName {
