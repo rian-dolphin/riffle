@@ -284,7 +284,7 @@ priv fn Desk.search(mut d: Desk, pid: i32, ids: [model.WindowId], extra: u64) ->
         found.push(id)
     }
     if rest is .Some(at) {
-        d.search_from.insert(pid, if at > high + SEARCH_BEYOND { 0 } else { at })
+        d.search_from.insert(pid, if at > high && at - high > SEARCH_BEYOND { 0 } else { at })
     } else { let _ = d.search_from.remove(pid) }
     found
 }
