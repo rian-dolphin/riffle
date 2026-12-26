@@ -207,6 +207,7 @@ pub shareable extern service Kit {
     @objc("initWithString:attributes:") priv fn init_attributed(s: Obj, text: Obj, attributes: Obj) -> Obj
     @objc("setLineBreakMode:") priv fn set_line_break(p: Obj, mode: u64)
     @objc("addAttribute:value:range:") priv fn add_attribute(s: Obj, name: Obj, value: Obj, move r: Range)
+    @objc("sizeWithAttributes:") priv fn text_size(s: Obj, attributes: Obj) -> Size
     @objc("size") priv fn size(o: Obj) -> Size
     @objc("systemFontOfSize:weight:") priv fn system_font(c: Obj, size: f64, weight: f64) -> Obj
     @objc("controlAccentColor") priv fn accent(c: Obj) -> Obj

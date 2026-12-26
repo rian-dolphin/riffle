@@ -1,6 +1,6 @@
 /// `panel.demo.main`: shows the switcher with made-up windows, saves a picture of it, and exits.
 ///
-///     demo STYLE THEME TILES OUT.png [search|type|rtl|contrast|hover|mouse|drop|preview|permissions|menu|quick|bench]...
+///     demo STYLE THEME TILES OUT.png [small|large|search|type|rtl|contrast|hover|mouse|drop|preview|permissions|menu|quick|bench [long|fresh]]...
 ///
 /// Never activates: the app in front stays in front.
 namespace panel
@@ -89,7 +89,7 @@ priv fn app_icon(path: str) -> Obj needs { Kit, Draw } {
     Kit.retain(Draw.as_image(i, .None, .None, .None))
 }
 
-priv fn demo_tiles(n: u64, look: Look, max_w: f64) -> (Vec<Tile>, f64, f64) needs { Kit, Draw } {
+priv fn demo_tiles(n: u64, look: Look) -> Vec<(Tile, layout.Content)> needs { Native, Draw } {
     let apps: [(str, str, str); 8] = [
         ("Chess", "Game 1 | Louis - Computer (White to Move)", "/System/Applications/Chess.app"),
         ("Safari", "When is the best time to visit Japan?", "/Applications/Safari.app"),
@@ -102,61 +102,47 @@ priv fn demo_tiles(n: u64, look: Look, max_w: f64) -> (Vec<Tile>, f64, f64) need
     ]
     let icons = [app_icon(a.2).raw for a in apps]
     let thumbs = [fake_window(if i % 3 == 2 { 420 } else { 640 }, 400, i).raw for i in 0..apps.len()]
-    let out: Vec<Tile> = []
-    let x: f64 = 0.0
-    let y: f64 = 0.0
-    let widest: f64 = 0.0
-    let head = max(look.icon, line_height(look.font))
-    let thumb_h: f64 = 150.0
-    let tile_h = match look.style {
-        .Thumbnails => look.inset * 2.0 + head + look.gap + thumb_h
-        .AppIcons => look.inset * 2.0 + look.icon + look.gap * 2.0 + line_height(look.font)
-        .Titles => look.inset * 2.0 + head
-    }
+    let out: Vec<(Tile, layout.Content)> = []
     for i in 0..n {
         let k = i % apps.len()
-        let thumb_w = if k % 3 == 2 { thumb_h * 1.05 } else { thumb_h * 1.6 }
-        let w = match look.style {
-            .Thumbnails => thumb_w + look.inset * 2.0
-            .AppIcons => look.icon + look.inset * 2.0
-            .Titles => 560.0
-        }
-        if x > 0.0 && (x + w > max_w || look.style is .Titles) {
-            x = 0.0
-            y += tile_h + 1.0
-        }
-        out.push(Tile {
+        let t = Tile {
             id: model.WindowId { raw: (i + 1).to_u32() },
-            rect: model.Rect { x, y, w, h: tile_h },
             title: apps[k].1.clone(),
             app: apps[k].0.clone(),
             icon: Image.from_raw(icons[k]),
             thumb: if k == 5 || k == 6 { .None } else { Image.from_raw(thumbs[k]) },
-            thumb_w,
-            thumb_h,
             badge: if k == 3 { "12" } else if k == 6 { "3" } else { "" },
             minimized: k == 2,
             hidden: k == 4,
             fullscreen: k == 7,
             windowless: k == 5,
             space: if k == 2 || k == 3 { .Number(k) } else if k == 7 { .All } else { .None },
-        })
-        x += w + 1.0
-        widest = max(widest, x)
+        }
+        let about = layout.Content {
+            width: if k == 5 { 128.0 } else if k % 3 == 2 { 840.0 } else { 1280.0 },
+            height: if k == 5 { 128.0 } else { 800.0 },
+            is_icon: k == 5,
+            title_width: title_width(t.title, look.style, look.sizes),
+            status_count: t.status_count(),
+        }
+        out.push((t, about))
     }
-    if look.right_to_left {
-        for t in mut out { t.rect.x = widest - 1.0 - t.rect.x - t.rect.w }
-    }
-    (out, widest - 1.0, y + tile_h)
+    out
 }
 
-priv fn demo_look(style: str, theme_name: str, rtl: bool) -> Look {
-    let theme: prefs.Theme = if theme_name == "dark" { .Dark } else if theme_name == "light" { .Light } else { .System }
-    match style {
-        "icons" => Look { style: .AppIcons, theme, right_to_left: rtl, icon: 110.0, inset: 6.0, corner: 55.0, cell_corner: 35.0 }
-        "titles" => Look { style: .Titles, theme, right_to_left: rtl, icon: 24.0, inset: 7.0, corner: 23.0, cell_corner: 10.0 }
-        _ => Look { theme, right_to_left: rtl }
+priv fn demo_look(style_name: str, theme_name: str, size: prefs.Size) -> Look {
+    let style: prefs.Style = if style_name == "icons" { .AppIcons } else if style_name == "titles" { .Titles } else { .Thumbnails }
+    Look {
+        style,
+        theme: if theme_name == "dark" { .Dark } else if theme_name == "light" { .Light } else { .System },
+        sizes: layout.sizes(style, size, layout.Display { screen: demo_screen(), physical_width_mm: 345.0, liquid_glass: true }),
     }
+}
+
+/// A pretend screen in the corner of the first one.
+priv fn demo_screen() -> model.Screen {
+    let r = model.Rect { x: 40.0, y: 60.0, w: 1300.0, h: 780.0 }
+    model.Screen { uuid: "", frame: r, visible: r }
 }
 
 /// Saves our own windows as they look on screen, front to back.
@@ -181,11 +167,11 @@ priv fn spend(mut a: App, seconds: f64) needs { Native, std.sys.Stdio } {
 }
 
 priv fn demo_mouse(mut a: App, kind: u64, x: f64, y: f64) needs { Kit } {
-    let e = Kit.mouse_event(class(c"NSEvent"), kind, Point { x, y: a.scene.frame.h - y }, 0, 0.0, Kit.window_number(a.window), .None, 0, 1, 1.0)
+    let e = Kit.mouse_event(class(c"NSEvent"), kind, Point { x, y: a.scene.grid.panel.h - y }, 0, 0.0, Kit.window_number(a.window), .None, 0, 1, 1.0)
     Kit.post_event(a.app, e, false)
 }
 
-/// A stand-in for `NSDraggingInfo`: a file dropped 60 points into the panel.
+/// A stand-in for `NSDraggingInfo`: a file dropped on the first tile.
 priv fn drag_class() -> Obj needs { Kit, Draw } {
     let c = Kit.allocate_class(class(c"NSObject"), c"AltTabDemoDrag", 0)
     let _ = Kit.add_method(c, Kit.selector(c"draggingPasteboard"), Draw.pasteboard_imp(), c"@@:")
@@ -195,7 +181,7 @@ priv fn drag_class() -> Obj needs { Kit, Draw } {
 }
 
 @c_fn("panel_demo_location")
-priv fn demo_location(this: Obj, cmd: objc.ObjcSel) -> Point { Point { x: 60.0, y: 200.0 } }
+priv fn demo_location(this: Obj, cmd: objc.ObjcSel) -> Point { Point { x: 60.0, y: 100.0 } }
 
 @c_fn("panel_demo_pasteboard")
 priv fn demo_pasteboard(this: Obj, cmd: objc.ObjcSel, arg: Option<Obj>) -> i64 {
@@ -215,8 +201,8 @@ priv fn real_mouse(mut a: App) needs { Native, Draw, std.sys.Stdio } {
     let m = Kit.mouse_location(class(c"NSEvent"))
     let screen = to_appkit(model.Rect {}).y
     let next = a.scene.clone()
-    next.frame.x = m.x - 100.0
-    next.frame.y = screen - m.y - 100.0
+    next.grid.panel.x = m.x - 100.0
+    next.grid.panel.y = screen - m.y - 100.0
     a.show(move next)
     spend(mut a, 0.1)
     let x = m.x
@@ -240,7 +226,7 @@ priv fn resident_kb() -> u64 needs { Draw } {
 }
 
 priv fn demo_run(args: Vec<str>) needs { Native, Draw, std.sys.Stdio } {
-    let look = demo_look(args.get(0) ?? "thumbnails", args.get(1) ?? "dark", args.contains("rtl"))
+    let look = demo_look(args.get(0) ?? "thumbnails", args.get(1) ?? "dark", if args.contains("small") { .Small } else if args.contains("large") { .Large } else { .Medium })
     look.high_contrast = args.contains("contrast")
     let n = std.num.parse_u64(args.get(2) ?? "5") ?? 5
     let out = args.get(3) ?? "demo.png"
@@ -249,35 +235,36 @@ priv fn demo_run(args: Vec<str>) needs { Native, Draw, std.sys.Stdio } {
     let a = App.open(look)
     std.sys.Stdio.eprintln("open ${ms(std.perf.now_ns() - started)}")
     let searching = args.contains("search")
-    let pad: f64 = if look.style is .Thumbnails { 28.0 } else { 18.0 }
-    let bar = if searching { 46.0 } else { 0.0 }
-    let (tiles, w, h) = demo_tiles(n, look, 1180.0)
-    if searching {
-        for t in mut tiles {
+    let tiles: Vec<Tile> = []
+    let contents: Vec<layout.Content> = []
+    for pair in move demo_tiles(n, look) {
+        let (t, about) = pair
+        if searching {
             if t.title.contains("es") {
                 let at = t.title.find("es") ?? 0
                 t.matches = [Span { at, end: at + 2 }]
             }
             t.app_match = t.app == "Chess"
         }
+        contents.push(about)
+        tiles.push(move t)
     }
-    let view_h = min(h, 560.0)
     let scene = Scene {
-        frame: model.Rect { x: 160.0, y: 140.0, w: w + pad * 2.0, h: view_h + pad * 2.0 + bar },
-        viewport: model.Rect { x: pad, y: pad + bar, w, h: view_h },
-        grid_h: h,
+        grid: layout.grid(contents, look.style, look.sizes, measure(look.style, look.sizes, searching), demo_screen(), args.contains("rtl")),
         tiles,
-        look,
+        look: look.clone(),
         selected: if n > 0 { .Some(1) } else { .None },
-        search: if searching { .Some(SearchBox { rect: model.Rect { x: pad + w / 2.0 - 160.0, y: 22.0, w: 320.0, h: 36.0 }, text: "es", editing: false }) } else { .None },
+        search: if searching { .Some(SearchBox { text: "es", editing: false }) } else { .None },
     }
+    let panel = scene.grid.panel
+    let seen = viewport(scene)
 
     // Something of our own to blur: the picture must not show the user's windows.
     let behind = floating_window(c"NSPanel")
     Kit.set_level(behind, LEVEL - 2)
     Kit.set_ignores_mouse(behind, true)
     Kit.set_has_shadow(behind, false)
-    let around = to_appkit(model.Rect { x: 110.0, y: 90.0, w: scene.frame.w + 100.0, h: scene.frame.h + 100.0 })
+    let around = to_appkit(model.Rect { x: panel.x - 50.0, y: panel.y - 50.0, w: panel.w + 100.0, h: panel.h + 100.0 })
     Kit.set_window_frame(behind, around, false)
     let wall = Kit.init_view(Kit.alloc(class(c"NSView")), around)
     Kit.set_wants_layer(wall, true)
@@ -295,6 +282,9 @@ priv fn demo_run(args: Vec<str>) needs { Native, Draw, std.sys.Stdio } {
         let pause = if args.contains("long") { 0.001 } else { 0.02 }
         for round in 0..rounds {
             let next = scene.clone()
+            if args.contains("fresh") {
+                for t in mut next.tiles { t.title = "$round ${t.title}" }
+            }
             let t0 = std.perf.now_ns()
             a.show(move next)
             let t1 = std.perf.now_ns()
@@ -321,23 +311,26 @@ priv fn demo_run(args: Vec<str>) needs { Native, Draw, std.sys.Stdio } {
         a.hide(false)
         spend(mut a, 0.2)
         a.show(scene.clone())
-        save([a.window, behind], Box4 { x: 110.0, y: 90.0, w: around.w, h: around.h }, out)
+        save([a.window, behind], Box4 { x: panel.x - 50.0, y: panel.y - 50.0, w: around.w, h: around.h }, out)
         return
     }
     if args.contains("menu") { a.set_menu_icon(.Some(.Filled)) }
     if args.contains("permissions") { a.show_permissions(Granted { accessibility: false, screen_recording: args.contains("granted") }) }
     if args.contains("preview") {
         let i = fake_window(900, 560, 1)
-        a.show_preview(Image { raw: i.raw }, model.Rect { x: 130.0, y: 110.0, w: 900.0, h: 560.0 }, true)
+        a.show_preview(Image { raw: i.raw }, model.Rect { x: panel.x - 30.0, y: panel.y - 30.0, w: 900.0, h: 560.0 }, true)
     }
     spend(mut a, 0.3)
     if args.contains("hover") {
         a.rest = .None
-        demo_mouse(mut a, MOVED, pad + 60.0, pad + bar + 80.0)
+        let r = scene.grid.tiles[0]
+        // The first of the buttons.
+        let b = layout.Point { x: seen.x + r.frame.x + r.thumbnail.x + 11.0, y: seen.y + r.frame.y + r.thumbnail.y + 10.0 }
+        demo_mouse(mut a, MOVED, seen.x + 80.0, seen.y + 80.0)
         spend(mut a, 0.1)
-        demo_mouse(mut a, MOVED, pad + 12.0 + 12.0, pad + bar + 12.0 + 26.0 + 5.0 + 10.0)
-        for k in [LEFT_DOWN, LEFT_UP] { demo_mouse(mut a, k, pad + 24.0, pad + bar + 53.0) }
-        for k in [LEFT_DOWN, LEFT_UP] { demo_mouse(mut a, k, pad + 60.0, pad + bar + 150.0) }
+        demo_mouse(mut a, MOVED, b.x, b.y)
+        for k in [LEFT_DOWN, LEFT_UP] { demo_mouse(mut a, k, b.x, b.y) }
+        for k in [LEFT_DOWN, LEFT_UP] { demo_mouse(mut a, k, seen.x + 80.0, seen.y + 120.0) }
     }
     if args.contains("type") {
         // The keyboard stays with the user's app: the keys go to the field without the panel being key.
@@ -375,7 +368,7 @@ priv fn demo_run(args: Vec<str>) needs { Native, Draw, std.sys.Stdio } {
     if Kit.value_for(a.canvas, ns("accessibilityChildren")) is .Some(all) {
         if Kit.value_for(all, ns("accessibilityLabel")) is .Some(labels) { std.sys.Stdio.eprintln(text_of(Kit.join(labels, ns(" | ")))) }
     }
-    save(shots, Box4 { x: 110.0, y: 90.0, w: around.w, h: around.h }, out)
+    save(shots, Box4 { x: panel.x - 50.0, y: panel.y - 50.0, w: around.w, h: around.h }, out)
     std.sys.Stdio.eprintln("active ${Kit.is_active(a.app)}, key ${Kit.is_key(a.window)}, visible ${Kit.is_visible(a.window)}")
     spend(mut a, 1.0)
     a.hide(true)

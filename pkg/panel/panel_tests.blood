@@ -1,50 +1,35 @@
 namespace panel
 
-priv fn tile(x: f64, y: f64) -> Tile {
-    Tile { id: model.WindowId { raw: 1 }, rect: model.Rect { x, y, w: 200.0, h: 180.0 }, title: "Inbox", app: "Mail", thumb_w: 160.0, thumb_h: 100.0 }
-}
+priv fn tile() -> Tile { Tile { id: model.WindowId { raw: 1 }, title: "Inbox", app: "Mail" } }
 
-priv fn scene(move tiles: Vec<Tile>, look: Look) -> Scene {
-    Scene {
-        frame: model.Rect { w: 440.0, h: 240.0 },
-        viewport: model.Rect { x: 20.0, y: 20.0, w: 401.0, h: 200.0 },
-        grid_h: 361.0,
-        tiles,
-        look,
+priv fn placed(x: f64, y: f64) -> layout.Tile {
+    layout.Tile {
+        frame: model.Rect { x, y, w: 200.0, h: 180.0 },
+        icon: model.Rect { x: 12.0, y: 12.0, w: 26.0, h: 26.0 },
+        thumbnail: model.Rect { x: 20.0, y: 43.0, w: 160.0, h: 100.0 },
     }
 }
 
-test "a tile splits into icon, title, status icons and a centred thumbnail" {
-    let t = tile(0.0, 0.0)
-    t.minimized = true
-    let p = parts(t, Look {})
-    assert p.icon == model.Rect { x: 12.0, y: 12.0, w: 26.0, h: 26.0 }
-    assert p.status == model.Rect { x: 170.0, y: 12.0, w: 18.0, h: 26.0 }
-    assert p.title.x == 43.0 && p.title.x + p.title.w == p.status.x
-    assert p.thumb.x == 20.0 && p.thumb.w == 160.0
+/// A 440 x 240 panel with 20 points around a 401 x 200 viewport on a 361 high grid.
+priv fn scene(at: [layout.Tile]) -> Scene {
+    Scene {
+        grid: layout.Grid {
+            tiles: [t.clone() for t in at],
+            content: layout.Size { w: 401.0, h: 361.0 },
+            viewport: layout.Size { w: 401.0, h: 200.0 },
+            panel: model.Rect { w: 441.0, h: 240.0 },
+        },
+        tiles: [tile() for _ in at],
+        look: look(.Thumbnails),
+    }
 }
 
-test "right to left mirrors the header" {
-    let t = tile(0.0, 0.0)
-    t.hidden = true
-    let ltr = parts(t, Look {})
-    let rtl = parts(t, Look { right_to_left: true })
-    assert rtl.icon.x == 200.0 - ltr.icon.x - ltr.icon.w
-    assert rtl.title.x == 200.0 - ltr.title.x - ltr.title.w
-    assert rtl.status.x == 200.0 - ltr.status.x - ltr.status.w
-}
-
-test "the title under an app icon stays inside the viewport" {
-    let first = model.Rect { w: 100.0, h: 100.0 }
-    let last = model.Rect { x: 300.0, w: 100.0, h: 100.0 }
-    assert icon_title(first, 60.0, 400.0) == (20.0, 60.0)
-    assert icon_title(first, 180.0, 400.0) == (0.0, 180.0)
-    assert icon_title(last, 180.0, 400.0) == (-80.0, 180.0)
-    assert icon_title(last, 900.0, 400.0) == (-300.0, 400.0)
+priv fn look(style: prefs.Style) -> Look {
+    Look { style, sizes: layout.Sizes { window_padding: 20.0, edge_inset: 12.0 } }
 }
 
 test "the mouse hits tiles through the scroll offset, and only inside the viewport" {
-    let s = scene([tile(0.0, 0.0), tile(201.0, 0.0), tile(0.0, 181.0)], Look {})
+    let s = scene([placed(0.0, 0.0), placed(201.0, 0.0), placed(0.0, 181.0)])
     assert tile_at(s, 0.0, .None, 10.0, 100.0) == .Nothing
     assert tile_at(s, 0.0, .None, 30.0, 100.0) == .Tile(0)
     assert tile_at(s, 0.0, .None, 220.5, 100.0) == .Tile(0)
@@ -53,9 +38,17 @@ test "the mouse hits tiles through the scroll offset, and only inside the viewpo
     assert tile_at(s, 161.0, .None, 230.0, 100.0) == .Nothing
 }
 
+test "the search field takes room above the tiles" {
+    let s = scene([placed(0.0, 0.0)])
+    assert viewport(s).y == 20.0
+    s.search = .Some(SearchBox {})
+    assert viewport(s).y == 66.0
+    assert search_rect(s) == model.Rect { x: 61.0, y: 20.0, w: 320.0, h: 36.0 }
+}
+
 test "buttons are there only on the hovered tile" {
-    let s = scene([tile(0.0, 0.0), tile(201.0, 0.0)], Look {})
-    let b = buttons(s.tiles[0], s.look)
+    let s = scene([placed(0.0, 0.0), placed(201.0, 0.0)])
+    let b = buttons(s.tiles[0], s.grid.tiles[0], s.look)
     assert b.len() == 4 && b[0].0 == .QuitApp
     let x = 20.0 + b[1].1.x + 4.0
     let y = 20.0 + b[1].1.y + 4.0
@@ -64,34 +57,43 @@ test "buttons are there only on the hovered tile" {
 }
 
 test "a narrow thumbnail wraps its buttons, and a windowless app can only quit" {
-    let t = tile(0.0, 0.0)
-    t.thumb_w = 45.0
-    let b = buttons(t, Look {})
+    let t = tile()
+    let at = placed(0.0, 0.0)
+    at.thumbnail.w = 45.0
+    let b = buttons(t, at, look(.Thumbnails))
     assert b[1].1.y == b[0].1.y && b[2].1.y > b[0].1.y && b[2].1.x == b[0].1.x
     t.windowless = true
-    assert buttons(t, Look {}).len() == 1
-    assert buttons(t, Look { style: .Titles }).len() == 0
+    assert buttons(t, at, look(.Thumbnails)).len() == 1
+    assert buttons(t, at, look(.Titles)).len() == 0
 }
 
-test "scrolling reveals a tile with the least movement and stops at the ends" {
-    let s = scene([tile(0.0, 0.0), tile(0.0, 181.0)], Look {})
-    assert scroll_limit(s) == 161.0
-    assert scroll_to(s, 0.0, 0) == 0.0
-    assert scroll_to(s, 0.0, 1) == 161.0
-    assert scroll_to(s, 161.0, 0) == 0.0
+test "an app icon's outline leaves out its title" {
+    assert outline_rect(placed(5.0, 0.0), look(.AppIcons)) == model.Rect { x: 5.0, w: 200.0, h: 50.0 }
+    assert outline_rect(placed(5.0, 0.0), look(.Titles)) == placed(5.0, 0.0).frame
+}
+
+test "status icons go from the edge inwards" {
+    let t = tile()
+    assert t.status_count() == 0
+    t.minimized = true
+    t.hidden = true
+    t.space = .Number(3)
+    assert status_symbols(t) == ["3.circle", "circle.slash", "minus.circle"]
+    t.space = .Number(51)
+    assert status_symbols(t)[0] == "star.circle" && t.status_count() == 3
 }
 
 test "the scroll bar runs the length of the viewport" {
-    let s = scene([tile(0.0, 0.0)], Look {})
+    let s = scene([placed(0.0, 0.0)])
     let top = scroll_bar(s, 0.0) ?? model.Rect {}
     let end = scroll_bar(s, scroll_limit(s)) ?? model.Rect {}
     assert top.y == 20.0 && end.y + end.h == 220.0 && top.h == end.h
-    s.grid_h = 200.0
+    s.grid.content.h = 200.0
     assert scroll_bar(s, 0.0) is .None
 }
 
 test "a tile is spoken with its app and state" {
-    let t = tile(0.0, 0.0)
+    let t = tile()
     assert spoken(t) == "Inbox, Mail"
     t.minimized = true
     t.space = .Number(2)

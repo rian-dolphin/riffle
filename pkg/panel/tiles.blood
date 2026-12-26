@@ -15,7 +15,6 @@ priv struct Cell {
     status: Vec<Obj>
     /// What `title` holds: text, style and matches. Setting a text layer redraws it.
     title_key: str = ""
-    title_w: f64 = 0.0
     badge_key: str = ""
     /// Shown in the grid now.
     used: bool = false
@@ -32,6 +31,8 @@ priv struct Paint {
 }
 
 priv fn font(size: f64, weight: f64) -> Obj needs { Kit } { Kit.system_font(class(c"NSFont"), size, weight) }
+
+priv fn title_font(style: prefs.Style, size: f64) -> Obj needs { Kit } { font(size, if style is .AppIcons { 0.3 } else { 0.23 }) }
 
 priv fn is_dark(theme: prefs.Theme) -> bool needs { Kit } {
     match theme {
@@ -51,7 +52,7 @@ priv fn paint_for(look: Look) -> Paint needs { Kit } {
         contrast,
         text: rgba(base, base, base, alpha),
         accent: Kit.accent(class(c"NSColor")),
-        title_font: font(look.font, if look.style is .AppIcons { 0.3 } else { 0.23 }),
+        title_font: title_font(look.style, look.sizes.font),
     }
 }
 
@@ -164,14 +165,14 @@ priv fn truncation_name(t: prefs.TitleTruncation) -> str {
     }
 }
 
-priv fn fill_thumb(c: Cell, t: Tile, look: Look, image: Option<Image>) needs { Kit } {
+priv fn fill_thumb(c: Cell, t: Tile, at: layout.Tile, look: Look) needs { Kit } {
     if !(look.style is .Thumbnails) {
         Kit.set_contents(c.thumb, .None)
         Kit.set_hidden(c.thumb, true)
         return
     }
-    let area = parts(t, look).thumb
-    match image {
+    let area = at.thumbnail
+    match t.thumb {
         .Some(i) => {
             Kit.set_contents(c.thumb, .Some(Obj { raw: i.raw }))
             Kit.set_frame(c.thumb, box4(area))
@@ -212,38 +213,24 @@ priv fn fill_badge(mut c: Cell, t: Tile, icon: model.Rect, scale: f64) needs { K
     Kit.set_frame(c.badge_text, Box4 { x: 0.0, y: (h - line) / 2.0, w, h: line })
 }
 
-priv fn fill_status(c: Cell, mut symbols: Symbols, t: Tile, look: Look, area: model.Rect, p: Paint, scale: f64) needs { Kit } {
-    let names: Vec<str> = []
-    if !(look.style is .AppIcons) {
-        // From the title outwards; the Space stays at the edge.
-        if t.minimized { names.push("minus.circle") }
-        if t.fullscreen { names.push("plus.circle") }
-        if t.hidden { names.push("circle.slash") }
-        match t.space {
-            .Number(n) => names.push(if n <= 50 { "$n.circle" } else { "star.circle" })
-            .All => names.push("star.circle")
-            .None => {}
-        }
-    }
-    let slot = status_slot(look)
+priv fn fill_status(c: Cell, mut symbols: Symbols, t: Tile, at: layout.Tile, look: Look, p: Paint, scale: f64) needs { Kit } {
+    let names = status_symbols(t)
     for i in 0..c.status.len() {
-        if i >= names.len() {
+        if i >= names.len() || i >= at.status.len() {
             Kit.set_hidden(c.status[i], true)
             continue
         }
-        let at = if look.right_to_left { names.len() - 1 - i } else { i }
-        let x = area.x + slot * (at.to_f64() + 0.5)
-        symbols.center(c.status[i], names[i], look.font, 0.0, p.text, "text${p.dark}${p.contrast}", scale, x, area.y + area.h / 2.0)
+        let r = at.status[i]
+        symbols.center(c.status[i], names[i], look.sizes.font, 0.0, p.text, "text${p.dark}${p.contrast}", scale, r.x + r.w / 2.0, r.y + r.h / 2.0)
     }
 }
 
-/// Shows `t`. Must run inside `without_animation`.
-priv fn fill_cell(mut c: Cell, mut symbols: Symbols, t: Tile, look: Look, p: Paint, scale: f64) needs { Kit } {
-    let at = parts(t, look)
-    Kit.set_frame(c.body, box4(t.rect))
+/// Shows `t` at `at`. Must run inside `without_animation`.
+priv fn fill_cell(mut c: Cell, mut symbols: Symbols, t: Tile, at: layout.Tile, rtl: bool, look: Look, p: Paint, scale: f64) needs { Kit } {
+    Kit.set_frame(c.body, box4(at.frame))
     Kit.set_hidden(c.body, false)
     c.used = true
-    fill_thumb(c, t, look, t.thumb)
+    fill_thumb(c, t, at, look)
     Kit.set_frame(c.icon, box4(at.icon))
     Kit.set_contents(c.icon, match t.icon { .Some(i) => .Some(Obj { raw: i.raw }), .None => .None })
 
@@ -256,33 +243,33 @@ priv fn fill_cell(mut c: Cell, mut symbols: Symbols, t: Tile, look: Look, p: Pai
     }
 
     let icons = look.style is .AppIcons
-    let key = "${t.title}\n${t.matches}${look.font}$icons${p.dark}${p.contrast}$scale${truncation_name(look.truncation)}${look.right_to_left}"
+    let key = "${t.title}\n${t.matches}${look.sizes.font}$icons${p.dark}${p.contrast}$scale${truncation_name(look.truncation)}$rtl"
     if c.title_key != key {
         let s = title_text(t, p, look)
         Kit.set_scale(c.title, scale)
         Kit.set_font(c.title, p.title_font)
-        Kit.set_font_size(c.title, look.font)
+        Kit.set_font_size(c.title, look.sizes.font)
         Kit.set_foreground(c.title, cg(p.text))
         Kit.set_string(c.title, if t.matches.len() == 0 { ns(t.title) } else { s })
         Kit.set_truncation(c.title, ns(truncation_name(look.truncation)))
-        Kit.set_alignment(c.title, ns(if icons { "center" } else if look.right_to_left { "right" } else { "left" }))
-        // CATextLayer truncates text that fits exactly, hence the slack.
-        c.title_w = if icons { Kit.size(s).w.ceil() + 4.0 } else { 0.0 }
+        Kit.set_alignment(c.title, ns(if icons { "center" } else if rtl { "right" } else { "left" }))
         c.title_key = key
     }
-    Kit.set_frame(c.title, box4(at.title))
-    // Under an app icon only the selected or hovered tile's title shows: `App.outline` does it.
+    // Text starts a little inside its box, like AppKit's labels.
+    let air = if icons { 0.0 } else { 3.0 }
+    Kit.set_frame(c.title, Box4 { x: at.title.x + air, y: at.title.y, w: max(0.0, at.title.w - air * 2.0), h: at.title.h })
+    // Under an app icon only the selected or hovered tile's title shows: `outline` shows it.
     Kit.set_hidden(c.title, icons)
 
     Kit.set_hidden(c.dash, !t.windowless)
     if t.windowless {
-        let over = if look.style is .Thumbnails { at.thumb } else { at.icon }
+        let over = if look.style is .Thumbnails { at.thumbnail } else { at.icon }
         let (w, h): (f64, f64) = if look.style is .Titles { (7.0, 3.0) } else { (10.0, 5.0) }
         Kit.set_frame(c.dash, Box4 { x: whole(over.x + (over.w - w) / 2.0), y: whole(over.y + over.h - h + (if h > 3.0 { 10.0 } else { 5.0 })), w, h })
         Kit.set_background(c.dash, .Some(cg_alpha(p.text, 0.5)))
     }
     fill_badge(mut c, t, at.icon, scale)
-    fill_status(c, mut symbols, t, look, at.status, p, scale)
+    fill_status(c, mut symbols, t, at, look, p, scale)
 }
 
 /// Hides the tile and lets go of its images: a thumbnail is megabytes.
@@ -319,4 +306,23 @@ priv fn fill_button(b: Button, mut symbols: Symbols, action: model.WindowAction,
     Kit.set_border_color(b.disk, cg(rgba(r * 0.75, g * 0.75, bl * 0.75, 1.0)))
     symbols.center(b.symbol, name, 8.0, 0.4, rgba(r * 0.35, g * 0.3, bl * 0.35, 1.0), key, scale, BUTTON / 2.0, BUTTON / 2.0)
     Kit.set_hidden(b.disk, false)
+}
+
+/// What `layout.grid` needs to know about the fonts of a style and size. `searching` leaves room for the
+/// search field.
+pub fn measure(style: prefs.Style, sizes: layout.Sizes, searching: bool) -> layout.Metrics needs { Native } {
+    layout.Metrics {
+        label_height: line_height(sizes.font),
+        readable_width: title_width("abcdefghijklmnopqrstuvwxyz-abcdefghijklmnopqrstuvwxyz-abcdefghijklmnopqrstuvwxyzlmnopqrstuvw", style, sizes),
+        status_cell: layout.Size { w: whole(sizes.font * 1.3), h: line_height(sizes.font) },
+        search_height: if searching { SEARCH_ROOM } else { 0.0 },
+    }
+}
+
+/// How wide `title` is when nothing cuts it.
+pub fn title_width(title: str, style: prefs.Style, sizes: layout.Sizes) -> f64 needs { Native } {
+    objc.with_autorelease_pool() {
+        // CATextLayer cuts text that fits exactly, hence the slack.
+        Kit.text_size(ns(title), text_attributes(title_font(style, sizes.font), Kit.label_color(class(c"NSColor")))).w.ceil() + 4.0
+    }
 }

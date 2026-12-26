@@ -9,6 +9,7 @@ Package {
     deps: [
         Dep { name: "model" }
         Dep { name: "prefs" }
+        Dep { name: "layout" }
         Dep { name: "objc", source: .Blood, allow_ffi: true }
     ]
     ffi: Ffi {
