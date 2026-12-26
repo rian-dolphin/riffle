@@ -1,0 +1,963 @@
+/// The running switcher. One loop on the main thread owns all state; the event tap, the workers and the
+/// command socket have threads of their own and only send it things.
+namespace alttab
+
+/// Everything the main thread touches.
+priv bundle World = { mac.Sys, panel.Native }
+
+priv linear struct Daemon {
+    hub: mac.Hub
+    app: panel.App
+    board: Shared<Mutex<Board>>
+    tap: Option<Tapping>
+    command_tab: Option<mac.CommandTab>
+    settings_child: Option<std.sys.IoChild>
+    paths: Paths
+    file: ConfigFile
+    prefs: prefs.Prefs
+    bindings: keys.Bindings
+    lang: l10n.Lang
+    trace: bool
+
+    state: track.State
+    later: Later = Later {}
+    /// Actions that have to wait for an animation, by when they are due in ms.
+    soon: Vec<Soon> = []
+    screens: Vec<model.Screen>
+    spaces: Vec<model.Space> = []
+    images: Images = Images {}
+    session: Option<Session> = .None
+    /// `state` changed since the last `refresh`.
+    dirty: bool = true
+    named: Vec<model.WindowId> = []
+    watched: Set<i32> = Set.new()
+    own_exe: str
+    settings_pid: i32 = 0
+    /// The window in front, to keep a picture of it when it's left.
+    front: Option<model.WindowId> = .None
+    /// The preview on its way or on screen.
+    preview: Option<model.WindowId> = .None
+    can_control: bool
+    can_record: bool
+    permissions_shown: bool = false
+    next_poll: u64 = 0
+    /// The hold key was up at the last look, though the switcher is waiting for that.
+    hold_was_up: bool = false
+    next_hold_check: u64 = 0
+    quitting: bool = false
+}
+
+priv struct Soon { at: u64, job: mac.Job }
+
+priv linear struct Tapping { tap: mac.Tap, thread: std.sys.Thread<bool>, gestures: bool }
+
+/// How often to look at what macOS doesn't announce: the config file, permissions, secure input.
+priv const POLL_NS: u64 = 1_000_000_000
+/// How often to check that the hold key is still down.
+priv const HOLD_NS: u64 = 250_000_000
+/// macOS ignores a minimize or close during the way out of fullscreen.
+priv const FULLSCREEN_MS: u64 = 1000
+/// How long a dragged file rests on a tile before its window opens.
+priv const DRAG_SECONDS: f64 = 1.0
+priv const DRAG_TIMER: i64 = 1
+
+/// `mac.Job.Capture` tags.
+priv const FOR_TILE: u64 = 0
+priv const FOR_PREVIEW: u64 = 1
+
+priv const DOCK: str = "com.apple.dock"
+priv const FINDER: str = "com.apple.finder"
+
+priv fn daemon(paths: Paths) -> u8 needs { World, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Threads, std.os.Libc } {
+    let (server, stopper) = ipc.Server.open(paths.socket) catch {
+        e => {
+            std.sys.Stdio.eprintln("alttab: ${e.message()}")
+            return 1
+        }
+    }
+    let file = ConfigFile { path: paths.config.clone() }
+    let (p, first_run) = first_config(mut file)
+    let screens = mac.screens()
+    let app = panel.App.open(first_look(p, screens))
+    let hub = mac.Hub.open()
+    let mailbox = ipc.Mailbox.open()
+    let clerk = std.sys.Thread.spawn(move Clerk { server, post: mailbox.postbox(), bell: hub.bell() }, { move c => serve(move c) })
+    let bindings = bindings_of(p)
+    let d = Daemon {
+        hub, app, paths: paths.clone(), file, bindings, screens, trace: std.sys.Env.var("ALTTAB_TRACE") is .Some(_),
+        board: Shared.new_mutex(Board { bindings }), tap: .None, command_tab: .None, settings_child: .None,
+        lang: l10n.choose(p.general.language, mac.languages()), prefs: p,
+        state: track.State.new(mac.own_pid()), own_exe: mac.exe_path(), can_control: mac.can_control(), can_record: mac.can_record(),
+    }
+    d.apply_prefs()
+    d.start()
+    if !d.can_control || (first_run && !d.can_record) { d.show_permissions() }
+
+    while !d.quitting {
+        d.hub.wait(d.patience())
+        d.take_orders()
+        while d.app.next(0.0) is .Some(e) { d.on_panel(e) }
+        while d.hub.next() is .Some(n) { d.on_notice(n) }
+        while mailbox.take() is .Some(letter) {
+            let reply = d.on_request(letter.request)
+            letter.answer(move reply)
+        }
+        d.on_time()
+        d.refresh()
+    }
+
+    stopper.stop()
+    mailbox.close()
+    match move clerk {
+        .Ok(t) => std.sys.Thread.join(move t)
+        .Err(e) => {
+            let std.sys.Thread.SpawnError { arg, .. } = e
+            arg.drop()
+        }
+    }
+    d.close()
+    0
+}
+
+/// The socket's thread.
+priv linear struct Clerk { server: ipc.Server, post: ipc.Postbox, bell: mac.Bell }
+
+priv fn serve(move c: Clerk) needs { mac.Sys, std.sys.Fs, std.sys.Net, std.sys.Poll, std.os.Libc } {
+    let Clerk { server, post, bell } = c
+    ipc.serve(server, ipc.Limits {}) { move request => post.ask(move request, 2000) { => bell.ring() } }
+    post.close()
+}
+
+priv fn Clerk.drop(move c: Clerk) needs { std.sys.Fs, std.sys.Net } {
+    let Clerk { server, post, .. } = c
+    server.close()
+    post.close()
+}
+
+priv fn bindings_of(p: prefs.Prefs) -> keys.Bindings needs { mac.Sys } {
+    let (delay, interval) = mac.key_repeat()
+    keys.Bindings { repeat_delay_ms: delay, repeat_interval_ms: interval, ..keys.Bindings.from_prefs(p) }
+}
+
+/// What the panel warms up with.
+priv fn first_look(p: prefs.Prefs, screens: [model.Screen]) -> panel.Look {
+    let nowhere = model.Rect { w: 1440.0, h: 900.0 }
+    let screen = if screens.len() > 0 { screens[0].clone() } else { model.Screen { uuid: "", frame: nowhere, visible: nowhere } }
+    let style = p.appearance.style
+    panel.Look { style, theme: p.appearance.theme, sizes: layout.sizes(style, .Medium, layout.Display { screen }) }
+}
+
+priv fn Daemon.close(move d: Daemon) needs { World, std.sys.Process } {
+    let Daemon { hub, app, board, tap, command_tab, settings_child, .. } = d
+    app.hide(false)
+    app.set_menu_icon(.None)
+    if move tap is .Some(t) { t.stop() }
+    if move command_tab is .Some(c) { mac.CommandTab.give_back(move c) }
+    if move settings_child is .Some(c) { let_go(move c) }
+    Shared.release_mutex(move board)
+    mac.Hub.close(move hub)
+}
+
+priv fn Daemon.log(d: Daemon, line: str) needs { std.sys.Stdio } { if d.trace { std.sys.Stdio.eprintln("${mac.now() / 1000} $line") } }
+
+// ---- Starting, settings, permissions ----
+
+/// Reads the whole world, once Accessibility allows it.
+priv fn Daemon.start(mut d: Daemon) needs { World, std.sys.Stdio, std.sys.Threads, std.sys.Process } {
+    if !d.can_control { return }
+    d.start_tap()
+    d.take_command_tab()
+    d.feed(.Refresh)
+    d.hub.ask(.ReadBadges)
+}
+
+priv linear struct Listener { board: Shared<Mutex<Board>>, tap: mac.Tap, bell: mac.Bell, gestures: bool }
+
+priv fn Daemon.start_tap(mut d: Daemon) needs { mac.Sys, std.sys.Threads, std.sys.Stdio } {
+    if d.tap is .Some(_) { return }
+    let tap = mac.Tap.new()
+    let gestures = !(d.bindings.gesture is .Disabled)
+    let start = Listener { board: d.board.share(), tap, bell: d.hub.bell(), gestures }
+    match move std.sys.Thread.spawn(move start, std.sys.Thread.Options { name: .Some("alttab.input") }, { move l => listen(move l) }) {
+        .Ok(thread) => if move std.mem.replace(mut d.tap, .Some(Tapping { tap, thread, gestures })) is .Some(old) { old.stop() }
+        .Err(e) => {
+            let std.sys.Thread.SpawnError { arg, .. } = e
+            let Listener { board, .. } = arg
+            Shared.release_mutex(move board)
+            tap.free()
+            std.sys.Stdio.eprintln("alttab: no thread for the keyboard")
+        }
+    }
+}
+
+/// The input thread: answers every key at once.
+priv fn listen(move l: Listener) -> bool needs { mac.Sys } {
+    let Listener { board, tap, bell, gestures } = l
+    let ran = tap.run(gestures, 0.0) { i =>
+        // Asked before locking: these go to the WindowServer.
+        let up: Vec<u16> = []
+        let flags: u64 = 0
+        if i is .Interrupted {
+            flags = mac.held_flags()
+            let held = Shared.with_mutex(board) { mut b => swallowed_keys(b) }
+            for code in held { if !mac.key_held(code) { up.push(code) } }
+        }
+        let (verdict, queued) = Shared.with_mutex(board) { mut b =>
+            for code in up { b.machine.lost_key_up(code) }
+            let v = if i is .Interrupted {
+                b.pressed = 0
+                on_input(mut b, .Flags { code: 0, flags, at: mac.now() })
+            } else { on_input(mut b, i) }
+            (v, !b.orders.is_empty())
+        }
+        if queued { bell.ring() }
+        verdict
+    }
+    Shared.release_mutex(move board)
+    ran
+}
+
+priv fn Tapping.stop(move t: Tapping) needs { mac.Sys } {
+    let Tapping { tap, thread, .. } = t
+    tap.stop()
+    let _ = std.sys.Thread.join(move thread)
+    tap.free()
+}
+
+priv fn Daemon.stop_tap(mut d: Daemon) needs { mac.Sys } {
+    if move std.mem.replace(mut d.tap, .None) is .Some(t) { t.stop() }
+}
+
+/// Puts `d.prefs` in force.
+priv fn Daemon.apply_prefs(mut d: Daemon) needs { World, std.sys.Stdio, std.sys.Threads, std.sys.Process } {
+    d.end_session()
+    d.bindings = bindings_of(d.prefs)
+    let b = d.bindings
+    Shared.with_mutex(d.board) { mut x => x.bindings = b }
+    d.lang = l10n.choose(d.prefs.general.language, mac.languages())
+    d.app.set_language(d.lang)
+    d.app.set_menu_icon(if d.prefs.general.menubar_icon_shown { .Some(d.prefs.general.menubar_icon) } else { .None })
+    let gestures = !(b.gesture is .Disabled)
+    if d.tap is .Some(t) && t.gestures != gestures {
+        d.stop_tap()
+        d.start_tap()
+    }
+    d.take_command_tab()
+    d.follow_login_item()
+    d.dirty = true
+}
+
+/// Only the installed app starts at login, never a bare binary or a test.
+priv fn Daemon.follow_login_item(d: Daemon) needs { mac.Sys } {
+    if d.paths.is_test || !d.own_exe.contains(".app/Contents/MacOS/") { return }
+    let wanted = d.prefs.general.start_at_login
+    let now = mac.login_item()
+    if (wanted && now is .Off) || (!wanted && now is .On) { let _ = mac.set_login_item(wanted) }
+}
+
+/// Whether a shortcut is the system's own Command-Tab.
+priv fn wants_command_tab(b: keys.Bindings) -> bool {
+    for i in 0..b.count {
+        let s = b.slots[i]
+        if s.hold.has(keys.Mods.of(keys.CMD)) && s.next.key == .Some(keys.KEY_TAB) { return true }
+    }
+    false
+}
+
+/// Has the system's Command-Tab off exactly while ours works: password fields hide the keys from us.
+priv fn Daemon.take_command_tab(mut d: Daemon) needs { mac.Sys, std.sys.Process, std.sys.Stdio } {
+    let wanted = d.tap is .Some(_) && wants_command_tab(d.bindings) && !mac.secure_input()
+    if wanted == (d.command_tab is .Some(_)) { return }
+    if wanted {
+        let taken = mac.CommandTab.take() catch {
+            std.sys.IoError { kind, .. } => return std.sys.Stdio.eprintln("alttab: can't take Command-Tab: $kind")
+        }
+        if move std.mem.replace(mut d.command_tab, .Some(taken)) is .Some(old) { mac.CommandTab.give_back(move old) }
+    } else if move std.mem.replace(mut d.command_tab, .None) is .Some(c) {
+        mac.CommandTab.give_back(move c)
+    }
+}
+
+priv fn Daemon.show_permissions(mut d: Daemon) needs { World } {
+    d.permissions_shown = true
+    d.app.show_permissions(panel.Granted { accessibility: d.can_control, screen_recording: d.can_record })
+}
+
+priv fn Daemon.check_permissions(mut d: Daemon) needs { World, std.sys.Stdio, std.sys.Threads, std.sys.Process } {
+    let control = mac.can_control()
+    let record = if d.can_record { true } else { mac.can_record() }
+    if control == d.can_control && record == d.can_record { return }
+    let before = d.can_control
+    d.can_control = control
+    d.can_record = record
+    if control && !before { d.start() }
+    if !control && before {
+        // A tap that lost its permission can hold up everyone's typing.
+        d.end_session()
+        d.stop_tap()
+        d.take_command_tab()
+    }
+    if control && record {
+        d.permissions_shown = false
+        d.app.hide_permissions()
+    } else if d.permissions_shown || !control { d.show_permissions() }
+}
+
+priv fn open_url(url: str) needs { std.sys.Process } {
+    let cmd = std.sys.command("/usr/bin/open")
+    cmd.args.push(url.clone())
+    let _ = std.sys.Process.run(cmd) catch {
+        std.sys.IoError { .. } => return
+        std.sys.Nonzero { .. } => return
+    }
+}
+
+/// Opens the settings window, or brings it forward.
+priv fn Daemon.open_settings(mut d: Daemon) needs { World, std.sys.Process, std.sys.Stdio } {
+    if d.settings_pid != 0 {
+        for w in d.state.windows() {
+            if w.pid == d.settings_pid && !w.windowless { return d.hub.focus(w.pid, w.id, w.minimized) }
+        }
+    }
+    if d.settings_child is .Some(_) { return }
+    let cmd = std.sys.command(d.own_exe)
+    cmd.args.push("settings")
+    let how = std.sys.SpawnOptions { stdin: .Null, stdout: .Inherit, stderr: .Inherit, own_group: true, reset_sigpipe: true, detached: true }
+    let child = std.sys.spawn_io(cmd, how) catch {
+        std.sys.IoError { kind, .. } => return std.sys.Stdio.eprintln("alttab: can't open the settings: $kind")
+    }
+    if move std.mem.replace(mut d.settings_child, .Some(child)) is .Some(old) { let_go(move old) }
+}
+
+/// The settings window outlives us.
+priv fn let_go(move c: std.sys.IoChild) needs { std.sys.Process } {
+    match move c.detach() {
+        .Ok(_) => {}
+        .Err(e) => {
+            let std.sys.IoDetachError { child, .. } = e
+            child.abort()
+        }
+    }
+}
+
+/// Buries the settings process once it has ended.
+priv fn Daemon.reap(mut d: Daemon) needs { std.sys.Process } {
+    if move std.mem.replace(mut d.settings_child, .None) is .Some(c) {
+        let ended = c.try_wait() ?? .None
+        if ended is .Some(_) {
+            let _ = c.close_exit() ?? .Unknown
+        } else if move std.mem.replace(mut d.settings_child, .Some(c)) is .Some(old) { let_go(move old) }
+    }
+}
+
+// ---- The loop ----
+
+/// Seconds the loop may sleep.
+priv fn Daemon.patience(d: Daemon) -> f64 needs { mac.Sys } {
+    let now = mac.now()
+    let until = d.next_poll
+    if next_due(d.later) is .Some(ms) { until = std.num.min(until, ms * MS) }
+    for s in d.soon { until = std.num.min(until, s.at * MS) }
+    if d.session is .Some(s) {
+        if !d.app.is_visible() { until = std.num.min(until, s.show_at) }
+        until = std.num.min(until, d.next_hold_check)
+        let tick = Shared.with_mutex(d.board) { mut b => b.machine.next_tick() }
+        if tick is .Some(ms) { until = std.num.min(until, ms * MS) }
+    }
+    let wait = if until > now { (until - now).to_f64() / 1e9 } else { 0.0 }
+    if d.app.timeout() is .Some(t) && t < wait { t } else { wait }
+}
+
+priv fn Daemon.on_time(mut d: Daemon) needs { World, std.sys.Stdio, std.sys.Fs, std.sys.Threads, std.sys.Process } {
+    let now = mac.now()
+    for e in move take_due(mut d.later, now / MS) { d.run(move e) }
+    if d.soon.any({ s => s.at <= now / MS }) {
+        for s in d.soon { if s.at <= now / MS { d.hub.ask(s.job.clone()) } }
+        d.soon.retain { s => s.at > now / MS }
+    }
+    if d.session is .Some(s) {
+        if !d.app.is_visible() && s.show_at <= now { d.present() }
+        d.watch_keys(now)
+    }
+    if now >= d.next_poll {
+        d.next_poll = now + POLL_NS
+        d.poll()
+    }
+}
+
+priv fn Daemon.poll(mut d: Daemon) needs { World, std.sys.Stdio, std.sys.Fs, std.sys.Threads, std.sys.Process } {
+    d.check_permissions()
+    d.take_command_tab()
+    if changed_config(mut d.file) is .Some(p) && p != d.prefs {
+        d.prefs = p
+        d.apply_prefs()
+        d.log("config")
+    }
+    d.reap()
+}
+
+/// Repeats a held key, and notices a hold key whose release never reached the tap.
+priv fn Daemon.watch_keys(mut d: Daemon, now: u64) needs { World, std.sys.Stdio } {
+    let (tick, key) = Shared.with_mutex(d.board) { mut b => (b.machine.next_tick(), b.machine.repeat_key()) }
+    let due = tick is .Some(ms) && ms * MS <= now
+    let check = now >= d.next_hold_check
+    if !due && !check { return }
+    let mods = keys.Mods.from_event_flags(mac.held_flags())
+    let lost = due && key is .Some(k) && !mac.key_held(k)
+    if check {
+        d.next_hold_check = now + HOLD_NS
+        let hold = if d.session is .Some(s) { d.bindings.slots[s.slot].hold } else { keys.Mods {} }
+        let up = !mods.has(hold)
+        // The release may still be on its way through the tap: believe the second look.
+        let sure = up && d.hold_was_up
+        d.hold_was_up = up
+        if !sure && !due { return }
+        if !sure { mods = mods.or(hold) }
+    }
+    Shared.with_mutex(d.board) { mut b =>
+        if lost && key is .Some(k) { b.machine.lost_key_up(k) }
+        let r = b.machine.tick(b.bindings, now / MS, mods)
+        obey(mut b, r, now)
+    }
+    d.take_orders()
+}
+
+priv fn Daemon.feed(mut d: Daemon, move e: track.Event) needs { World, std.sys.Stdio } {
+    let now = mac.now() / MS
+    d.dirty = true
+    for fx in track.reduce(mut d.state, move e, now) {
+        if delay_of(fx) == 0 {
+            d.later.list.retain { w => !w.effect.same_slot(fx) }
+            d.run(fx.clone())
+        } else { wait_for(mut d.later, fx.clone(), now) }
+    }
+}
+
+priv fn Daemon.run(mut d: Daemon, move e: track.Effect) needs { mac.Sys } {
+    match e {
+        .Snapshot { .. } => {
+            d.hub.ask(.ReadApps)
+            d.hub.ask(.Survey { also: d.state.ids() })
+        }
+        .ReadSurfaces { ids, .. } => d.hub.ask(.ReadSurfaces { ids: ids.clone() })
+        .ReadProcess { pid } => d.hub.ask(.ReadProcess { pid })
+        .ReadApp { pid, want, tabs, .. } => {
+            d.watch(pid)
+            d.hub.ask(.ReadApp { pid, want: want.clone(), tabs })
+        }
+        .ReadFocus { pid, .. } => {
+            d.watch(pid)
+            d.hub.ask(.ReadFocus { pid })
+        }
+    }
+}
+
+priv fn Daemon.watch(mut d: Daemon, pid: i32) needs { mac.Sys } { if d.watched.insert(pid) { d.hub.ask(.Watch { pid }) } }
+
+priv fn Daemon.on_notice(mut d: Daemon, n: mac.Notice) needs { World, std.sys.Stdio } {
+    match n.news {
+        .Apps => d.hub.ask(.ReadApps)
+        .AppHidden { pid } | .AppShown { pid } => d.hub.ask(.ReadProcess { pid })
+        .AppList { apps, .. } => {
+            for a in apps { d.meet(a) }
+            for pid in d.watched.items_view().to_vec() {
+                if apps.find_index({ a => a.pid == pid }) is .Some(_) { continue }
+                let _ = d.watched.remove(pid)
+                d.hub.ask(.Unwatch { pid })
+                if pid == d.settings_pid { d.settings_pid = 0 }
+            }
+            prune(mut d.images, d.state.ids(), [a.pid for a in apps])
+        }
+        .AppRead { app, .. } => if app is .Some(a) { d.meet(a) }
+        .Survey { survey } => d.see_displays(survey.displays)
+        .Surfaces { displays, .. } => d.see_displays(displays)
+        .Screens => { d.screens = mac.screens() }
+        .Woke | .Unlocked => if d.tap is .Some(t) { t.tap.enable() }
+        .Badges { badges } => {
+            for a in d.state.apps() {
+                let at = badges.find_index({ b => b.pid == a.pid })
+                let text = if at is .Some(i) { badges[i].text.clone() } else { "" }
+                if text != a.badge { d.feed(.Badge { pid: a.pid, text }) }
+            }
+        }
+        .Captured { id, tag, image } => d.on_picture(id, tag, image)
+        .Icon { pid, image } => if image is .Some(i) {
+            keep_icon(mut d.images, pid, i)
+            if d.session is .Some(_) { d.dirty = true }
+        }
+        _ => {}
+    }
+    for e in events_of(n) { d.feed(e.clone()) }
+}
+
+/// Every app with windows is listened to from the start, so nothing it does is missed.
+priv fn Daemon.meet(mut d: Daemon, a: mac.AppInfo) needs { mac.Sys } {
+    if a.pid == mac.own_pid() { return }
+    if a.executable == d.own_exe { d.settings_pid = a.pid }
+    if a.kind is .Regular || a.bundle_id == DOCK { d.watch(a.pid) }
+    if a.kind is .Regular { d.want_icon(a.pid) }
+}
+
+priv fn Daemon.want_icon(mut d: Daemon, pid: i32) needs { mac.Sys } {
+    if d.images.icons_asked.insert(pid) { d.hub.ask(.Icon { pid, px: ICON_PX }) }
+}
+
+/// The Space each screen shows. `mac.screens` would say too, but it asks AppKit.
+priv fn Daemon.see_displays(mut d: Daemon, displays: Vec<mac.Display>) {
+    d.spaces = []
+    for x in displays { for s in x.spaces { d.spaces.push(s) } }
+    for s in mut d.screens {
+        for x in displays { if x.uuid == s.uuid || x.uuid == "Main" { s.current_space = x.current } }
+    }
+}
+
+/// Catches up with everything the last events changed.
+priv fn Daemon.refresh(mut d: Daemon) needs { World, std.sys.Stdio } {
+    if d.session is .Some(s) && s.search is .Some(_) && d.app.is_visible() { d.follow_field() }
+    if !d.dirty { return }
+    d.dirty = false
+    let ids = d.state.ids()
+    if ids != d.named {
+        d.hub.watch_windows(ids)
+        d.named = ids
+    }
+    let windows = d.state.windows()
+    let apps = d.state.apps()
+    let front = d.state.front()
+    let ignored = front == d.settings_pid && front != 0
+        || pick.passes_through(windows, apps, d.screens, d.prefs, .Some(front))
+    Shared.with_mutex(d.board) { mut b => b.ignored = ignored }
+    d.keep_front_picture(windows)
+    if d.session is .None { return }
+    d.update_session(move windows, move apps)
+}
+
+/// Tells the tap whether typing goes to the field by itself now.
+priv fn Daemon.follow_field(mut d: Daemon) needs { World } {
+    let has = d.app.has_keyboard()
+    let composing = has && d.app.is_composing()
+    Shared.with_mutex(d.board) { mut b =>
+        // Letters already queued come first.
+        b.field = b.search && has && (b.field || b.orders.is_empty())
+        b.composing = composing
+    }
+}
+
+/// A window that was just left is about to be wanted in the switcher.
+priv fn Daemon.keep_front_picture(mut d: Daemon, windows: Vec<model.Window>) needs { mac.Sys } {
+    let now: Option<model.WindowId> = if windows.is_empty() || windows[0].windowless { .None } else { .Some(windows[0].id) }
+    if now == d.front { return }
+    let left = std.mem.replace(mut d.front, now)
+    if !d.prefs.general.capture_windows_in_background { return }
+    if left is .Some(id) { d.capture(id, 600, 400) } else {
+        // The first look around.
+        for w in windows { if !w.windowless && !w.phantom && !w.tabbed { d.capture(w.id, 600, 400) } }
+    }
+}
+
+priv fn Daemon.capture(mut d: Daemon, id: model.WindowId, width: u64, height: u64) needs { mac.Sys } {
+    if !d.can_record || id.raw == 0 || !d.images.asked.insert(id.raw) { return }
+    d.hub.ask(.Capture { id, width, height, tag: FOR_TILE })
+}
+
+priv fn Daemon.on_picture(mut d: Daemon, id: model.WindowId, tag: u64, image: Option<mac.Image>) needs { World } {
+    if tag == FOR_PREVIEW {
+        if image is .Some(i) {
+            d.show_preview(id, i)
+            i.release()
+        } else { d.preview = .None }
+        return
+    }
+    let _ = d.images.asked.remove(id.raw)
+    // A window that can't be drawn now keeps its last picture.
+    let .Some(i) = image else { return }
+    keep_thumb(mut d.images, id, i)
+    if picture(i) is .Some(p) { d.app.set_thumbnail(id, p) }
+}
+
+// ---- The switcher ----
+
+/// Does what the tap asked for, in order.
+priv fn Daemon.take_orders(mut d: Daemon) needs { World, std.sys.Stdio } {
+    loop {
+        let orders = Shared.with_mutex(d.board) { mut b => std.mem.replace(mut b.orders, []) }
+        if orders.is_empty() { return }
+        for o in orders { d.carry_out(o) }
+    }
+}
+
+priv fn Daemon.carry_out(mut d: Daemon, o: Order) needs { World, std.sys.Stdio } {
+    if o.what is .Key(c) && c is .Open { shortcut, search, reverse } { return d.open(o, shortcut, search, reverse) }
+    // An order for a session closed meanwhile.
+    if d.session is .Some(s) && s.serial == o.serial {} else { return }
+    match o.what {
+        .ClickOutside => {
+            d.end_session()
+            d.log("dismissed")
+        }
+        .Key(c) => match c {
+            .Commit => d.commit(o.at)
+            .Cancel => {
+                d.end_session()
+                d.log("cancelled")
+            }
+            .Act(action) => d.act_on_selected(action)
+            _ => d.edit(c)
+        }
+    }
+}
+
+/// The commands that only change the session.
+priv fn Daemon.edit(mut d: Daemon, c: keys.Command) needs { World, std.sys.Stdio } {
+    let .Some(s) = std.mem.replace(mut d.session, .None) else { return }
+    let whole = false
+    match c {
+        .Next { wrap } => s.selection.cycle(s.shown, 1, wrap)
+        .Previous { wrap } => s.selection.cycle(s.shown, -1, wrap)
+        .Move { dir, wrap } => move_by(mut s, dir, wrap)
+        .ToggleSearch => {
+            toggle_search(mut s)
+            whole = true
+        }
+        .Type { ch } => if s.search is .Some(text) {
+            let bytes = std.bytes.of_str(text)
+            let _ = bytes.push_scalar(ch)
+            search_for(mut s, std.text.from_utf8_lossy(bytes))
+            whole = true
+        }
+        .DeleteChar => if s.search is .Some(text) && text != "" {
+            search_for(mut s, text[0..text.floor_char_boundary(text.len() - 1)].clone())
+            whole = true
+        }
+        .DeleteWord | .DeleteAll => if s.search is .Some(_) {
+            search_for(mut s, "")
+            whole = true
+        }
+        // Without the keyboard, for the few milliseconds after search starts, there is nowhere to paste.
+        _ => {}
+    }
+    let at = s.selection.index()
+    d.session = .Some(s)
+    if !d.app.is_visible() { return }
+    if whole { d.present() } else { d.select(at) }
+}
+
+priv fn Daemon.select(mut d: Daemon, at: Option<u64>) needs { World, std.sys.Stdio } {
+    d.app.select(at)
+    if d.trace && d.session is .Some(s) && at is .Some(i) { d.log("selected ${window_at(s, i).title}") }
+    d.want_preview()
+}
+
+priv fn screen_with(screens: [model.Screen], x: f64, y: f64) -> Option<model.Screen> {
+    for s in screens { if s.frame.contains(x, y) { return .Some(s.clone()) } }
+    .None
+}
+
+/// The screen the switcher opens on.
+priv fn Daemon.preferred_screen(mut d: Daemon, windows: Vec<model.Window>, x: f64, y: f64) -> model.Screen needs { mac.Sys } {
+    if d.screens.is_empty() { d.screens = mac.screens() }
+    if d.screens.is_empty() {
+        let r = model.Rect { w: 1440.0, h: 900.0 }
+        return model.Screen { uuid: "", frame: r, visible: r }
+    }
+    if d.prefs.appearance.show_on_screen is .IncludingMouse && screen_with(d.screens, x, y) is .Some(s) { return s }
+    if d.prefs.appearance.show_on_screen is .Active && windows.len() > 0 {
+        // Where most of the window in front is.
+        let best: Option<u64> = .None
+        let area: f64 = 0.0
+        for i in 0..d.screens.len() {
+            let shared = d.screens[i].frame.overlap(windows[0].frame)
+            if shared > area && windows[0].pid == d.state.front() {
+                area = shared
+                best = .Some(i)
+            }
+        }
+        if best is .Some(i) { return d.screens[i].clone() }
+    }
+    let uuid = mac.active_display()
+    for s in d.screens { if s.uuid == uuid { return s.clone() } }
+    d.screens[0].clone()
+}
+
+/// The app that owns the topmost of `windows` at a point.
+priv fn Daemon.app_under(d: Daemon, windows: Vec<model.Window>, x: f64, y: f64) -> Option<i32> needs { mac.Sys } {
+    for id in mac.window_ids([s.current_space for s in d.screens]) {
+        for w in windows {
+            if w.id == id && !w.minimized && !w.phantom && !w.tabbed && w.frame.contains(x, y) { return .Some(w.pid) }
+        }
+    }
+    .None
+}
+
+priv fn Daemon.open(mut d: Daemon, o: Order, slot: u64, search: bool, reverse: bool) needs { World, std.sys.Stdio } {
+    let shortcut = if slot == keys.GESTURE_SLOT { d.prefs.gesture_shortcut.clone() } else { d.prefs.shortcuts[slot].clone() }
+    let windows = d.state.windows()
+    let apps = d.state.apps()
+    let (x, y) = mac.cursor()
+    let screen = d.preferred_screen(windows, x, y)
+    let ctx = pick.Context { frontmost: .Some(d.state.front()), screen: screen.uuid.clone(), cursor_x: x, cursor_y: y }
+    if shortcut.apps is .AppUnderCursor { ctx.under_cursor = d.app_under(windows, x, y) }
+    let all = pick.rows(windows, apps, d.screens, d.spaces, d.prefs, shortcut, ctx)
+    let selection = pick.Selection.open(all)
+    if reverse && all.rows.len() > 0 { selection.move_to(all, all.rows.len() - 1) }
+    let delay = if d.app.is_visible() { 0 } else { d.prefs.appearance.window_display_delay_ms * MS }
+    let s = Session {
+        serial: o.serial, slot, shortcut, show_at: o.at + delay, pressed_at: o.at, ctx, screen, windows, apps,
+        all, shown: pick.Shown {}, selection, search: if search { .Some("") } else { .None },
+    }
+    narrow(mut s)
+    d.hold_was_up = false
+    d.next_hold_check = mac.now() + HOLD_NS
+    if d.trace {
+        let titles: Vec<str> = [window_at(s, i).title.clone() for i in 0..s.shown.rows.len()]
+        d.log("open $slot: $titles")
+    }
+    d.session = .Some(s)
+    if delay == 0 { d.present() }
+    // Behind the first frame: whatever changed unannounced shows a moment later.
+    d.feed(.Refresh)
+    d.hub.ask(.ReadBadges)
+}
+
+/// Draws the session, showing the panel if it isn't up yet.
+priv fn Daemon.present(mut d: Daemon) needs { World, std.sys.Stdio } {
+    let .Some(s) = std.mem.replace(mut d.session, .None) else { return }
+    let first = !d.app.is_visible()
+    let scene = compose(mut s, d.prefs, d.spaces, d.lang, d.app.has_glass(), d.can_record, mut d.images)
+    let at = scene.grid.panel
+    d.app.show(move scene)
+    if first {
+        let now = mac.now()
+        Shared.with_mutex(d.board) { mut b => b.machine.shown(b.bindings, now / MS) }
+        d.log("shown ${(now - s.pressed_at) / 1000} us after the key, ${(now - std.num.max(s.show_at, s.pressed_at)) / 1000} us after it was due")
+    }
+    // The tap only swallows clicks while there is a panel for them to be outside of.
+    Shared.with_mutex(d.board) { mut b => b.panel = .Some(at) }
+    if d.tap is .Some(t) { t.tap.watch_buttons(true) }
+    let style = d.prefs.style_for(s.shortcut)
+    if style is .Thumbnails && !s.captured {
+        s.captured = true
+        for i in capture_order(s) {
+            let w = window_at(s, i)
+            if !w.windowless { d.capture(w.id, s.thumb_w, s.thumb_h) }
+        }
+    }
+    for a in s.shown.rows { d.want_icon(a.key.pid) }
+    d.session = .Some(s)
+    d.want_preview()
+}
+
+/// New windows, titles or order while the switcher is open.
+priv fn Daemon.update_session(mut d: Daemon, move windows: Vec<model.Window>, move apps: Vec<model.App>) needs { World, std.sys.Stdio } {
+    let .Some(s) = std.mem.replace(mut d.session, .None) else { return }
+    s.windows = windows
+    s.apps = apps
+    s.all = pick.rows(s.windows, s.apps, d.screens, d.spaces, d.prefs, s.shortcut, s.ctx)
+    narrow(mut s)
+    s.selection.refresh(s.shown)
+    d.session = .Some(s)
+    if d.app.is_visible() { d.present() }
+}
+
+/// Closes the switcher without switching.
+priv fn Daemon.end_session(mut d: Daemon) needs { World } {
+    let .Some(s) = std.mem.replace(mut d.session, .None) else { return }
+    d.app.hide(d.prefs.appearance.fade_out_animation)
+    d.forget_session(s.serial)
+}
+
+/// The bookkeeping after the panel is gone.
+priv fn Daemon.forget_session(mut d: Daemon, serial: u64) needs { World } {
+    d.preview = .None
+    d.app.cancel(DRAG_TIMER)
+    let held = Shared.with_mutex(d.board) { mut b =>
+        close_session(mut b, serial)
+        b.panel = .None
+        b.pressed > 0
+    }
+    // While a swallowed press is still down, its release has to be swallowed too: the next close turns it off.
+    if !held && d.tap is .Some(t) { t.tap.watch_buttons(false) }
+}
+
+/// Switches to the selected window. `at` is when the key that asked for it moved.
+priv fn Daemon.commit(mut d: Daemon, at: u64) needs { World, std.sys.Stdio } {
+    let .Some(s) = std.mem.replace(mut d.session, .None) else { return }
+    d.app.hide(d.prefs.appearance.fade_out_animation)
+    let chosen = s.selection.index()
+    if chosen is .Some(i) && i < s.shown.rows.len() {
+        let w = window_at(s, i)
+        d.switch_to(w)
+        d.log("focused ${w.id.raw} ${w.title} ${(mac.now() - at) / 1000} us after the release")
+        d.follow_with_cursor(w, s.screen)
+    }
+    d.forget_session(s.serial)
+}
+
+priv fn Daemon.switch_to(d: Daemon, w: model.Window) needs { mac.Sys } {
+    if w.windowless { mac.reopen(w.pid) } else { d.hub.focus(w.pid, w.id, w.minimized) }
+}
+
+priv fn Daemon.follow_with_cursor(d: Daemon, w: model.Window, from: model.Screen) needs { mac.Sys } {
+    let moves = match d.prefs.controls.cursor_follow_focus {
+        .Never => false
+        .Always => true
+        .DifferentScreen => from.frame.overlap(w.frame) <= 0.0
+    }
+    if moves && w.frame.w > 0.0 { mac.move_cursor(w.frame.x + w.frame.w / 2.0, w.frame.y + w.frame.h / 2.0) }
+}
+
+priv fn Daemon.act_on_selected(mut d: Daemon, action: model.WindowAction) needs { World } {
+    if d.session is .Some(s) && s.selection.index() is .Some(i) { d.act_on_row(i, action) }
+}
+
+priv fn Daemon.act_on_row(mut d: Daemon, i: u64, action: model.WindowAction) needs { World } {
+    let .Some(s) = std.mem.replace(mut d.session, .None) else { return }
+    if i < s.shown.rows.len() {
+        if s.selection.index() == .Some(i) { s.selection.before_action(s.shown, []) }
+        d.act(window_at(s, i), app_at(s, i), action)
+    }
+    d.session = .Some(s)
+}
+
+priv fn Daemon.act(mut d: Daemon, w: model.Window, a: model.App, action: model.WindowAction) needs { World } {
+    let pid = w.pid
+    let id = w.id
+    match action {
+        .Focus => d.switch_to(w)
+        .QuitApp => if a.bundle_id != FINDER { mac.quit_app(pid) }
+        .ToggleHideApp => mac.set_app_hidden(pid, !a.hidden)
+        _ if w.windowless => {}
+        .Close => d.leave_fullscreen_then(w, .Close { pid, id })
+        .ToggleMinimize => d.leave_fullscreen_then(w, .Minimize { pid, id, on: !w.minimized })
+        .ToggleFullscreen => d.hub.ask(.Fullscreen { pid, id, on: !w.fullscreen })
+    }
+}
+
+priv fn Daemon.leave_fullscreen_then(mut d: Daemon, w: model.Window, move job: mac.Job) needs { mac.Sys } {
+    if !w.fullscreen { return d.hub.ask(move job) }
+    d.hub.ask(.Fullscreen { pid: w.pid, id: w.id, on: false })
+    d.soon.push(Soon { at: mac.now() / MS + FULLSCREEN_MS, job })
+}
+
+/// Asks for the selected window at full size, if the settings want it shown behind the panel.
+priv fn Daemon.want_preview(mut d: Daemon) needs { World } {
+    let .Some(s) = d.session else { return }
+    if !d.can_record || !d.prefs.preview_for(s.shortcut) { return }
+    let target: Option<model.WindowId> = .None
+    let frame = model.Rect {}
+    if s.selection.index() is .Some(i) && i < s.shown.rows.len() {
+        let w = window_at(s, i)
+        if !w.windowless && !w.minimized && !app_at(s, i).hidden { target = .Some(w.id) }
+        frame = w.frame
+    }
+    if target == d.preview { return }
+    d.preview = target
+    let .Some(id) = target else { return d.app.hide_preview() }
+    d.hub.ask(.Capture { id, width: (frame.w * s.screen.scale).to_u64(), height: (frame.h * s.screen.scale).to_u64(), tag: FOR_PREVIEW })
+}
+
+/// Full-size pictures are large, so only the one on screen is kept.
+priv fn Daemon.show_preview(mut d: Daemon, id: model.WindowId, image: mac.Image) needs { World } {
+    if d.preview != .Some(id) { return }
+    let .Some(s) = d.session else { return }
+    for w in s.windows {
+        if w.id == id && picture(image) is .Some(p) { return d.app.show_preview(p, w.frame, d.prefs.appearance.preview_fade_in) }
+    }
+}
+
+// ---- The panel, the menu and the command line ----
+
+priv fn Daemon.pick_row(mut d: Daemon, i: u64) needs { World, std.sys.Stdio } {
+    let .Some(s) = std.mem.replace(mut d.session, .None) else { return }
+    s.selection.move_to(s.shown, i)
+    d.session = .Some(s)
+    d.select(.Some(i))
+}
+
+priv fn Daemon.on_panel(mut d: Daemon, e: panel.Event) needs { World, std.sys.Stdio, std.sys.Process } {
+    match e {
+        .Hover(tile) => if d.prefs.controls.mouse_hover && tile is .Some(i) { d.pick_row(i) }
+        .Click(i) => {
+            d.pick_row(i)
+            d.commit(mac.now())
+        }
+        .MiddleClick(i) => d.act_on_row(i, .Close)
+        .Action { tile, action } => d.act_on_row(tile, action)
+        .DragOver(i) => {
+            d.pick_row(i)
+            d.app.after(DRAG_SECONDS, DRAG_TIMER)
+        }
+        .Drop { tile, urls } => {
+            if d.session is .Some(s) && tile < s.shown.rows.len() { mac.open_urls(s.shown.rows[tile].key.pid, urls) }
+            d.end_session()
+        }
+        .Search(text) => {
+            let .Some(s) = std.mem.replace(mut d.session, .None) else { return }
+            // The last event of a field that has just been left.
+            let on = s.search is .Some(_)
+            if on { search_for(mut s, text) }
+            d.session = .Some(s)
+            if on { d.present() }
+        }
+        .Menu(.Show) => { let _ = d.open_for(0) }
+        .Menu(.Settings) => d.open_settings()
+        .Menu(.Permissions) => d.show_permissions()
+        .Menu(.Quit) => { d.quitting = true }
+        .Grant(.Accessibility) => {
+            mac.ask_control()
+            open_url("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+        }
+        .Grant(.ScreenRecording) => {
+            mac.ask_record()
+            open_url("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
+        }
+        .PermissionsClosed => { d.permissions_shown = false }
+        .Timer(code) => if code == DRAG_TIMER { d.commit(mac.now()) }
+        .Woken(_) => {}
+    }
+}
+
+/// Opens the switcher with no key held, so it stays.
+priv fn Daemon.open_for(mut d: Daemon, slot: u64) -> bool needs { World, std.sys.Stdio } {
+    if slot >= d.prefs.shortcuts.len() { return false }
+    let now = mac.now()
+    Shared.with_mutex(d.board) { mut b =>
+        let r = b.machine.open_external(b.bindings, slot)
+        obey(mut b, r, now)
+    }
+    d.take_orders()
+    true
+}
+
+priv fn Daemon.on_request(mut d: Daemon, r: ipc.Request) -> ipc.Reply needs { World, std.sys.Stdio } {
+    match r {
+        .List => {
+            let apps = d.state.apps()
+            let rows: Vec<ipc.Row> = []
+            for w in d.state.windows() {
+                if w.windowless || w.phantom { continue }
+                if apps.find_index({ a => a.pid == w.pid }) is .Some(i) { rows.push(ipc.Row.of(w, apps[i])) }
+            }
+            .Windows { rows }
+        }
+        .Act { action, window } => {
+            let apps = d.state.apps()
+            for w in d.state.windows() {
+                if w.id != window || w.windowless { continue }
+                let .Some(i) = apps.find_index({ a => a.pid == w.pid }) else { continue }
+                d.act(w, apps[i], action)
+                return .Done
+            }
+            .Failed { message: "no window ${window.raw}; see `alttab list`" }
+        }
+        .Show { shortcut } => if !d.can_control {
+            .Failed { message: "AltTab needs the Accessibility permission first" }
+        } else if d.open_for(shortcut) { .Done } else {
+            .Failed { message: "shortcut ${shortcut + 1} isn't set up" }
+        }
+        .Quit => {
+            d.quitting = true
+            .Done
+        }
+    }
+}

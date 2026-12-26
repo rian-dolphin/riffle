@@ -1,0 +1,168 @@
+/// One opening of the switcher, and the panel's scene for it.
+namespace alttab
+
+priv struct Session {
+    /// `Board.serial` of this opening.
+    serial: u64
+    slot: u64
+    shortcut: prefs.Shortcut
+    /// When the panel may appear, in `mac.now` time.
+    show_at: u64
+    /// When the key that opened it went down.
+    pressed_at: u64
+    ctx: pick.Context
+    screen: model.Screen
+    windows: Vec<model.Window>
+    apps: Vec<model.App>
+    /// Every row, and the rows left by the search.
+    all: pick.Shown
+    shown: pick.Shown
+    selection: pick.Selection
+    /// The search text, while search is on.
+    search: Option<str> = .None
+    /// As last laid out.
+    grid: layout.Grid = layout.Grid {}
+    /// Pixels a thumbnail can fill.
+    thumb_w: u64 = 0
+    thumb_h: u64 = 0
+    /// Its windows have been asked for fresh pictures.
+    captured: bool = false
+}
+
+/// `i` is a row of `s.shown`.
+priv fn window_at(s: Session, i: u64) -> model.Window { s.windows[s.shown.rows[i].window].clone() }
+priv fn app_at(s: Session, i: u64) -> model.App { s.apps[s.shown.rows[i].app].clone() }
+
+priv fn narrow(mut s: Session) {
+    s.shown = pick.search(s.all, s.windows, s.apps, s.search ?? "")
+}
+
+/// The search text is now `text`.
+priv fn search_for(mut s: Session, text: str) {
+    s.search = .Some(text.clone())
+    narrow(mut s)
+    s.selection.searched(s.shown, text)
+}
+
+/// Turns search on or off; off brings every row back.
+priv fn toggle_search(mut s: Session) {
+    if s.search is .None {
+        s.search = .Some("")
+        return
+    }
+    search_for(mut s, "")
+    s.search = .None
+}
+
+priv fn to_layout(d: keys.Direction) -> layout.Direction {
+    match d { .Left => .Left, .Right => .Right, .Up => .Up, .Down => .Down }
+}
+
+/// An arrow key. Before the first layout there are no rows to go up and down in, so it's a plain step.
+priv fn move_by(mut s: Session, dir: keys.Direction, wrap: bool) {
+    let from = s.selection.index() ?? 0
+    if s.grid.tiles.len() != s.shown.rows.len() {
+        s.selection.cycle(s.shown, if dir is .Left | .Up { -1 } else { 1 }, wrap)
+        return
+    }
+    if layout.move_selection(s.grid, from, to_layout(dir), wrap, layout.Point {}) is .Some(to) { s.selection.move_to(s.shown, to) }
+}
+
+/// A tile's title, and which bytes of it the search matched.
+priv fn label(row: pick.Row, w: model.Window, a: model.App, titles: prefs.ShowTitles) -> (str, Vec<panel.Span>) {
+    let app: Vec<panel.Span> = [panel.Span { at: x.start, end: x.end } for x in row.app_spans]
+    if w.windowless || titles is .AppName { return (a.name.clone(), app) }
+    let title: Vec<panel.Span> = [panel.Span { at: x.start, end: x.end } for x in row.title_spans]
+    if titles is .WindowTitle || a.name == "" || w.title == a.name { return (w.title.clone(), title) }
+    let lead = "${a.name} - "
+    for x in title { app.push(panel.Span { at: x.at + lead.len(), end: x.end + lead.len() }) }
+    (std.text.join([lead, w.title.clone()], ""), app)
+}
+
+priv fn space_mark(w: model.Window, spaces: [model.Space], look: prefs.Appearance) -> panel.SpaceMark {
+    if look.hide_space_numbers || w.windowless || spaces.len() < 2 { return .None }
+    if w.on_all_spaces { return .All }
+    for s in spaces { if w.spaces.contains(s.id) { return .Number(s.index) } }
+    .None
+}
+
+priv fn tile_of(s: Session, i: u64, spaces: [model.Space], p: prefs.Prefs, mut pictures: Images) -> panel.Tile {
+    let w = window_at(s, i)
+    let a = app_at(s, i)
+    let (title, matches) = label(s.shown.rows[i], w, a, p.appearance.show_titles)
+    let marks = !p.appearance.hide_status_icons
+    let buttons = !p.appearance.hide_colored_circles
+    panel.Tile {
+        id: w.id
+        title
+        app: a.name.clone()
+        icon: icon(pictures, a.pid)
+        thumb: if w.windowless { .None } else { thumb(mut pictures, w.id) }
+        badge: a.badge.clone()
+        space: space_mark(w, spaces, p.appearance)
+        hidden: marks && a.hidden
+        fullscreen: marks && w.fullscreen
+        minimized: marks && w.minimized
+        windowless: w.windowless
+        buttons: panel.Buttons { quit: buttons, close: buttons, minimize: buttons, fullscreen: buttons }
+        matches
+        app_match: !s.shown.rows[i].app_spans.is_empty()
+    }
+}
+
+priv const NO_PICTURE: f64 = 128.0
+
+/// The tile's natural size: the window's, or an icon's when there will never be a picture.
+priv fn content_of(w: model.Window, t: panel.Tile, can_record: bool) -> layout.Content {
+    let is_icon = w.windowless || !can_record || w.frame.w < 1.0 || w.frame.h < 1.0
+    layout.Content {
+        width: if is_icon { NO_PICTURE } else { w.frame.w }
+        height: if is_icon { NO_PICTURE } else { w.frame.h }
+        is_icon
+        status_count: t.status_count()
+    }
+}
+
+/// Lays `s` out and fills it in.
+priv fn compose(mut s: Session, p: prefs.Prefs, spaces: [model.Space], lang: l10n.Lang, glass: bool, can_record: bool, mut pictures: Images) -> panel.Scene needs { panel.Kit } {
+    let style = p.style_for(s.shortcut)
+    let tiles: Vec<panel.Tile> = [tile_of(s, i, spaces, p, mut pictures) for i in 0..s.shown.rows.len()]
+    let contents: Vec<layout.Content> = [content_of(window_at(s, i), tiles[i], can_record) for i in 0..tiles.len()]
+    let display = layout.Display { screen: s.screen.clone(), physical_width_mm: s.screen.width_mm, liquid_glass: glass }
+    let searching = s.search is .Some(_)
+    let size = p.size_for(s.shortcut)
+    if size is .Auto {
+        size = layout.auto_size(contents, style, display, lang.rtl()) { c => panel.measure(style, layout.sizes(style, c, display), searching) }
+    }
+    let sizes = layout.sizes(style, size, display)
+    let metrics = panel.measure(style, sizes, searching)
+    // Only app icons let a title out of its tile.
+    if style is .AppIcons { for i in 0..tiles.len() { contents[i].title_width = panel.title_width(tiles[i].title, style, sizes) } }
+    s.grid = layout.grid(contents, style, sizes, metrics, s.screen, lang.rtl())
+    let most = layout.limits(style, sizes, metrics, s.screen.frame).thumbnail_limit
+    s.thumb_w = (most.w * s.screen.scale).to_u64()
+    s.thumb_h = (most.h * s.screen.scale).to_u64()
+    let no_match = s.search is .Some(text) && text != ""
+    panel.Scene {
+        grid: s.grid.clone()
+        tiles
+        look: panel.Look { style, theme: p.theme_for(s.shortcut), truncation: p.appearance.title_truncation, sizes }
+        selected: s.selection.index()
+        search: if s.search is .Some(text) { .Some(panel.SearchBox { text: text.clone() }) } else { .None }
+        scale: s.screen.scale
+        empty: l10n.text(lang, if no_match { .SwitcherNoMatches } else { .NoWindow })
+    }
+}
+
+/// The rows in the order their pictures matter: the selected one, those in view, the rest.
+priv fn capture_order(s: Session) -> Vec<u64> {
+    let first: Vec<u64> = []
+    let later: Vec<u64> = []
+    if s.selection.index() is .Some(i) { first.push(i) }
+    for i in 0..s.shown.rows.len() {
+        if first.contains(i) { continue }
+        if i < s.grid.tiles.len() && s.grid.tiles[i].frame.y < s.grid.viewport.h { first.push(i) } else { later.push(i) }
+    }
+    for i in later { first.push(i) }
+    first
+}

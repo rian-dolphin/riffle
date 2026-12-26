@@ -1,0 +1,79 @@
+/// `mac`'s reports as `track` events.
+namespace alttab
+
+priv const MS: u64 = 1_000_000
+
+priv fn facts_of(a: mac.AppInfo) -> track.AppFacts {
+    track.AppFacts {
+        pid: a.pid, bundle_id: a.bundle_id.clone(), name: a.name.clone(), hidden: a.hidden, kind: a.kind,
+        xpc: a.xpc, executable: a.executable.clone(),
+    }
+}
+
+priv fn surface_of(s: mac.Surface) -> track.Surface {
+    track.Surface {
+        id: s.id, pid: s.pid, frame: s.frame, level: s.level, parent: s.parent, ordered_in: s.visible,
+        minimized: s.minimized, hidden: s.app_hidden, fullscreen: s.fullscreen, alpha: s.alpha,
+        spaces: s.spaces.clone(), title: s.title.clone(),
+    }
+}
+
+priv fn description_of(w: mac.AxWindow) -> track.Description {
+    track.Description {
+        id: w.id
+        title: w.title.clone()
+        role: match w.role {
+            "AXWindow" => .Window
+            "" => .Unread
+            _ => .Other
+        }
+        subrole: match w.subrole {
+            "AXStandardWindow" => .Standard
+            "AXDialog" => .Dialog
+            "AXFloatingWindow" => .Floating
+            "AXSystemDialog" => .SystemDialog
+            "" => .Unread
+            _ => .Other
+        }
+        main: w.main
+        tabs: match w.tabs {
+            .Unknown => .Unread
+            // Most apps hide the tab bar from accessibility in fullscreen.
+            .None => if w.fullscreen { .Unread } else { .NoBar }
+            .Group { titles, id } => .Bar { group: id, titles: titles.clone() }
+        }
+    }
+}
+
+/// What `n` means to `track`, in order; nothing for news it has no use for.
+priv fn events_of(n: mac.Notice) -> Vec<track.Event> {
+    let issued = n.at / MS
+    match n.news {
+        .AppActivated { pid } => [.Activated(pid)]
+        .WindowCreated { id } | .WindowAppeared { id, .. } => [.Created(id)]
+        .WindowDestroyed { id } => [.Destroyed(id)]
+        .WindowMoved { id } | .WindowResized { id } => [.Reshaped(id)]
+        .WindowOrderedIn { id } => [.OrderedIn(id)]
+        .WindowOrderedOut { id } => [.OrderedOut(id)]
+        .WindowJoinedSpace { id, space } => [.Joined { id, space }]
+        .WindowLeftSpace { id, space } => [.Left { id, space }]
+        .SpaceChanged => [.SpaceChanged]
+        .WindowFocused { pid, id } | .WindowMain { pid, id } => [.Focused { pid, id }]
+        .WindowTitled { id, title, .. } => [.Renamed { id, title: title.clone() }]
+        .WindowGone { id, .. } => [.ElementEnded(id)]
+        .AppWindows { pid, read } => {
+            let .Some(r) = read else { return [.AppUnanswered(pid)] }
+            let out: Vec<track.Event> = [.Described { pid, issued, windows: [description_of(w) for w in r.windows] }]
+            if r.focused is .Some(id) { out.push(.FocusRead { pid, id, issued }) }
+            out
+        }
+        .FocusRead { pid, answered, id } => [if answered { .FocusRead { pid, id, issued } } else { .FocusUnanswered(pid) }]
+        .AppList { front, apps } => [.Apps { issued, front, apps: [facts_of(a) for a in apps] }]
+        .AppRead { app, .. } => if app is .Some(a) { [.AppSeen(facts_of(a))] } else { [] }
+        .Survey { survey } => [.Surfaces { issued, scope: .All, visible: [d.current for d in survey.displays], rows: [surface_of(s) for s in survey.surfaces] }]
+        .Surfaces { asked, displays, rows } => [.Surfaces { issued, scope: .Ids(asked.clone()), visible: [d.current for d in displays], rows: [surface_of(s) for s in rows] }]
+        // The screens moved everything, the events were dropped, or they stopped while asleep.
+        .Screens | .Lost | .Woke | .Unlocked => [.Refresh]
+        _ => []
+    }
+}

@@ -1,0 +1,25 @@
+/// `alttab`: the app. Wires the other packages together, answers the command line, and is the only
+/// `main` that ships.
+Package {
+    name: "alttab"
+    version: "0.1.0"
+    entry: "alttab.main"
+    deps: [
+        Dep { name: "model" }
+        Dep { name: "l10n" }
+        Dep { name: "prefs" }
+        Dep { name: "keys" }
+        Dep { name: "track" }
+        Dep { name: "pick" }
+        Dep { name: "layout" }
+        Dep { name: "mac", allow_ffi: true, caps: [.Stdio, .Env, .Clock, .Process, .Scheduler] }
+        Dep { name: "panel", allow_ffi: true, caps: [.Stdio, .Env] }
+        Dep { name: "ipc", allow_ffi: true, caps: [.Fs, .Net, .Clock] }
+        Dep { name: "settings", allow_ffi: true }
+        // `settings` needs these, and the program that holds it has to vouch for them too.
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+        Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }
+    ]
+    ffi: Ffi { symbols: [] }
+}

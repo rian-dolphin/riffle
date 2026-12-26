@@ -1,0 +1,45 @@
+namespace alttab
+
+priv const ALT_FLAG: u64 = 0x8_0000
+priv const TAB: u16 = 48
+priv const S: u16 = 1
+
+priv fn new_board() -> Board { Board { bindings: keys.Bindings.from_prefs(prefs.Prefs.new()) } }
+
+priv fn key(code: u16, down: bool, flags: u64, ch: u32) -> mac.Input { .Key { down, code, flags, repeat: false, ch, at: 5 * MS } }
+
+test "a search typed faster than the main thread looks is still ours" {
+    let b = new_board()
+    assert on_input(mut b, key(TAB, true, ALT_FLAG, 9)) is .Swallow
+    assert on_input(mut b, key(S, true, ALT_FLAG, 's')) is .Swallow
+    assert on_input(mut b, key(0, true, 0, 'a')) is .Swallow
+    assert [o.what for o in b.orders] == [
+        What.Key(.Open { shortcut: 0, search: false, reverse: false }), What.Key(.ToggleSearch), What.Key(.Type { ch: 'a' }),
+    ]
+    b.field = true
+    assert on_input(mut b, key(11, true, 0, 'b')) is .Pass
+}
+
+test "closing an old session leaves the one the tap has opened since" {
+    let b = new_board()
+    let _ = on_input(mut b, key(TAB, true, ALT_FLAG, 9))
+    let first = b.serial
+    let _ = on_input(mut b, .Flags { code: 58, flags: 0, at: 6 * MS })
+    let _ = on_input(mut b, key(TAB, true, ALT_FLAG, 9))
+    close_session(mut b, first)
+    assert b.machine.session() == .Some(0)
+    close_session(mut b, b.serial)
+    assert b.machine.session() is .None
+}
+
+test "a click outside the panel is swallowed with its release, one inside is the panel's" {
+    let b = new_board()
+    assert on_input(mut b, .Button { down: true, x: 5.0, y: 5.0, at: 1 }) is .Pass
+    b.panel = .Some(model.Rect { x: 100.0, y: 100.0, w: 50.0, h: 50.0 })
+    assert on_input(mut b, .Button { down: true, x: 120.0, y: 120.0, at: 1 }) is .Pass
+    assert on_input(mut b, .Button { down: false, x: 120.0, y: 120.0, at: 1 }) is .Pass
+    assert on_input(mut b, .Button { down: true, x: 5.0, y: 5.0, at: 1 }) is .Swallow
+    b.panel = .None
+    assert on_input(mut b, .Button { down: false, x: 5.0, y: 5.0, at: 1 }) is .Swallow
+    assert b.orders.len() == 1 && b.orders[0].what == .ClickOutside
+}

@@ -1,0 +1,39 @@
+/// The reads `track` asked for that are waiting for their time.
+namespace alttab
+
+priv struct Waiting { at: u64, effect: track.Effect }
+
+priv struct Later { list: Vec<Waiting> = [] }
+
+priv fn delay_of(e: track.Effect) -> u64 {
+    match e {
+        .Snapshot { after } => after
+        .ReadSurfaces { after, .. } => after
+        .ReadProcess { .. } => 0
+        .ReadApp { after, .. } => after
+        .ReadFocus { after, .. } => after
+    }
+}
+
+/// `e` runs once its delay is over, in place of one waiting in the same slot.
+priv fn wait_for(mut l: Later, move e: track.Effect, now_ms: u64) {
+    l.list.retain { w => !w.effect.same_slot(e) }
+    l.list.push(Waiting { at: now_ms + delay_of(e), effect: move e })
+}
+
+/// The effects whose time has come, in the order they were asked for.
+priv fn take_due(mut l: Later, now_ms: u64) -> Vec<track.Effect> {
+    let due: Vec<track.Effect> = [w.effect.clone() for w in l.list if w.at <= now_ms]
+    if !due.is_empty() { l.list.retain { w => w.at > now_ms } }
+    due
+}
+
+/// When the next one is due.
+priv fn next_due(l: Later) -> Option<u64> {
+    let first: Option<u64> = .None
+    for w in l.list {
+        if first is .Some(f) && f <= w.at { continue }
+        first = .Some(w.at)
+    }
+    first
+}

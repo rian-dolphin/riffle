@@ -1,0 +1,78 @@
+/// Pictures kept between openings, so the panel can show at once and freshen them afterwards.
+namespace alttab
+
+/// Enough for some fifty windows on a Retina screen.
+priv const THUMB_BYTES: u64 = 64_000_000
+priv const ICON_PX: u64 = 256
+
+@derive(Copy)
+priv struct Kept { image: mac.Image, used: u64 }
+
+priv struct Images {
+    thumbs: Map<u32, Kept> = Map.new()
+    bytes: u64 = 0
+    /// Counts uses, for finding the one unused longest.
+    clock: u64 = 0
+    icons: Map<i32, mac.Image> = Map.new()
+    icons_asked: Set<i32> = Set.new()
+    /// Captures on their way, so a window is never queued twice.
+    asked: Set<u32> = Set.new()
+}
+
+priv fn bytes_of(i: mac.Image) -> u64 { i.width * i.height * 4 }
+
+priv fn picture(i: mac.Image) -> Option<panel.Image> { panel.Image.from_raw(i.address()) }
+
+priv fn thumb(mut m: Images, id: model.WindowId) -> Option<panel.Image> {
+    let .Some(k) = m.thumbs.lookup(id.raw) else { return .None }
+    m.clock += 1
+    m.thumbs.insert(id.raw, Kept { used: m.clock, ..k })
+    picture(k.image)
+}
+
+priv fn icon(m: Images, pid: i32) -> Option<panel.Image> {
+    if m.icons.lookup(pid) is .Some(i) { picture(i) } else { .None }
+}
+
+priv fn drop_thumb(mut m: Images, raw: u32) needs { mac.Sys } {
+    if m.thumbs.remove(raw) is .Some(old) {
+        m.bytes -= bytes_of(old.image)
+        old.image.release()
+    }
+}
+
+/// Keeps `image`, letting go of the pictures unused longest when there are too many.
+priv fn keep_thumb(mut m: Images, id: model.WindowId, image: mac.Image) needs { mac.Sys } {
+    drop_thumb(mut m, id.raw)
+    m.clock += 1
+    m.thumbs.insert(id.raw, Kept { image, used: m.clock })
+    m.bytes += bytes_of(image)
+    while m.bytes > THUMB_BYTES && m.thumbs.len() > 1 {
+        let oldest: u32 = id.raw
+        let used = std.u64.MAX
+        m.thumbs.for_each { raw, k =>
+            if k.used < used {
+                used = k.used
+                oldest = raw
+            }
+        }
+        drop_thumb(mut m, oldest)
+    }
+}
+
+priv fn keep_icon(mut m: Images, pid: i32, image: mac.Image) needs { mac.Sys } {
+    if m.icons.remove(pid) is .Some(old) { old.release() }
+    m.icons.insert(pid, image)
+}
+
+/// Forgets windows and apps that are gone.
+priv fn prune(mut m: Images, ids: Vec<model.WindowId>, pids: Vec<i32>) needs { mac.Sys } {
+    for raw in m.thumbs.keys_view().to_vec() {
+        if ids.find_index({ i => i.raw == raw }) is .None { drop_thumb(mut m, raw) }
+    }
+    for pid in m.icons.keys_view().to_vec() {
+        if pids.contains(pid) { continue }
+        if m.icons.remove(pid) is .Some(old) { old.release() }
+        let _ = m.icons_asked.remove(pid)
+    }
+}

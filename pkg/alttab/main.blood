@@ -1,0 +1,86 @@
+/// The command line: the daemon, the settings window, and the verbs that talk to a running daemon.
+namespace alttab
+
+/// Same as `resources/VERSION`, which `scripts/bundle.sh` checks.
+priv const VERSION: str = "0.1.0"
+
+/// Longer than the daemon may take to answer.
+priv const ASK_MS: u64 = 5000
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Threads } {
+    provide { mac.Sys, panel.Kit, std.os.Libc, ui.WindowHost, ui.desktop.DesktopSys, settings.MacSys } {
+        let args = std.os.args()
+        if args.len() == 1 && args[0] == mac.RESTORE_VERB {
+            mac.restore_command_tab()
+            return 0
+        }
+        let command = ipc.parse(args) catch {
+            ipc.UsageError { message } => {
+                std.sys.Stdio.eprintln("alttab: $message")
+                return 2
+            }
+        }
+        let paths = find_paths()
+        match command {
+            .Daemon => daemon(paths)
+            .Settings => settings.run(settings.Options { config_path: paths.config.clone(), version: VERSION.clone(), running: settings_apps() }) { => settings.alttab_export() }
+            .ImportAltTab => import_alttab(paths.config)
+            .Version => say("alttab $VERSION\n")
+            .Help => say(ipc.HELP)
+            .List { .. } | .Act { .. } | .Show { .. } | .Quit => {
+                let .Some(request) = command.request() else { return 2 }
+                ask(paths.socket, request, command == .List { json: true })
+            }
+        }
+    }
+}
+
+priv fn say(text: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.write_out(text) ?? ()
+    0
+}
+
+priv fn ask(socket: str, request: ipc.Request, json: bool) -> u8 needs { std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.Poll } {
+    let reply = ipc.ask(socket, request, ASK_MS) catch {
+        e => .Failed { message: e.message() }
+    }
+    match reply {
+        .Done => 0
+        .Windows { rows } => say(if json { "${ipc.format_json(rows)}\n" } else { ipc.format_table(rows) })
+        .Failed { message } => {
+            std.sys.Stdio.eprintln("alttab: $message")
+            1
+        }
+    }
+}
+
+/// The apps an exception can be picked from.
+priv fn settings_apps() -> Vec<model.App> needs { mac.Sys } {
+    [
+        model.App { pid: a.pid, bundle_id: a.bundle_id.clone(), name: a.name.clone(), hidden: a.hidden, kind: a.kind }
+        for a in mac.apps() if a.kind is .Regular
+    ]
+}
+
+priv fn import_alttab(path: str) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Process } {
+    let .Some(xml) = settings.alttab_export() else {
+        std.sys.Stdio.eprintln("alttab: AltTab has no settings on this Mac")
+        return 1
+    }
+    let (p, warnings) = prefs.from_alttab(xml) catch {
+        prefs.BadExport { .. } => {
+            std.sys.Stdio.eprintln("alttab: AltTab's settings can't be read")
+            return 1
+        }
+    }
+    for w in warnings { std.sys.Stdio.eprintln("alttab: ${w.message}") }
+    let old: str = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => ""
+        std.Malformed { .. } => ""
+    }
+    if !save_config(path, prefs.update_toml(old, p)) {
+        std.sys.Stdio.eprintln("alttab: can't write $path")
+        return 1
+    }
+    say("Copied AltTab's settings into $path\n")
+}

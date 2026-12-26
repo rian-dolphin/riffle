@@ -1,0 +1,13 @@
+namespace alttab
+
+test "an effect replaces the one waiting in its slot, and runs when its delay is over" {
+    let l = Later {}
+    wait_for(mut l, .ReadFocus { pid: 7, after: 100 }, 0)
+    wait_for(mut l, .ReadFocus { pid: 7, after: 100 }, 50)
+    wait_for(mut l, .ReadFocus { pid: 8, after: 20 }, 50)
+    assert next_due(l) == .Some(70)
+    assert take_due(mut l, 60).is_empty()
+    assert take_due(mut l, 100) == [track.Effect.ReadFocus { pid: 8, after: 20 }]
+    assert take_due(mut l, 150) == [track.Effect.ReadFocus { pid: 7, after: 100 }]
+    assert next_due(l) is .None
+}

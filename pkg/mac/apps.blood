@@ -54,3 +54,5 @@ priv fn is_xpc(pid: i32) -> bool needs { Sys } {
 pub fn frontmost() -> i32 needs { Sys } {
     pooled() { if Sys.front_app(Sys.workspace(Sys.workspace_class())) is .Some(a) { Sys.app_pid(a) } else { 0 } }
 }
+
+pub fn own_pid() -> i32 needs { Sys } { Sys.getpid() }

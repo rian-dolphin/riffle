@@ -1,0 +1,72 @@
+/// Where the files are, and following the config file.
+namespace alttab
+
+/// Overrides the config file's path. A daemon started with it keeps its socket beside that file and leaves
+/// login items alone, so a test can't disturb the real one.
+priv const CONFIG_VAR: str = "ALTTAB_CONFIG"
+
+priv struct Paths { config: str, socket: str, is_test: bool }
+
+priv fn find_paths() -> Paths needs { std.sys.Env } {
+    let home = std.sys.home_dir() ?? "/tmp"
+    if std.sys.Env.var(CONFIG_VAR) is .Some(own) && own != "" {
+        return Paths { config: own.clone(), socket: std.path.join(std.path.parent(own) ?? ".", "sock"), is_test: true }
+    }
+    let base = std.sys.Env.var("XDG_CONFIG_HOME") ?? ""
+    if base == "" { base = std.path.join(home, ".config") }
+    Paths {
+        config: std.path.join(base, "alttab-blood/config.toml")
+        socket: std.path.join(home, "Library/Application Support/alttab-blood/sock")
+        is_test: false
+    }
+}
+
+/// What a file looked like, to notice that it changed.
+@derive(Copy, Eq)
+priv struct Seen { len: u64, modified: i64, inode: u64 }
+
+priv struct ConfigFile { path: str, seen: Option<Seen> = .None }
+
+priv fn look(path: str) -> Option<Seen> needs { std.sys.Fs } {
+    try {
+        // Through a symlink, as dotfiles often are.
+        let s = std.sys.Fs.stat(std.sys.Fs.resolve(path)?)?
+        .Some(Seen { len: s.len, modified: s.modified.ns, inode: s.inode })
+    } catch { std.sys.IoError { .. } => .None }
+}
+
+/// The settings in the file when it changed since the last call. `.None` when it didn't, or when it can't
+/// be read or has a syntax error: whatever was in force stays.
+priv fn changed_config(mut f: ConfigFile) -> Option<prefs.Prefs> needs { std.sys.Fs, std.sys.Stdio } {
+    let now = look(f.path)
+    if now is .None || now == f.seen { return .None }
+    f.seen = now
+    let text: str = try { std.sys.Fs.read_text(f.path)? } catch {
+        std.sys.IoError { .. } => return .None
+        std.Malformed { .. } => return .None
+    }
+    let (p, warnings) = prefs.parse(text)
+    let broken = false
+    for w in warnings {
+        std.sys.Stdio.eprintln("${f.path}:${w.line}: ${w.message}")
+        if w.message.starts_with("syntax error") { broken = true }
+    }
+    if broken { .None } else { .Some(p) }
+}
+
+/// The settings to start with, writing the defaults on the very first run. The flag says it was that.
+priv fn first_config(mut f: ConfigFile) -> (prefs.Prefs, bool) needs { std.sys.Fs, std.sys.Stdio } {
+    if look(f.path) is .Some(_) { return (changed_config(mut f) ?? prefs.Prefs.new(), false) }
+    let p = prefs.Prefs.new()
+    if !save_config(f.path, prefs.to_toml(p)) { std.sys.Stdio.eprintln("can't write ${f.path}") }
+    f.seen = look(f.path)
+    (p, true)
+}
+
+priv fn save_config(path: str, text: str) -> bool needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?
+        std.sys.Fs.write_atomic(path, std.bytes.of_str(text))?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
