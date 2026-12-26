@@ -1,0 +1,23 @@
+/// `e2e.snap.main PID OUT.png`: saves the pixels of the largest visible window of a process.
+namespace e2e.snap
+
+pub fn main() needs { std.sys.Env, std.sys.Threads, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.len() != 2 { return }
+    let pid = (std.num.parse_u64(args[0]) ?? 0).to_i32()
+    provide { mac.Sys, e2e.Post } {
+        mac.join_app_kit()
+        let hub = mac.Hub.open()
+        let best: Option<mac.Surface> = .None
+        for s in mac.survey([]).surfaces {
+            if s.pid != pid || !s.visible { continue }
+            if best is .Some(b) && b.frame.w * b.frame.h >= s.frame.w * s.frame.h { continue }
+            best = .Some(s.clone())
+        }
+        if best is .Some(s) {
+            std.sys.Stdio.eprintln("window ${s.id.raw} level ${s.level} ${s.frame}")
+            e2e.save_picture(mut hub, s.id, args[1])
+        }
+        mac.Hub.close(move hub)
+    }
+}

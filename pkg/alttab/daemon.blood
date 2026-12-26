@@ -914,7 +914,10 @@ priv fn Daemon.on_panel(mut d: Daemon, e: panel.Event) needs { World, std.sys.St
             let .Some(s) = std.mem.replace(mut d.session, .None) else { return }
             // The last event of a field that has just been left.
             let on = s.search is .Some(_)
-            if on { search_for(mut s, text) }
+            if on {
+                search_for(mut s, text)
+                d.log("search '$text'")
+            }
             d.session = .Some(s)
             if on { d.present() }
         }

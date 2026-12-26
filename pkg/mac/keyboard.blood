@@ -9,8 +9,8 @@ priv const NO_DEAD_KEYS: u32 = 1
 /// The modifiers down now, as `CGEventFlags`, whatever a tap has or hasn't seen.
 pub fn held_flags() -> u64 needs { Sys } { Sys.held_flags(0) }
 
-/// Whether the key is down now.
-pub fn key_held(code: u16) -> bool needs { Sys } { Sys.key_down(0, code) != 0 }
+/// Whether the key is down now. Asks the hardware's state: the session's misses presses a tap swallowed.
+pub fn key_held(code: u16) -> bool needs { Sys } { Sys.key_down(1, code) != 0 }
 
 /// How long a key is held before it repeats, and the time between repeats, in ms, from System Settings.
 pub fn key_repeat() -> (u64, u64) needs { Sys } {

@@ -17,13 +17,18 @@ priv const HOLD: u64 = 0xC_0000
 @derive(Copy)
 @repr(C) priv struct Point { x: f64, y: f64 }
 
-priv extern service Post {
+extern service Post {
     fn key(source: u64, code: u16, down: bool) -> u64 = "CGEventCreateKeyboardEvent"
     fn mouse(source: u64, kind: u32, move at: Point, button: u32) -> u64 = "CGEventCreateMouseEvent"
     fn set_flags(e: u64, flags: u64) = "CGEventSetFlags"
     fn set_text(e: u64, n: u64, @ptr chars: [u16]) = "CGEventKeyboardSetUnicodeString"
     fn post(at: u32, e: u64) = "CGEventPost"
     fn release(e: u64) = "CFRelease"
+    fn file_url(alloc: u64, @ptr path: [u8], n: i64, folder: bool) -> u64 = "CFURLCreateFromFileSystemRepresentation"
+    fn string(alloc: u64, s: std.ffi.CStr, encoding: u32) -> u64 = "CFStringCreateWithCString"
+    fn png_to(url: u64, kind: u64, n: u64, options: u64) -> u64 = "CGImageDestinationCreateWithURL"
+    fn png_add(to: u64, image: u64, info: u64) = "CGImageDestinationAddImage"
+    fn png_done(to: u64) -> bool = "CGImageDestinationFinalize"
     fn kill(pid: i32, signal: i32) -> i32 = "kill"
     fn idle(state: i32, kind: u32) -> f64 = "CGEventSourceSecondsSinceLastEventType"
 }
@@ -458,10 +463,112 @@ priv fn Rig.run(mut r: Rig, name: str) needs { World, std.sys.Stdio, std.sys.Uni
         "lost" => {
             hold()
             tap(F19, HOLD)
-            r.pause(100)
-            // The release goes missing: only the flags of the next events tell.
+            r.pause(150)
+            // A daemon that stops answering: macOS gives up on its tap, and it never sees the release.
+            let pid = if r.daemon is .Some(d) { d.pid().to_i32() } else { 0 }
+            let _ = Post.kill(pid, 17)
             let_go()
-            r.expect_front("the release commits", B)
+            r.pause(2500)
+            let _ = Post.kill(pid, 19)
+            r.expect_front("a release that never arrives still ends the session", B)
+            tap(F18, 0)
+            r.pause(100)
+            r.check("and the keyboard is free again", read_log(r.folder, "alpha.log").contains("key $F18"), "F18 didn't arrive")
+        }
+        "delay" => {
+            r.configure(("window_display_delay_ms = 0", "window_display_delay_ms = 250"))?
+            let _ = r.heard("config", 2500)
+            hold()
+            tap(F19, HOLD)
+            r.pause(60)
+            let_go()
+            r.expect_front("released before the delay is over, it switches", B)
+            r.check("without ever showing the panel", r.heard("shown", 400) is .None, "it was shown")
+            hold()
+            tap(F19, HOLD)
+            r.check("held longer, the panel comes", r.heard("shown", 600) is .Some(_), "it didn't")
+            tap(53, HOLD)
+            let_go()
+            r.configure(("", ""))?
+            let _ = r.heard("config", 2500)
+        }
+        "repeat" => {
+            hold()
+            send(F19, true, HOLD)
+            r.pause(1500)
+            send(F19, false, HOLD)
+            let_go()
+            r.expect_front("a held key runs to the end of the list and stops there", C)
+        }
+        "click" => {
+            let (x, y) = mac.cursor()
+            hold()
+            tap(F19, HOLD)
+            r.pause(200)
+            let at = r.panel_frame()
+            click(1, at.x + at.w - 100.0, at.y + at.h * 0.6)
+            click(2, at.x + at.w - 100.0, at.y + at.h * 0.6)
+            r.expect_front("a click on a tile goes to its window", C)
+            let_go()
+            mac.move_cursor(x, y)
+        }
+        "slots" => {
+            hold()
+            tap(F19, HOLD)
+            r.pause(100)
+            tap(F18, HOLD)
+            let line = r.heard("open 1", 500) ?? ""
+            r.check("another shortcut takes over the open panel, with its own list", line.contains(B) && !line.contains(D), line)
+            r.pause(60)
+            let_go()
+            r.expect_front("and releasing switches", B)
+        }
+        "cli" => {
+            let _ = ipc.ask("${r.folder}/sock", .Show { shortcut: 0 }, 3000) ?? .Done
+            r.check("`alttab show` opens the switcher", r.heard("shown", 500) is .Some(_), "not in the trace")
+            r.pause(600)
+            tap(124, 0x80_0000)
+            tap(36, 0)
+            r.expect_front("which stays until Return", D)
+        }
+        "accents" => {
+            hold()
+            tap(F19, HOLD)
+            tap(1, HOLD)
+            let_go()
+            r.pause(200)
+            // c, h, then Option-e and e: a dead key, which only a real text field can put together.
+            tap(8, 0)
+            tap(4, 0)
+            send(58, true, ALT)
+            tap(14, ALT)
+            send(58, false, 0)
+            r.pause(60)
+            tap(14, 0)
+            let line = r.heard("search 'ché'", 500)
+            r.check("a dead key composes in the search field", line is .Some(_), "no 'ché' in the trace")
+            tap(36, 0)
+            r.expect_front("and the search still finds the window", C)
+        }
+        "settings" => {
+            let env: Vec<str> = ["ALTTAB_CONFIG=${r.folder}/config.toml"]
+            for name in ["HOME", "PATH", "TMPDIR", "USER"] { if std.sys.Env.var(name) is .Some(v) { env.push("$name=$v") } }
+            let window = child(r.alttab, ["settings"], "${r.folder}/settings.log", .Some(env))?
+            let pid = window.pid().to_i32()
+            r.pause(2500)
+            r.check("the settings window comes to the front", mac.frontmost() == pid, "front is ${mac.frontmost()}, not $pid")
+            r.skip()
+            hold()
+            tap(F19, HOLD)
+            let_go()
+            r.check("and gets the shortcut's keys", r.heard("open 0", 300) is .None, "the switcher opened")
+            window.abort()
+            r.pause(500)
+            r.visit([B, A])
+            hold()
+            tap(F19, HOLD)
+            let_go()
+            r.expect_front("once it is closed, the shortcut works again", B)
         }
         "killed" => {
             hold()
@@ -484,12 +591,8 @@ priv fn Rig.run(mut r: Rig, name: str) needs { World, std.sys.Stdio, std.sys.Uni
             r.pause(600)
             let at = r.panel_frame()
             r.check("the panel is on screen", at.w > 0.0, "no panel window")
-            let cmd = std.sys.command("/usr/sbin/screencapture")
-            for a in ["-x", "-R", "${at.x.to_u64()},${at.y.to_u64()},${at.w.to_u64()},${at.h.to_u64()}", "${r.folder}/panel.png"] { cmd.args.push(a.clone()) }
-            let _ = std.sys.Process.run(cmd) catch {
-                std.sys.IoError { .. } => return
-                std.sys.Nonzero { .. } => return
-            }
+            // Not `screencapture`: it can make macOS ask the user about the terminal's Screen Recording.
+            save_picture(mut r.hub, r.panel_id(), "${r.folder}/panel.png")
             tap(53, HOLD)
             let_go()
         }
@@ -497,14 +600,53 @@ priv fn Rig.run(mut r: Rig, name: str) needs { World, std.sys.Stdio, std.sys.Uni
     }
 }
 
-/// Where the daemon's panel is.
-priv fn Rig.panel_frame(r: Rig) -> model.Rect needs { mac.Sys } {
+/// The daemon's panel.
+priv fn Rig.panel(r: Rig) -> Option<mac.Surface> needs { mac.Sys } {
     let pid = if r.daemon is .Some(d) { d.pid().to_i32() } else { 0 }
-    for s in mac.survey([]).surfaces { if s.pid == pid && s.level == 101 && s.visible { return s.frame } }
-    model.Rect {}
+    for s in mac.survey([]).surfaces { if s.pid == pid && s.level == 101 && s.visible { return .Some(s.clone()) } }
+    .None
 }
 
-priv const CASES: [str; 13] = ["quick", "cycle", "back", "escape", "arrows", "search", "minimized", "reload", "fifty", "outside", "killed", "shot", "act"]
+priv fn Rig.panel_frame(r: Rig) -> model.Rect needs { mac.Sys } { if r.panel() is .Some(s) { s.frame } else { model.Rect {} } }
+priv fn Rig.panel_id(r: Rig) -> model.WindowId needs { mac.Sys } { if r.panel() is .Some(s) { s.id } else { model.WindowId { raw: 0 } } }
+
+/// Writes one window's own pixels, without what is behind it, as a PNG.
+fn save_picture(mut hub: mac.Hub, id: model.WindowId, path: str) needs { mac.Sys, Post } {
+    hub.ask(.Capture { id, width: 4000, height: 4000, tag: 7 })
+    let end = mac.now() + 2000 * MS
+    while mac.now() < end {
+        hub.wait(0.01)
+        mac.pump_app_kit()
+        while hub.next() is .Some(n) {
+            if n.news is .Captured { tag, image, .. } && tag == 7 {
+                if image is .Some(i) {
+                    write_png(i.address(), path)
+                    i.release()
+                }
+                return
+            }
+        }
+    }
+}
+
+priv fn write_png(image: u64, path: str) needs { Post } {
+    let bytes = std.bytes.of_str(path)
+    let url = Post.file_url(0, bytes, bytes.len().to_i64(), false)
+    let kind = Post.string(0, c"public.png", 0x0800_0100)
+    let to = Post.png_to(url, kind, 1, 0)
+    if to != 0 {
+        Post.png_add(to, image, 0)
+        let _ = Post.png_done(to)
+        Post.release(to)
+    }
+    Post.release(kind)
+    Post.release(url)
+}
+
+priv const CASES: [str; 21] = [
+    "quick", "cycle", "back", "escape", "arrows", "repeat", "click", "slots", "cli", "delay", "search", "accents", "minimized",
+    "reload", "fifty", "outside", "settings", "lost", "killed", "shot", "act",
+]
 
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Threads } {
     let args = std.os.args()
