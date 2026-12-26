@@ -30,7 +30,7 @@ A key may appear once.
 - Keep `…`, and use your language's quotation marks in place of `“ ”`.
 - Use the words macOS itself uses in your language, for example for Screen Recording, Accessibility, Space,
   Dock, menu bar and System Settings.
-- Leave `AltTab` and `Blood` untranslated.
+- Leave `Riffle`, `AltTab` (the original app) and `Blood` untranslated, the first two in Latin letters.
 - `SearchWords...` are not shown: they are extra words the settings search matches. Keep the English
   words and add yours after them.
 - Short is better: labels sit beside controls, and `Small`, `Medium`, `Large`, `Auto`, `Light`, `Dark`,
@@ -44,7 +44,7 @@ string count as translated.
 Set the language in the settings window (General), or render every page to PNG:
 
 ```sh
-blood build settings.shots.main -o /tmp/alttab-shots
+blood build settings.shots.main -o /tmp/riffle-shots
 printf '[general]\nlanguage = "de"\n' > /tmp/de.toml
-mkdir -p /tmp/shots-de && /tmp/alttab-shots /tmp/shots-de /tmp/de.toml
+mkdir -p /tmp/shots-de && /tmp/riffle-shots /tmp/shots-de /tmp/de.toml
 ```

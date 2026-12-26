@@ -1,6 +1,6 @@
-# alttab-blood
+# Riffle
 
-A window switcher for macOS, written in [Blood](https://github.com/anomalyco/blood). It is a rewrite of
+Riffle is a window switcher for macOS, written in [Blood](https://github.com/anomalyco/blood). It is a rewrite of
 [AltTab](https://github.com/lwouis/alt-tab-macos), not a line-by-line port.
 
 Hold a key, tap another, and pick any window from a panel of live thumbnails. It works, but it is young: nobody
@@ -34,8 +34,8 @@ and releasing still work then, but Escape and the other keys don't.
 
 ## Settings
 
-Open them from the menu-bar icon, with `alttab settings`, or by opening the app again. They are kept in
-`~/.config/alttab-blood/config.toml` (`$XDG_CONFIG_HOME` is honoured), written with every setting and its choices on
+Open them from the menu-bar icon, with `riffle settings`, or by opening the app again. They are kept in
+`~/.config/riffle/config.toml` (`$XDG_CONFIG_HOME` is honoured), written with every setting and its choices on
 the first run. A file with a syntax error is ignored until it is fixed. For example:
 
 ```toml
@@ -61,21 +61,21 @@ bundle_id = "com.apple.ScreenSharing"
 ignore = "fullscreen"
 ```
 
-`alttab import-alttab` copies the settings of AltTab into this file.
+`riffle import-alttab` copies the settings of AltTab into this file.
 
 ## Command line
 
-The binary is in the app: `AltTab Blood.app/Contents/MacOS/alttab`.
+The binary is in the app: `Riffle.app/Contents/MacOS/riffle`.
 
 ```text
-alttab                          run the switcher
-alttab settings                 open the settings window
-alttab list [--json]            print the open windows
-alttab focus <WINDOW>           switch to a window from the list
-alttab action <ACTION> <WINDOW> close, minimize, fullscreen, hide or quit
-alttab show [N]                 open the switcher for shortcut N, and leave it open
-alttab import-alttab            copy AltTab's settings
-alttab quit                     stop the switcher
+riffle                          run the switcher
+riffle settings                 open the settings window
+riffle list [--json]            print the open windows
+riffle focus <WINDOW>           switch to a window from the list
+riffle action <ACTION> <WINDOW> close, minimize, fullscreen, hide or quit
+riffle show [N]                 open the switcher for shortcut N, and leave it open
+riffle import-alttab            copy AltTab's settings
+riffle quit                     stop the switcher
 ```
 
 ## Build and install
@@ -89,7 +89,7 @@ Requirements:
 Build the app bundle:
 
 ```sh
-scripts/bundle.sh                 # builds alttab.main in release mode, writes dist/AltTab Blood.app
+scripts/bundle.sh                 # builds riffle.main in release mode, writes dist/Riffle.app
 scripts/bundle.sh --out ~/Desktop # write the bundle somewhere else
 ```
 
@@ -98,9 +98,9 @@ change on every build, so permissions given to an earlier build don't apply to t
 Settings still shows them switched on. Quit the app and build with `scripts/bundle.sh --reset-permissions` to clear
 them, then grant them again.
 To avoid that, create a local certificate with `scripts/signing-identity.sh` (it prints the steps)
-and build with `SIGN_IDENTITY="AltTab Blood Local Signing" scripts/bundle.sh`.
+and build with `SIGN_IDENTITY="Riffle Local Signing" scripts/bundle.sh`.
 
-Copy `dist/AltTab Blood.app` to `/Applications` yourself if you want it there. The script does not install it.
+Copy `dist/Riffle.app` to `/Applications` yourself if you want it there. The script does not install it.
 
 First run and permissions:
 
@@ -125,4 +125,7 @@ search field.
 
 ## Licence
 
-GPL-3.0, like AltTab. See [LICENSE.md](LICENSE.md).
+Riffle is based on [AltTab](https://github.com/lwouis/alt-tab-macos) by lwouis and contributors, rewritten in Blood in
+December 2026. It includes translations from AltTab. It is not affiliated with or endorsed by the AltTab project.
+
+GPL-3.0. See [LICENSE.md](LICENSE.md).

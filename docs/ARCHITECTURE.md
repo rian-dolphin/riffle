@@ -1,11 +1,11 @@
 # Architecture
 
-One binary, `alttab`, with two roles:
+One binary, `riffle`, with two roles:
 
-- **Daemon** (`alttab`, no arguments): menu-bar app without a Dock icon. Tracks windows, taps the keyboard, shows the switcher.
-- **Settings** (`alttab settings`): a separate process with a `pkg/ui` window. It edits the config file; the daemon watches that file and reloads. A settings crash or hang can't affect switching.
+- **Daemon** (`riffle`, no arguments): menu-bar app without a Dock icon. Tracks windows, taps the keyboard, shows the switcher.
+- **Settings** (`riffle settings`): a separate process with a `pkg/ui` window. It edits the config file; the daemon watches that file and reloads. A settings crash or hang can't affect switching.
 
-Other verbs (`alttab list|focus|show|...`) talk to the running daemon over a Unix socket.
+Other verbs (`riffle list|focus|show|...`) talk to the running daemon over a Unix socket.
 
 ## Packages
 
@@ -24,18 +24,18 @@ turn OS state into `model` values and `model` values into OS calls.
 | `panel` | native | `NSApplication`, the switcher panel and its layers, the preview panel, the menu-bar item |
 | `settings` | native | the settings window |
 | `ipc` | sockets | command-line parsing, the request protocol, the daemon's Unix socket server and its client |
-| `alttab` | app | `main`: the loop, the shared `Board`, sessions, picture cache, config file, command line |
+| `riffle` | app | `main`: the loop, the shared `Board`, sessions, picture cache, config file, command line |
 | `e2e` | test | a driver and a test app: the real daemon, synthetic keys, windows of its own |
 
 Dependencies point down this list's order only: pure packages depend on `model` (and `prefs` where they need
-settings), native packages on pure ones, `alttab` on everything.
+settings), native packages on pure ones, `riffle` on everything.
 
 ## Threads
 
 | Thread | Does | Never |
 |---|---|---|
 | main | owns all state (`Daemon`): `track`, the session, the panel, the config | waits on another app |
-| `alttab.input` | the event tap: runs `keys` on each event and decides on the spot whether it is ours | waits, except for the `Board` lock |
+| `riffle.input` | the event tap: runs `keys` on each event and decides on the spot whether it is ours | waits, except for the `Board` lock |
 | 6 Accessibility workers | reads and actions, each app always on the same one | |
 | 1 WindowServer worker, 3 picture workers | surveys, the app list, badges; captures and icons | |
 | the socket's | one command-line request at a time, answered by main | |
@@ -88,8 +88,8 @@ Keys typed meanwhile are kept in order. Idle: under 0.1% of a core, 25 to 35 MB.
 
 ## Environment
 
-For tests: `ALTTAB_CONFIG` names the config file; the socket moves beside it and login items are left alone.
-`ALTTAB_SECONDS` makes the daemon quit by itself. `ALTTAB_TRACE` prints openings, switches and their timings.
+For tests: `RIFFLE_CONFIG` names the config file; the socket moves beside it and login items are left alone.
+`RIFFLE_SECONDS` makes the daemon quit by itself. `RIFFLE_TRACE` prints openings, switches and their timings.
 `FILE.no-control` and `FILE.no-record` beside that config act as a missing permission, `FILE.no-tap` as a refused event
 tap, and `FILE.stall` makes the main thread hang while it exists, for 30 s at most.
 
