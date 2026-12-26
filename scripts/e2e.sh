@@ -1,6 +1,7 @@
 #!/bin/sh
-# Drives the real app with synthetic keys against test windows of its own. Takes over the keyboard for a
-# minute or two, so it refuses to start while someone is using the Mac (E2E_ANYWAY=1 overrides).
+# Drives the real app with synthetic keys and clicks against test windows of its own. Takes over the Mac for
+# about five minutes, so it refuses to start while someone is using it (E2E_ANYWAY=1 overrides) and stops when
+# someone does.
 #
 # Usage: scripts/e2e.sh [CASE...]    cases are listed in pkg/e2e/driver.blood
 #

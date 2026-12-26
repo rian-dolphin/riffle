@@ -88,7 +88,7 @@ fn Rig.press_command_tab(mut r: Rig) -> bool needs { World, std.sys.Stdio } {
 fn Rig.command_tab(mut r: Rig) needs { World, std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Process, std.sys.Env } fails { std.sys.IoError } {
     r.check("the system's Command-Tab is on to begin with", mac.system_command_tab(), "it is off")
     r.configure(("hold = \"ctrl+alt\"\nnext = \"f19\"", "hold = \"cmd\"\nnext = \"tab\""))?
-    r.check("a cmd+tab shortcut turns it off", r.until(2500) { mut q => !mac.system_command_tab() }, "still on")
+    r.check("a cmd+tab shortcut turns it off", r.until(2500) { _ => !mac.system_command_tab() }, "still on")
     let system = r.press_command_tab()
     let ours = r.panel() is .Some(_)
     send(CMD_KEY, false, 0)
@@ -110,7 +110,7 @@ fn Rig.command_tab(mut r: Rig) needs { World, std.sys.Stdio, std.sys.Unix, std.s
         r.start_daemon()?
         let off = !mac.system_command_tab()
         r.end_daemon(signal)
-        r.check("off while running and on again after $called", off && r.until(2500) { mut q => mac.system_command_tab() }, "off while running: $off, on now: ${mac.system_command_tab()}")
+        r.check("off while running and on again after $called", off && r.until(2500) { _ => mac.system_command_tab() }, "off while running: $off, on now: ${mac.system_command_tab()}")
     }
 
     r.start_daemon()?
@@ -131,7 +131,7 @@ fn Rig.command_tab(mut r: Rig) needs { World, std.sys.Stdio, std.sys.Unix, std.s
     r.check("and afterwards the tap has the keys again", !system, "the Dock has a new window")
     r.expect_front("which still switch", B)
     r.configure(("hold = \"ctrl+alt\"\nnext = \"f18\"", "hold = \"cmd\"\nnext = \"`\""))?
-    r.check("and on when no shortcut wants it", r.until(2500) { mut q => mac.system_command_tab() }, "still off")
+    r.check("and on when no shortcut wants it", r.until(2500) { _ => mac.system_command_tab() }, "still off")
     r.visit([B, A])
     send(CMD_KEY, true, CMD)
     tap(BACKTICK, CMD)
@@ -517,7 +517,7 @@ fn Rig.bare(mut r: Rig) needs { World, std.sys.Stdio, std.sys.Unix, std.sys.Net,
     let (x, y) = r.open_at("E2E")
     middle_click(x, y)
     let pid = if r.gamma is .Some(g) { g.pid().to_i32() } else { 0 }
-    let gone = r.until(2500) { mut q => mac.apps().find_index({ a => a.pid == pid }) is .None }
+    let gone = r.until(2500) { _ => mac.apps().find_index({ a => a.pid == pid }) is .None }
     r.check("a middle click quits it", gone, "it still runs")
     r.leave_panel()
     r.end_gamma()
@@ -644,7 +644,7 @@ fn Rig.menu(mut r: Rig) needs { World, std.sys.Stdio, std.sys.Unix, std.sys.Net,
     let pid = if r.daemon is .Some(d) { d.pid().to_i32() } else { 0 }
     r.pick_menu(3)
     let window: Option<mac.Surface> = .None
-    let _ = r.until(1500) { mut q =>
+    let _ = r.until(1500) { _ =>
         for s in mac.survey([]).surfaces { if s.pid == pid && s.visible && s.frame.w == 560.0 { window = .Some(s.clone()) } }
         window is .Some(_)
     }
@@ -698,7 +698,7 @@ fn Rig.settings_window(mut r: Rig) needs { World, std.sys.Stdio, std.sys.Unix, s
     let window = child(r.alttab, ["settings"], "${r.folder}/settings.log", .Some(env))?
     let pid = window.pid().to_i32()
     let at: Option<mac.Surface> = .None
-    let _ = r.until(4000) { mut q =>
+    let _ = r.until(4000) { _ =>
         for s in mac.survey([]).surfaces { if s.pid == pid && s.visible && s.level == 0 && s.frame.w > 700.0 { at = .Some(s.clone()) } }
         at is .Some(_) && mac.frontmost() == pid
     }
@@ -764,7 +764,7 @@ fn Rig.play(mut r: Rig, what: str, on: bool) needs { World, std.sys.Stdio, std.s
 
 fn Rig.stuck(mut r: Rig) needs { World, std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Process, std.sys.Env } fails { std.sys.IoError } {
     r.configure(("hold = \"ctrl+alt\"\nnext = \"f19\"", "hold = \"cmd\"\nnext = \"tab\""))?
-    let _ = r.until(2500) { mut q => !mac.system_command_tab() }
+    let _ = r.until(2500) { _ => !mac.system_command_tab() }
     r.visit([B, A])
     r.play("stall", true)?
     // The first press is ours and waits; the tap gives up on the main thread at the first event three seconds later.
@@ -777,7 +777,7 @@ fn Rig.stuck(mut r: Rig) needs { World, std.sys.Stdio, std.sys.Unix, std.sys.Net
     r.check("with the main thread stuck, keys reach the app in front", read_log(r.folder, "alpha.log").contains("key $F18"), "F18 didn't arrive")
     r.check("and the system's Command-Tab is back", mac.system_command_tab(), "still off")
     r.play("stall", false)?
-    r.check("off again once it moves", r.until(2500) { mut q => !mac.system_command_tab() }, "still on")
+    r.check("off again once it moves", r.until(2500) { _ => !mac.system_command_tab() }, "still on")
     r.visit([B, A])
     send(CMD_KEY, true, CMD)
     tap(TAB, CMD)
@@ -797,18 +797,18 @@ fn Rig.stuck(mut r: Rig) needs { World, std.sys.Stdio, std.sys.Unix, std.sys.Net
     r.pause(1500)
     r.check("refused a tap, it leaves Command-Tab to the system", mac.system_command_tab(), "off")
     r.play("no-tap", false)?
-    r.check("and takes it once it gets one", r.until(3000) { mut q => !mac.system_command_tab() }, "still on")
+    r.check("and takes it once it gets one", r.until(3000) { _ => !mac.system_command_tab() }, "still on")
     r.play("no-tap", true)?
-    r.check("a tap that ends gives it back", r.until(2500) { mut q => mac.system_command_tab() }, "still off")
+    r.check("a tap that ends gives it back", r.until(2500) { _ => mac.system_command_tab() }, "still off")
     r.play("no-tap", false)?
-    let _ = r.until(3000) { mut q => !mac.system_command_tab() }
+    let _ = r.until(3000) { _ => !mac.system_command_tab() }
     r.visit([B, A])
     send(CMD_KEY, true, CMD)
     tap(TAB, CMD)
     send(CMD_KEY, false, 0)
     r.expect_front("and a new one works", B)
     r.configure(("", ""))?
-    let _ = r.until(2500) { mut q => mac.system_command_tab() }
+    let _ = r.until(2500) { _ => mac.system_command_tab() }
 }
 
 fn Rig.quit_twice(mut r: Rig) needs { World, std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Process, std.sys.Env } fails { std.sys.IoError } {
@@ -838,7 +838,7 @@ fn Rig.quit_twice(mut r: Rig) needs { World, std.sys.Stdio, std.sys.Unix, std.sy
     r.pause(100)
     tap(ESCAPE, HOLD)
     let_go()
-    let gone = r.until(6000) { mut q => mac.apps().find_index({ a => a.pid == pid }) is .None }
+    let gone = r.until(6000) { _ => mac.apps().find_index({ a => a.pid == pid }) is .None }
     r.check("one that hangs is made to", gone, "it still runs")
     r.end_gamma()
 }
