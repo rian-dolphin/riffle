@@ -1,0 +1,63 @@
+/// `blood bench pkg/track/`: 200 windows in 40 apps, 5 of them tab groups of 4.
+namespace track
+
+priv fn crowd() -> Desk {
+    let d = Desk.new()
+    for i in 0..37 { d.apps.push(AppFacts { pid: 100 + i.to_i32(), name: "app $i" }) }
+    for i in 0..185 {
+        let id = d.place(d.apps[i % 40].pid, "window $i", i.to_f64())
+        if i % 40 == 1 { for _ in 0..3 { let _ = d.place_tab(id, "tab") } }
+    }
+    d.boot()
+    d.rest(5000)
+    d
+}
+
+pub fn bench_focus(mut b: std.perf.Bencher) -> u64 {
+    let d = crowd()
+    let n: u64 = 0
+    let now = d.now
+    while b.step() {
+        now += 1000
+        n += 1
+        let _ = reduce(mut d.s, .Focused { pid: d.apps[(n % 185) % 40].pid, id: wid(d.wins[184 - n % 185].tabs[0].id) }, now)
+    }
+    n
+}
+
+pub fn bench_tab_switch(mut b: std.perf.Bencher) -> u64 {
+    let d = crowd()
+    let w = d.real(d.next_id - 1)
+    for i in 0..d.wins.len() {
+        if d.wins[i].tabs.len() > 1 { w = i }
+    }
+    let ids = [wid(t.id) for t in d.wins[w].tabs]
+    let n: u64 = 0
+    let now = d.now
+    while b.step() {
+        now += 1000
+        let _ = reduce(mut d.s, .Joined { id: ids[(n + 1) % 2], space: 1 }, now)
+        let _ = reduce(mut d.s, .Left { id: ids[n % 2], space: 1 }, now)
+        n += 1
+    }
+    n
+}
+
+pub fn bench_full_reading(mut b: std.perf.Bencher) -> u64 {
+    let d = crowd()
+    let rows = d.rows(true)
+    let n: u64 = 0
+    let now = d.now
+    while b.step() {
+        now += 1000
+        n += reduce(mut d.s, .Surfaces { issued: now, scope: .All, visible: [1], rows: rows.clone() }, now).len()
+    }
+    n
+}
+
+pub fn bench_windows(mut b: std.perf.Bencher) -> u64 {
+    let d = crowd()
+    let n: u64 = 0
+    while b.step() { n += d.s.windows().len() }
+    n
+}

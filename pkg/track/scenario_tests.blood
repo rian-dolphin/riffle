@@ -115,8 +115,16 @@ test "minimizing the focused window does too, and closing another window moves n
     d.minimize(a2, true)
     d.rest(400)
     assert d.shown() == [a1, a2, b]
+    // Safari has no window left to go to but the minimized one, which nobody is looking at.
+    d.close(a1)
+    assert d.shown() == [a2, b]
+    d.focus(b)
+    let c = d.open(SAFARI, "c", 120.0)
+    d.focus(c)
+    d.close(c)
+    assert d.shown() == [b, a2]
     d.close(a2)
-    assert d.shown() == [a1, b]
+    assert d.shown() == [b]
 }
 
 test "a windowless app keeps the place of its last window (#6154)" {
@@ -557,5 +565,31 @@ test "focus on a sheet is focus on its window" {
     d.tell(.Focused { pid: SAFARI, id: wid(900) })
     let sheet = Surface { id: wid(900), pid: SAFARI, parent: wid(a), frame: model.Rect { w: 400.0, h: 300.0 }, spaces: [1] }
     d.tell(.Surfaces { issued: d.now + 1, scope: .Ids([wid(900)]), visible: [1], rows: [move sheet] })
+    assert d.shown() == [a, b]
+}
+
+test "a reading sent before a window was created doesn't remove it" {
+    let d = Desk.new()
+    d.boot()
+    let issued = d.now
+    d.tell(.Created(wid(500)))
+    d.tell(.Surfaces { issued, scope: .All, visible: [1], rows: [] })
+    assert win_at(d.s, wid(500)) is .Some(_)
+    d.tell(.Surfaces { issued: d.now + 1, scope: .All, visible: [1], rows: [] })
+    assert win_at(d.s, wid(500)) is .None
+}
+
+test "a tab that was replaced and then dragged out takes the front when it is focused" {
+    let d = Desk.new()
+    let a = d.place(TERMINAL, "~", 10.0)
+    let b = d.place_tab(a, "~")
+    d.front = TERMINAL
+    d.boot()
+    assert d.shown() == [a] && is_tab(d, b)
+    // No focus notice: only the trade says that `b` leads now.
+    d.trade(a, b, 1)
+    assert d.shown() == [b]
+    d.tell(.Joined { id: wid(a), space: 1 })
+    d.tell(.Focused { pid: TERMINAL, id: wid(a) })
     assert d.shown() == [a, b]
 }

@@ -22,8 +22,6 @@ priv fn settle(mut s: State, pid: i32) {
         // A bar read while it was selected says nothing once it isn't.
         if !is_live(s.wins[i]) { s.wins[i].says.tabs = .Unread }
     }
-    // The order windows were found in must not decide which one claims a tab.
-    mine.sort_by { a, b => s.wins[a].row.id.raw.cmp(s.wins[b].row.id.raw) }
     part(mut s, mine)
     for i in mine {
         if is_live(s.wins[i]) { continue }
@@ -71,7 +69,8 @@ priv fn host_by_group(s: State, mine: Vec<u64>, i: u64) -> Option<u64> {
 ///
 /// A background tab keeps the frame it had when it was last selected, so an equal frame names its window.
 /// Merge All Windows is the exception: the absorbed windows keep their own cascaded frames, and there only
-/// an exact count will do. When more windows fit than the bar has tabs, titles decide.
+/// an exact count will do. Titles don't help: many apps give every tab the same one, and Terminal's window
+/// titles never equal its tab titles (#5785).
 priv fn claim(mut s: State, mine: Vec<u64>, h: u64) {
     let host = s.wins[h]
     if !is_live(host) { return }
@@ -84,22 +83,15 @@ priv fn claim(mut s: State, mine: Vec<u64>, h: u64) {
     if room == 0 { return }
     let same_frame: Vec<u64> = []
     let same_size: Vec<u64> = []
-    let rival = false
     for i in mine {
         let w = s.wins[i]
-        if i == h || w.fate != .Shown || !fits(w.row.frame, host.row.frame) { continue }
-        if tab_count(w) >= 2 {
-            rival = true
-            continue
-        }
-        if is_live(w) || is_held(s, w) { continue }
+        if w.fate != .Shown || is_live(w) || is_held(s, w) || !fits(w.row.frame, host.row.frame) { continue }
         same_size.push(i)
         if same_origin(w.row.frame, host.row.frame) { same_frame.push(i) }
     }
-    if same_frame.len() > room { same_frame = named(s, same_frame, h) }
     let tabs = if !same_frame.is_empty() && same_frame.len() <= room {
         move same_frame
-    } else if !rival && same_size.len() == room {
+    } else if same_size.len() == room {
         move same_size
     } else {
         return
@@ -110,12 +102,6 @@ priv fn claim(mut s: State, mine: Vec<u64>, h: u64) {
         s.wins[i].host = s.wins[h].row.id
         s.wins[i].group = s.wins[h].group
     }
-}
-
-/// Those of `among` whose title is on `h`'s tab bar.
-priv fn named(s: State, among: Vec<u64>, h: u64) -> Vec<u64> {
-    let .Bar { titles, .. } = s.wins[h].says.tabs else { return [] }
-    [i for i in among if titles.contains(s.wins[i].says.title)]
 }
 
 priv fn tab_count(w: Win) -> u64 {
