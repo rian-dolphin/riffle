@@ -1,0 +1,155 @@
+/// What the OS layer reports, and what it is asked to read next.
+///
+/// Three OS components each own part of the truth. The WindowServer owns surfaces (`Surface`), an app's
+/// accessibility tree owns what they mean (`Description`), and `NSWorkspace` owns processes (`AppFacts`)
+/// and which one is in front. All times are milliseconds on one monotonic clock.
+namespace track
+
+/// One row of a WindowServer query.
+@derive(Eq, Show)
+pub struct Surface {
+    pub id: model.WindowId
+    pub pid: i32
+    pub frame: model.Rect = model.Rect {}
+    pub level: i32 = 0
+    /// The surface this one is attached to (a sheet's window), or `0`. Native tabs report `0`.
+    pub parent: model.WindowId = model.WindowId { raw: 0 }
+    /// Drawn on a screen now: `attributes & 2`.
+    pub ordered_in: bool = true
+    /// `tags` bit 60.
+    pub minimized: bool = false
+    /// `spaceTypeMask & 0x20`.
+    pub fullscreen: bool = false
+    pub alpha: f64 = 1.0
+    /// Every Space holding it. A background tab is on none.
+    pub spaces: Vec<u64> = []
+    pub title: str = ""
+}
+
+@derive(Copy, Eq, Show)
+pub enum Role { Unread, Window, Other }
+
+@derive(Copy, Eq, Show)
+pub enum Subrole { Unread, Standard, Dialog, Floating, SystemDialog, Other }
+
+/// The native tab bar (`AXTabGroup`) of a window. Only the selected tab's window has one.
+@derive(Eq, Show)
+pub enum Tabs {
+    /// The read failed or ran out of time. Says nothing.
+    Unread
+    NoBar
+    /// `group` is the element's `AXUIElementID`: every tab of the window reports the same one while selected.
+    Bar { group: u64, titles: Vec<str> }
+}
+
+/// What accessibility says about one window.
+@derive(Eq, Show)
+pub struct Description {
+    pub id: model.WindowId
+    pub title: str = ""
+    pub role: Role = .Window
+    pub subrole: Subrole = .Standard
+    /// `kAXMain`.
+    pub main: bool = false
+    pub tabs: Tabs = .NoBar
+}
+
+@derive(Eq, Show)
+pub struct AppFacts {
+    pub pid: i32
+    pub bundle_id: str = ""
+    pub name: str = ""
+    pub hidden: bool = false
+    pub kind: model.AppKind = .Regular
+    /// The process type is `XPC!`.
+    pub xpc: bool = false
+    pub executable: str = ""
+}
+
+/// Which surfaces a reading asked for. One that was asked for and has no row no longer exists.
+@derive(Eq, Show)
+pub enum Scope {
+    /// Every surface on every Space, front to back, plus every id in `State.ids`: no list holds background tabs.
+    All
+    Ids(Vec<model.WindowId>)
+}
+
+/// `issued` is when a query was sent. Anything an event reported since is newer than its answer.
+@derive(Eq, Show)
+pub enum Event {
+    /// The switcher is about to show, or the app just started.
+    Refresh
+
+    /// Every running process, and the one in front.
+    Apps { issued: u64, front: i32, apps: Vec<AppFacts> }
+    /// A process started, or one of its facts changed.
+    AppSeen(AppFacts)
+    AppGone(i32)
+    /// The Dock badge text, `""` for none.
+    Badge { pid: i32, text: str }
+    /// `didActivateApplication`.
+    Activated(i32)
+
+    /// `visible` holds the Space each display showed when the rows were read.
+    Surfaces { issued: u64, scope: Scope, visible: Vec<u64>, rows: Vec<Surface> }
+    /// WindowServer notifications 811, 804, 806 or 807, 815, 816, 1325 and 1326.
+    Created(model.WindowId)
+    Destroyed(model.WindowId)
+    Reshaped(model.WindowId)
+    OrderedIn(model.WindowId)
+    OrderedOut(model.WindowId)
+    Joined { id: model.WindowId, space: u64 }
+    Left { id: model.WindowId, space: u64 }
+    /// 1329 or 1401: a display started showing another Space.
+    SpaceChanged
+
+    /// `kAXFocusedWindowChanged` or `kAXMainWindowChanged`: the app names its own key window.
+    Focused { pid: i32, id: model.WindowId }
+    /// The answer to `Effect.ReadFocus`; `id` is `0` when the app has no focused window.
+    FocusRead { pid: i32, id: model.WindowId, issued: u64 }
+    FocusUnanswered(i32)
+    /// The answer to `Effect.ReadApp`. Accessibility leaves out windows on other Spaces, so a missing one means nothing.
+    Described { pid: i32, issued: u64, windows: Vec<Description> }
+    AppUnanswered(i32)
+    Renamed { id: model.WindowId, title: str }
+    /// `kAXUIElementDestroyed`. Usually a close, but some apps drop the element on hide and make another.
+    ElementEnded(model.WindowId)
+}
+
+/// A query to run after `after` milliseconds. One waiting in the same slot (`Effect.same_slot`) is replaced.
+@derive(Eq, Show)
+pub enum Effect {
+    /// Answer with `Event.Apps`, then `Event.Surfaces` with `Scope.All`.
+    Snapshot { after: u64 }
+    /// Answer with `Event.Surfaces` for `ids`. `pid` is `0` while the owner is unknown.
+    ReadSurfaces { pid: i32, ids: Vec<model.WindowId>, after: u64 }
+    /// Answer with `Event.AppSeen` if the process is an app.
+    ReadProcess { pid: i32 }
+    /// Describe the app's `kAXWindows`, focused and main windows. `want` lists surfaces nobody has described
+    /// and `tabs` counts background tabs with no known window: both need the remote-token search.
+    ReadApp { pid: i32, want: Vec<model.WindowId>, tabs: u64, after: u64 }
+    /// `kAXFocusedWindow`, with a short timeout.
+    ReadFocus { pid: i32, after: u64 }
+}
+
+pub fn Effect.same_slot(a: Effect, b: Effect) -> bool {
+    match a {
+        .Snapshot { .. } => b is .Snapshot { .. },
+        .ReadSurfaces { pid, ids, .. } => match b {
+            .ReadSurfaces { pid: other, ids: others, .. } => pid == other && (pid != 0 || ids == others),
+            _ => false,
+        },
+        .ReadProcess { pid } => match b {
+            .ReadProcess { pid: other } => pid == other,
+            _ => false,
+        },
+        .ReadApp { pid, .. } => match b {
+            .ReadApp { pid: other, .. } => pid == other,
+            _ => false,
+        },
+        .ReadFocus { pid, .. } => match b {
+            .ReadFocus { pid: other, .. } => pid == other,
+            _ => false,
+        },
+    }
+}

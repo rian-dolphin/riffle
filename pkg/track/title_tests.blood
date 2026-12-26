@@ -1,0 +1,18 @@
+namespace track
+
+test "a one-line title is untouched, tabs and double spaces included" {
+    assert single_line("a  b\tc ") == "a  b\tc "
+    assert single_line("") == ""
+}
+
+test "a run of breaks and its indentation become one space" {
+    assert single_line("Channel\nFirst line") == "Channel First line"
+    assert single_line("a\r\nb\rc") == "a b c"
+    assert single_line("a  \n\n\t  b") == "a b"
+    assert single_line("a\u{85}b\u{2028}c\u{2029}d\u{0B}e\u{0C}f") == "a b c d e f"
+}
+
+test "breaks at the edges leave no space" {
+    assert single_line("\nTitle\n") == "Title"
+    assert single_line("\n\n") == ""
+}

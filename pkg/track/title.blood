@@ -1,0 +1,44 @@
+namespace track
+
+/// Bytes of the line break starting at `i`, or `0`: LF, VT, FF, CR, NEL, and the Unicode line and
+/// paragraph separators, the set AppKit starts a new line for.
+priv fn break_len(b: [u8], i: u64) -> u64 {
+    let c = b[i]
+    if c >= 0x0A && c <= 0x0D { return 1 }
+    if c == 0xC2 && i + 1 < b.len() && b[i + 1] == 0x85 { return 2 }
+    if c == 0xE2 && i + 2 < b.len() && b[i + 1] == 0x80 && (b[i + 2] == 0xA8 || b[i + 2] == 0xA9) { return 3 }
+    0
+}
+
+/// `raw` as one line: each run of line breaks, with the indentation around it, becomes one space.
+/// Telegram and Warp title windows with whole paragraphs.
+priv fn single_line(raw: str) -> str {
+    let b: [u8] = raw
+    let out = ""
+    let from: u64 = 0
+    let i: u64 = 0
+    let broken = false
+    while i <= b.len() {
+        let gap: u64 = if i < b.len() { break_len(b, i) } else { 0 }
+        if i < b.len() && gap == 0 {
+            i += 1
+            continue
+        }
+        let to = i
+        if broken {
+            while from < to && (b[from] == ' ' || b[from] == '\t') { from += 1 }
+        }
+        if gap > 0 {
+            while to > from && (b[to - 1] == ' ' || b[to - 1] == '\t') { to -= 1 }
+        }
+        if to > from {
+            if !out.is_empty() { out.push(" ") }
+            out.push(raw[from..to])
+        }
+        if i >= b.len() { break }
+        broken = true
+        i += gap
+        from = i
+    }
+    out
+}
