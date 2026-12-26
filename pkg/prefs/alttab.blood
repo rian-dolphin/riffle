@@ -1,0 +1,298 @@
+/// Imports the preferences of AltTab itself (domain `com.lwouis.alt-tab-macos`).
+namespace prefs
+
+/// The input was not an XML property list of a preferences domain.
+@derive(Eq, Show)
+pub struct BadExport {
+    pub message: str
+}
+
+/// Converts AltTab's stored preferences. `plist_xml` is the XML property list of the domain, the output
+/// of `defaults export com.lwouis.alt-tab-macos -`; JSON can't hold the recorded shortcuts, so
+/// `plutil -convert json` output is not accepted. AltTab only stores what the user changed, and the
+/// rest takes its default. Values that can't be converted are reported (with line `0`) and defaulted.
+pub fn from_alttab(plist_xml: str) -> (Prefs, Vec<Warning>) fails { BadExport } {
+    let .Some(v) = plist_values(plist_xml) else {
+        fail BadExport { message: "not an XML property list; use `defaults export com.lwouis.alt-tab-macos -`" }
+    }
+    let w: Vec<Warning> = []
+    let p = Prefs.new()
+
+    import_bool(v, "startAtLogin", mut p.general.start_at_login, mut w)
+    import_bool(v, "menubarIconShown", mut p.general.menubar_icon_shown, mut w)
+    import_enum(v, "menubarIcon", MenubarIcon.all(), mut p.general.menubar_icon, mut w)
+    import_bool(v, "captureWindowsInBackground", mut p.general.capture_windows_in_background, mut w)
+
+    let c = p.controls.clone()
+    import_enum(v, "shortcutStyle", OnRelease.all(), mut c.on_release, mut w)
+    import_key(v, "focusWindowShortcut", mut c.focus_window, mut w)
+    import_key(v, "previousWindowShortcut", mut c.previous_window, mut w)
+    import_key(v, "cancelShortcut", mut c.cancel, mut w)
+    import_key(v, "closeWindowShortcut", mut c.close_window, mut w)
+    import_key(v, "minDeminWindowShortcut", mut c.minimize_window, mut w)
+    import_key(v, "toggleFullscreenWindowShortcut", mut c.fullscreen_window, mut w)
+    import_key(v, "quitAppShortcut", mut c.quit_app, mut w)
+    import_key(v, "hideShowAppShortcut", mut c.hide_app, mut w)
+    import_key(v, "searchShortcut", mut c.search, mut w)
+    import_bool(v, "showSearchHint", mut c.show_search_hint, mut w)
+    import_bool(v, "arrowKeysEnabled", mut c.arrow_keys, mut w)
+    import_bool(v, "vimKeysEnabled", mut c.vim_keys, mut w)
+    import_bool(v, "mouseHoverEnabled", mut c.mouse_hover, mut w)
+    import_enum(v, "cursorFollowFocus", CursorFollowFocus.all(), mut c.cursor_follow_focus, mut w)
+    import_bool(v, "trackpadHapticFeedbackEnabled", mut c.haptic_feedback, mut w)
+    p.controls = c
+
+    let a = p.appearance
+    import_enum(v, "appearanceStyle", Style.all(), mut a.style, mut w)
+    import_enum(v, "appearanceSize", Size.all(), mut a.size, mut w)
+    import_enum(v, "appearanceTheme", Theme.all(), mut a.theme, mut w)
+    import_enum(v, "showOnScreen", ShowOnScreen.all(), mut a.show_on_screen, mut w)
+    import_enum(v, "titleTruncation", TitleTruncation.all(), mut a.title_truncation, mut w)
+    import_enum(v, "showTitles", ShowTitles.all(), mut a.show_titles, mut w)
+    import_count(v, "windowDisplayDelay", MAX_DISPLAY_DELAY_MS, mut a.window_display_delay_ms, mut w)
+    import_bool(v, "previewFocusedWindow", mut a.preview_selected_window, mut w)
+    import_bool(v, "previewFadeInAnimation", mut a.preview_fade_in, mut w)
+    import_bool(v, "fadeOutAnimation", mut a.fade_out_animation, mut w)
+    import_bool(v, "hideColoredCircles", mut a.hide_colored_circles, mut w)
+    import_bool(v, "hideSpaceNumberLabels", mut a.hide_space_numbers, mut w)
+    import_bool(v, "hideStatusIcons", mut a.hide_status_icons, mut w)
+    p.appearance = a
+
+    let count: u64 = 2
+    import_count(v, "shortcutCount", MAX_SHORTCUTS, mut count, mut w)
+    if count == 0 { count = 1 }
+    let shortcuts: Vec<Shortcut> = []
+    for i in 0..count {
+        let s = Shortcut.at(i)
+        // AltTab's own names: nothing for the first shortcut, then `2`, `3`, ...
+        let suffix = if i == 0 { "" } else { "${i + 1}" }
+        import_key(v, "holdShortcut$suffix", mut s.hold, mut w)
+        import_key(v, "nextWindowShortcut$suffix", mut s.next, mut w)
+        import_shortcut(v, suffix, mut s, mut w)
+        shortcuts.push(s)
+    }
+    p.shortcuts = shortcuts
+
+    import_enum(v, "nextWindowGesture", Gesture.all(), mut p.gesture, mut w)
+    let gesture = Shortcut.for_gesture()
+    let last = "${MAX_SHORTCUTS + 1}"
+    import_shortcut(v, last, mut gesture, mut w)
+    p.gesture_shortcut = gesture
+
+    if v.get_view("exceptions") is .Some(json) { import_exceptions(json, mut p.exceptions, mut w) }
+    (p, w)
+}
+
+priv fn complain(mut w: Vec<Warning>, key: str, what: str) {
+    w.push(Warning { line: 0, message: "$key: $what" })
+}
+
+priv fn import_bool(v: Map<str, str>, key: str, mut out: bool, mut w: Vec<Warning>) {
+    let .Some(raw) = v.lookup(key) else { return }
+    if raw == "true" || raw == "1" {
+        out = true
+    } else if raw == "false" || raw == "0" {
+        out = false
+    } else {
+        complain(mut w, key, "not a boolean")
+    }
+}
+
+priv fn import_count(v: Map<str, str>, key: str, max: u64, mut out: u64, mut w: Vec<Warning>) {
+    let .Some(raw) = v.lookup(key) else { return }
+    try {
+        let n = std.num.parse_u64(raw)?
+        if n > max { complain(mut w, key, "out of range") } else { out = n }
+    } catch {
+        std.Malformed { .. } => complain(mut w, key, "not a number"),
+        std.Overflow { .. } => complain(mut w, key, "not a number"),
+    }
+}
+
+/// AltTab stores a choice as its index, in the order `all` lists ours.
+priv fn choice<T: std.Copy>(v: Map<str, str>, key: str, all: Vec<T>, mut w: Vec<Warning>) -> Option<T> {
+    let .Some(raw) = v.lookup(key) else { return .None }
+    for i in 0..all.len() {
+        if raw == "$i" { return .Some(all[i].clone()) }
+    }
+    complain(mut w, key, "unknown choice $raw")
+    .None
+}
+
+priv fn import_enum<T: std.Copy>(v: Map<str, str>, key: str, all: Vec<T>, mut out: T, mut w: Vec<Warning>) {
+    if choice(v, key, all, mut w) is .Some(c) { out = c.clone() }
+}
+
+priv fn import_override<T: std.Copy>(v: Map<str, str>, key: str, all: Vec<T>, mut out: Option<T>, mut w: Vec<Warning>) {
+    if choice(v, key, all, mut w) is .Some(c) { out = .Some(c.clone()) }
+}
+
+priv fn import_shortcut(v: Map<str, str>, suffix: str, mut s: Shortcut, mut w: Vec<Warning>) {
+    import_enum(v, "appsToShow$suffix", AppsToShow.all(), mut s.apps, mut w)
+    import_enum(v, "spacesToShow$suffix", SpacesToShow.all(), mut s.spaces, mut w)
+    import_enum(v, "screensToShow$suffix", ScreensToShow.all(), mut s.screens, mut w)
+    import_enum(v, "showMinimizedWindows$suffix", ShowHow.all(), mut s.minimized, mut w)
+    import_enum(v, "showHiddenWindows$suffix", ShowHow.all(), mut s.hidden, mut w)
+    import_enum(v, "showFullscreenWindows$suffix", ShowHow.all(), mut s.fullscreen, mut w)
+    import_enum(v, "showWindowlessApps$suffix", ShowHow.all(), mut s.windowless, mut w)
+    import_enum(v, "windowOrder$suffix", WindowOrder.all(), mut s.order, mut w)
+    import_enum(v, "showAppsOrWindows$suffix", GroupApps.all(), mut s.group_apps, mut w)
+    import_enum(v, "showTabsAsWindows$suffix", GroupTabs.all(), mut s.group_tabs, mut w)
+    import_override(v, "appearanceStyleOverride$suffix", Style.all(), mut s.style, mut w)
+    import_override(v, "appearanceSizeOverride$suffix", Size.all(), mut s.size, mut w)
+    import_override(v, "appearanceThemeOverride$suffix", Theme.all(), mut s.theme, mut w)
+    import_override(v, "shortcutStyleOverride$suffix", OnRelease.all(), mut s.on_release, mut w)
+    let key = "previewFocusedWindowOverride$suffix"
+    if v.contains(key) {
+        let on = false
+        import_bool(v, key, mut on, mut w)
+        s.preview_selected_window = .Some(on)
+    }
+}
+
+/// A shortcut is a dictionary of its readable `string` and the archived `secureData`; versions before
+/// 10.4 stored the key symbols alone. The archive is authoritative: the string is localized.
+priv fn import_key(v: Map<str, str>, name: str, mut out: str, mut w: Vec<Warning>) {
+    if v.lookup("$name.secureData") is .Some(data) {
+        let packed = data.replace("\n", "").replace("\t", "").replace(" ", "").replace("\r", "")
+        let decoded = try {
+            let bytes = std.enc.base64_decode_vec(packed, .Standard)?
+            archived_shortcut(bytes.view_of())
+        } catch {
+            std.Malformed { .. } => .None,
+        }
+        if decoded is .Some((code, flags)) {
+            if spell(code, flags) is .Some(text) {
+                out = text.clone()
+                return
+            }
+            complain(mut w, name, "key code $code has no name")
+            return
+        }
+    }
+    let stored = v.lookup("$name.string")
+    let legacy = if stored is .Some(_) { stored } else { v.lookup(name) }
+    let .Some(symbols) = legacy else { return }
+    if from_symbols(symbols) is .Some(text) {
+        out = text.clone()
+    } else {
+        complain(mut w, name, "can't read the shortcut $symbols")
+    }
+}
+
+/// `SRKeyCodeNone`: modifiers only.
+const NO_KEY: u64 = 65535
+
+priv fn spell(code: u64, flags: u64) -> Option<str> {
+    let parts: Vec<str> = []
+    // NSEventModifierFlags control, option, shift, command.
+    if flags & 0x40000 != 0 { parts.push("ctrl") }
+    if flags & 0x80000 != 0 { parts.push("alt") }
+    if flags & 0x20000 != 0 { parts.push("shift") }
+    if flags & 0x100000 != 0 { parts.push("cmd") }
+    if code != NO_KEY { parts.push(key_name(code)?) }
+    .Some(std.text.join(parts, "+"))
+}
+
+/// The key at a virtual key code, named for what it types on the US ANSI layout.
+priv fn key_name(code: u64) -> Option<str> {
+    let names: Vec<str> = [
+        "a", "s", "d", "f", "h", "g", "z", "x", "c", "v", "§", "b", "q", "w", "e", "r", "y", "t",
+        "1", "2", "3", "4", "6", "5", "=", "9", "7", "-", "8", "0", "]", "o", "u", "[", "i", "p",
+        "return", "l", "j", "'", "k", ";", "\\", ",", "/", "n", "m", ".", "tab", "space", "`",
+        "delete", "", "escape",
+    ]
+    if code < names.len() && !names[code].is_empty() { return .Some(names[code].clone()) }
+    let codes: Vec<u64> = [96, 97, 98, 99, 100, 101, 103, 109, 111, 105, 107, 113, 106, 64, 79, 80, 90, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126]
+    let others: Vec<str> = ["f5", "f6", "f7", "f3", "f8", "f9", "f11", "f10", "f12", "f13", "f14", "f15", "f16", "f17", "f18", "f19", "f20", "home", "pageup", "forwarddelete", "f4", "end", "f2", "pagedown", "f1", "left", "right", "down", "up"]
+    for i in 0..codes.len() {
+        if codes[i] == code { return .Some(others[i].clone()) }
+    }
+    .None
+}
+
+/// Reads AltTab's key symbols, such as `⌥⇥`.
+priv fn from_symbols(text: str) -> Option<str> {
+    let parts: Vec<str> = []
+    let rest = text.clone()
+    for (symbol, name) in [("⌃", "ctrl"), ("⌥", "alt"), ("⇧", "shift"), ("⌘", "cmd")] {
+        if rest.contains(symbol) {
+            parts.push(name.clone())
+            rest = rest.replace(symbol, "")
+        }
+    }
+    if rest == " " { rest = "space" }
+    for (symbol, name) in [("⇥", "tab"), ("⎋", "escape"), ("↩", "return"), ("⌫", "delete"), ("⌦", "forwarddelete"), ("←", "left"), ("→", "right"), ("↑", "up"), ("↓", "down"), ("Space", "space")] {
+        if rest == symbol { rest = name.clone() }
+    }
+    let bytes: [u8] = rest
+    let upper = bytes.len == 1 && bytes[0] >= 'A' && bytes[0] <= 'Z'
+    if upper {
+        let lower = ""
+        std.text.push_scalar(mut lower, (bytes[0] + 32).to_u32())
+        rest = lower
+    }
+    let known = false
+    for code in 0u64..127 {
+        if key_name(code) is .Some(n) && n == rest { known = true }
+    }
+    if !rest.is_empty() {
+        if !known { return .None }
+        parts.push(rest)
+    }
+    .Some(std.text.join(parts, "+"))
+}
+
+/// The `exceptions` preference is a JSON array held in a string.
+priv fn import_exceptions(json: str, mut out: Vec<Exception>, mut w: Vec<Warning>) {
+    let root = try { std.json.Value.parse(json)? } catch {
+        std.json.Bad { .. } => {
+            complain(mut w, "exceptions", "not JSON")
+            return
+        },
+    }
+    let .List(items) = root else {
+        complain(mut w, "exceptions", "not a list")
+        return
+    }
+    let list: Vec<Exception> = []
+    for i in 0..items.len() {
+        let entry = items.get(i)
+        let id = entry.get_view("bundleIdentifier")
+        let id_text = if id is .Some(x) { x.as_str() ?? "" } else { "" }
+        if id_text.is_empty() {
+            complain(mut w, "exceptions", "entry $i has no bundleIdentifier")
+            continue
+        }
+        let x = Exception { bundle_id: id_text }
+        import_field(entry, "hide", HideWhen.all(), mut x.hide, mut w)
+        import_field(entry, "ignore", IgnoreWhen.all(), mut x.ignore, mut w)
+        // AltTab writes "does not contain" as no hiding plus a flag, for its older versions.
+        if x.hide == .Never && entry.get_view("windowTitleDoesNotContain") is .Some(flag) && flag.as_bool() == .Some(true) {
+            x.hide = .TitleDoesNotContain
+        }
+        if entry.get_view("windowTitleContains") is .Some(titles) {
+            if titles.as_str() is .Some(one) {
+                if !one.is_empty() { x.titles.push(one.clone()) }
+            } else {
+                for k in 0..titles.len() {
+                    if titles.at_view(k) is .Some(t) && t.as_str() is .Some(s) { x.titles.push(s.clone()) }
+                }
+            }
+        }
+        list.push(x)
+    }
+    out = list
+}
+
+priv fn import_field<T: std.Copy>(entry: std.json.Value, key: str, all: Vec<T>, mut out: T, mut w: Vec<Warning>) {
+    let .Some(value) = entry.get_view(key) else { return }
+    let raw = value.as_str() ?? ""
+    for i in 0..all.len() {
+        if raw == "$i" {
+            out = all[i].clone()
+            return
+        }
+    }
+    complain(mut w, "exceptions", "unknown $key value")
+}

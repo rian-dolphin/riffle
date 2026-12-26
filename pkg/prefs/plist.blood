@@ -1,0 +1,229 @@
+/// The two property-list forms AltTab's preferences come in: the XML of the domain export, and the
+/// binary `NSKeyedArchiver` blob it keeps each recorded shortcut in.
+namespace prefs
+
+/// The top-level `<dict>` of an XML plist: scalar values as their text (`<true/>` is `"true"`), and
+/// dictionaries flattened as `key.inner`. Arrays are skipped; AltTab stores none.
+priv fn plist_values(xml: str) -> Option<Map<str, str>> {
+    let out: Map<str, str> = Map.new()
+    let bytes: [u8] = xml
+    let stack: Vec<str> = []
+    let depth: u64 = 0
+    let arrays: u64 = 0
+    let key = ""
+    let at: u64 = 0
+    let seen = false
+    while at < bytes.len {
+        if bytes[at] != '<' {
+            at += 1
+            continue
+        }
+        let close = find_byte(bytes, at, '>')
+        if close == bytes.len { return .None }
+        let tag: view str = xml[at + 1..close]
+        at = close + 1
+        if tag == "dict" {
+            seen = true
+            if depth > 0 {
+                let prefix = key.clone()
+                prefix.push(".")
+                stack.push(prefix)
+            }
+            depth += 1
+        } else if tag == "/dict" {
+            if depth == 0 { return .None }
+            depth -= 1
+            if stack.len() > 0 { stack.truncate(stack.len() - 1) }
+        } else if tag == "array" {
+            arrays += 1
+        } else if tag == "/array" {
+            if arrays > 0 { arrays -= 1 }
+        } else if tag == "true/" || tag == "false/" {
+            if arrays == 0 { out.insert(key.clone(), if tag == "true/" { "true" } else { "false" }) }
+        } else if tag == "string/" || tag == "data/" {
+            if arrays == 0 { out.insert(key.clone(), "") }
+        } else if tag == "key" || tag == "string" || tag == "data" || tag == "integer" || tag == "real" {
+            let end = find_byte(bytes, at, '<')
+            let raw: view str = xml[at..end]
+            let value = unescape(raw.to_owned())
+            at = end
+            if tag == "key" {
+                key = if stack.len() > 0 { stack[stack.len() - 1].clone() } else { "" }
+                key.push(value)
+            } else if arrays == 0 {
+                out.insert(key.clone(), value)
+            }
+        }
+    }
+    if seen && depth == 0 { .Some(out) } else { .None }
+}
+
+priv fn find_byte(bytes: [u8], from: u64, b: u8) -> u64 {
+    for i in from..bytes.len {
+        if bytes[i] == b { return i }
+    }
+    bytes.len
+}
+
+priv fn unescape(text: str) -> str {
+    if !text.contains("&") { return text.clone() }
+    let out = ""
+    let pieces = text.split("&")
+    for i in 0..pieces.len() {
+        let piece = pieces[i].clone()
+        if i == 0 {
+            out.push(piece)
+            continue
+        }
+        let bytes: [u8] = piece
+        let semi = find_byte(bytes, 0, ';')
+        if semi == bytes.len {
+            out.push("&")
+            out.push(piece)
+            continue
+        }
+        let name: view str = piece[0..semi]
+        if name == "amp" {
+            out.push("&")
+        } else if name == "lt" {
+            out.push("<")
+        } else if name == "gt" {
+            out.push(">")
+        } else if name == "quot" {
+            out.push("\"")
+        } else if name == "apos" {
+            out.push("'")
+        } else {
+            std.text.push_scalar(mut out, char_reference(name))
+        }
+        let rest: view str = piece[semi + 1..bytes.len]
+        out.push(rest)
+    }
+    out
+}
+
+/// `#10` or `#xA`; U+FFFD when it is neither.
+priv fn char_reference(name: str) -> u32 {
+    let bytes: [u8] = name
+    if bytes.len < 2 || bytes[0] != '#' { return 0xFFFD }
+    let hex = bytes[1] == 'x'
+    let base: u32 = if hex { 16 } else { 10 }
+    let code: u32 = 0
+    let first: u64 = if hex { 2 } else { 1 }
+    for i in first..bytes.len {
+        let c = bytes[i]
+        let digit: u32 = if c >= '0' && c <= '9' {
+            (c - '0').to_u32()
+        } else if hex && c >= 'a' && c <= 'f' {
+            (c - 'a' + 10).to_u32()
+        } else if hex && c >= 'A' && c <= 'F' {
+            (c - 'A' + 10).to_u32()
+        } else {
+            return 0xFFFD
+        }
+        code = code * base + digit
+        if code > 0x10FFFF { return 0xFFFD }
+    }
+    if code >= 0xD800 && code <= 0xDFFF { 0xFFFD } else { code }
+}
+
+/// The big-endian number in `bytes[at..at + size]`, `None` when it does not fit the input.
+priv fn big_endian(bytes: [u8], at: u64, size: u64) -> Option<u64> {
+    if size == 0 || size > 8 || at > bytes.len || size > bytes.len - at { return .None }
+    let n: u64 = 0
+    for i in at..at + size { n = (n << 8) | bytes[i].to_u64() }
+    .Some(n)
+}
+
+/// A binary plist object: where its payload starts, its type nibble and its length.
+@derive(Copy)
+priv struct Object {
+    kind: u8
+    count: u64
+    at: u64
+}
+
+@derive(Copy)
+priv struct Trailer {
+    ref_size: u64
+    offset_size: u64
+    objects: u64
+    table: u64
+}
+
+priv fn trailer(bytes: [u8]) -> Option<Trailer> {
+    if bytes.len < 40 { return .None }
+    let end = bytes.len
+    let t = Trailer {
+        offset_size: bytes[end - 26].to_u64(),
+        ref_size: bytes[end - 25].to_u64(),
+        objects: big_endian(bytes, end - 24, 8)?,
+        table: big_endian(bytes, end - 8, 8)?,
+    }
+    if t.objects > bytes.len || t.table > bytes.len { return .None }
+    .Some(t)
+}
+
+priv fn object(bytes: [u8], t: Trailer, index: u64) -> Option<Object> {
+    if index >= t.objects { return .None }
+    let at = big_endian(bytes, t.table + index * t.offset_size, t.offset_size)?
+    if at >= bytes.len { return .None }
+    let kind = bytes[at] >> 4
+    let low = (bytes[at] & 15).to_u64()
+    // Containers and strings of 15 or more items spell the length as an integer object.
+    if low == 15 && kind >= 4 {
+        if at + 1 >= bytes.len { return .None }
+        let size: u64 = 1 << (bytes[at + 1] & 3).to_u64()
+        let count = big_endian(bytes, at + 2, size)?
+        if count > bytes.len { return .None }
+        return .Some(Object { kind, count, at: at + 2 + size })
+    }
+    .Some(Object { kind, count: low, at: at + 1 })
+}
+
+priv fn item(bytes: [u8], t: Trailer, o: Object, i: u64) -> Option<Object> {
+    object(bytes, t, big_endian(bytes, o.at + i * t.ref_size, t.ref_size)?)
+}
+
+/// The value of the dictionary `o` under the ASCII key `name`.
+priv fn member(bytes: [u8], t: Trailer, o: Object, name: str) -> Option<Object> {
+    if o.kind != 0xD { return .None }
+    let want: [u8] = name
+    for i in 0..o.count {
+        let k = item(bytes, t, o, i)?
+        if k.kind == 5 && k.count == want.len && k.at + k.count <= bytes.len && std.bytes.eq(bytes[k.at..k.at + k.count], want) {
+            return item(bytes, t, o, o.count + i)
+        }
+    }
+    .None
+}
+
+/// The key code and `NSEvent` modifier flags of an archived `SRShortcut`.
+priv fn archived_shortcut(bytes: [u8]) -> Option<(u64, u64)> {
+    let t = trailer(bytes)?
+    let top = object(bytes, t, big_endian(bytes, bytes.len - 16, 8)?)?
+    let objects = member(bytes, t, top, "$$objects")?
+    if objects.kind != 0xA { return .None }
+    for i in 0..objects.count {
+        let o = item(bytes, t, objects, i)?
+        if member(bytes, t, o, "modifierFlags") is .Some(flags) {
+            let code = member(bytes, t, o, "keyCode")?
+            return .Some((
+                archived_number(bytes, t, objects, code)?,
+                archived_number(bytes, t, objects, flags)?,
+            ))
+        }
+    }
+    .None
+}
+
+/// Follows a `UID` into `$objects` to the integer it stands for.
+priv fn archived_number(bytes: [u8], t: Trailer, objects: Object, uid: Object) -> Option<u64> {
+    if uid.kind != 8 { return .None }
+    let index = big_endian(bytes, uid.at, uid.count + 1)?
+    if index >= objects.count { return .None }
+    let n = item(bytes, t, objects, index)?
+    if n.kind != 1 || n.count > 3 { return .None }
+    let size: u64 = 1 << n.count
+    big_endian(bytes, n.at, size)
+}

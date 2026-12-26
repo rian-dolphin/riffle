@@ -1,0 +1,103 @@
+namespace prefs
+
+// `secureData` blobs written by `NSKeyedArchiver` for a class with `SRShortcut`'s coder keys.
+const CMD_ALT_J: str = "YnBsaXN0MDDUAQIDBAUGBwpYJHZlcnNpb25ZJGFyY2hpdmVyVCR0b3BYJG9iamVjdHMSAAGGoF8QD05TS2V5ZWRBcmNoaXZlctEICVRyb290gAGnCwwZGhscHVUkbnVsbNYNDg8QERITFBUUFxhdbW9kaWZpZXJGbGFnc18QG2NoYXJhY3RlcnNJZ25vcmluZ01vZGlmaWVyc1YkY2xhc3NaY2hhcmFjdGVyc1drZXlDb2RlV3ZlcnNpb26ABIAFgAaABYADgAJTMy4wECYSABgAAFFq0h4fICFaJGNsYXNzbmFtZVgkY2xhc3Nlc1pTUlNob3J0Y3V0oiAiWE5TT2JqZWN0AAgAEQAaACQAKQAyADcASQBMAFEAUwBbAGEAbgB8AJoAoQCsALQAvAC+AMAAwgDEAMYAyADMAM4A0wDVANoA5QDuAPkA/AAAAAAAAAIBAAAAAAAAACMAAAAAAAAAAAAAAAAAAAEF"
+const HOLD_CMD: str = "YnBsaXN0MDDUAQIDBAUGBwpYJHZlcnNpb25ZJGFyY2hpdmVyVCR0b3BYJG9iamVjdHMSAAGGoF8QD05TS2V5ZWRBcmNoaXZlctEICVRyb290gAGmCwwZGhscVSRudWxs1g0ODxAREhMUFRQXGF1tb2RpZmllckZsYWdzXxAbY2hhcmFjdGVyc0lnbm9yaW5nTW9kaWZpZXJzViRjbGFzc1pjaGFyYWN0ZXJzV2tleUNvZGVXdmVyc2lvboAEgACABYAAgAOAAlMzLjAR//8SABAAANIdHh8gWiRjbGFzc25hbWVYJGNsYXNzZXNaU1JTaG9ydGN1dKIfIVhOU09iamVjdAAIABEAGgAkACkAMgA3AEkATABRAFMAWgBgAG0AewCZAKAAqwCzALsAvQC/AMEAwwDFAMcAywDOANMA2ADjAOwA9wD6AAAAAAAAAgEAAAAAAAAAIgAAAAAAAAAAAAAAAAAAAQM="
+const NO_SHORTCUT: str = "YnBsaXN0MDDUAQIDBAUGBwpYJHZlcnNpb25ZJGFyY2hpdmVyVCR0b3BYJG9iamVjdHMSAAGGoF8QD05TS2V5ZWRBcmNoaXZlctEICVRyb290gAGmCwwZGhscVSRudWxs1g0ODxAREhMUFRQXGF1tb2RpZmllckZsYWdzXxAbY2hhcmFjdGVyc0lnbm9yaW5nTW9kaWZpZXJzViRjbGFzc1pjaGFyYWN0ZXJzV2tleUNvZGVXdmVyc2lvboAEgACABYAAgAOAAlMzLjAR//8QANIdHh8gWiRjbGFzc25hbWVYJGNsYXNzZXNaU1JTaG9ydGN1dKIfIVhOU09iamVjdAAIABEAGgAkACkAMgA3AEkATABRAFMAWgBgAG0AewCZAKAAqwCzALsAvQC/AMEAwwDFAMcAywDOANAA1QDgAOkA9AD3AAAAAAAAAgEAAAAAAAAAIgAAAAAAAAAAAAAAAAAAAQA="
+
+priv fn export(body: str) -> str {
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n$body</dict>\n</plist>\n"
+}
+
+priv fn text_pref(key: str, value: str) -> str { "\t<key>$key</key>\n\t<string>$value</string>\n" }
+
+priv fn shortcut_pref(key: str, readable: str, data: str) -> str {
+    "\t<key>$key</key>\n\t<dict>\n\t\t<key>secureData</key>\n\t\t<data>\n\t\t$data\n\t\t</data>\n\t\t<key>string</key>\n\t\t<string>$readable</string>\n\t</dict>\n"
+}
+
+test "an export with nothing changed is the defaults" {
+    let (p, w) = from_alttab(export(""))?
+    assert p == Prefs.new()
+    assert w.is_empty()
+}
+
+test "stored choices and recorded shortcuts convert" {
+    let body = ""
+    body.push(text_pref("shortcutCount", "3"))
+    body.push(shortcut_pref("holdShortcut", "Command", HOLD_CMD))
+    body.push(shortcut_pref("nextWindowShortcut3", "Option-Command-J", CMD_ALT_J))
+    body.push(shortcut_pref("closeWindowShortcut", "", NO_SHORTCUT))
+    body.push(text_pref("appearanceStyle", "2"))
+    body.push(text_pref("shortcutStyle", "2"))
+    body.push(text_pref("windowDisplayDelay", "0"))
+    body.push(text_pref("vimKeysEnabled", "true"))
+    body.push("\t<key>mouseHoverEnabled</key>\n\t<true/>\n")
+    body.push(text_pref("menubarIcon", "2"))
+    body.push(text_pref("appsToShow2", "0"))
+    body.push(text_pref("showMinimizedWindows3", "1"))
+    body.push(text_pref("showTabsAsWindows", "1"))
+    body.push(text_pref("appearanceSizeOverride2", "0"))
+    body.push(text_pref("previewFocusedWindowOverride2", "false"))
+    body.push(text_pref("nextWindowGesture", "3"))
+    body.push(text_pref("windowOrder10", "2"))
+    body.push(text_pref("crashPolicy", "1"))
+    body.push("\t<key>NSWindow Frame x</key>\n\t<string>1 2 3 4</string>\n")
+    let (p, w) = from_alttab(export(body))?
+    assert w == []
+    assert p.shortcuts.len() == 3
+    assert p.shortcuts[0].hold == "cmd" && p.shortcuts[0].next == "tab"
+    assert p.shortcuts[1].apps == .All && p.shortcuts[1].size == .Some(.Small)
+    assert p.shortcuts[1].preview_selected_window == .Some(false)
+    assert p.shortcuts[2].next == "alt+cmd+j" && p.shortcuts[2].minimized == .Hide
+    assert p.controls.close_window == "" && p.controls.on_release == .Search
+    assert p.controls.vim_keys && p.controls.mouse_hover
+    assert p.appearance.style == .Titles && p.appearance.window_display_delay_ms == 0
+    assert p.general.menubar_icon == .Colored
+    assert p.shortcuts[0].group_tabs == .SeparateWindows
+    assert p.gesture == .FourFingerHorizontal && p.gesture_shortcut.order == .Alphabetical
+}
+
+test "shortcuts stored as key symbols convert" {
+    let body = ""
+    body.push(text_pref("holdShortcut", "⌘⌥"))
+    body.push(text_pref("nextWindowShortcut", "⇥"))
+    body.push("\t<key>cancelShortcut</key>\n\t<dict>\n\t\t<key>string</key>\n\t\t<string>⎋</string>\n\t</dict>\n")
+    body.push(text_pref("searchShortcut", "S"))
+    body.push(text_pref("quitAppShortcut", "Option-Q"))
+    let (p, w) = from_alttab(export(body))?
+    assert p.shortcuts[0].hold == "alt+cmd" && p.shortcuts[0].next == "tab"
+    assert p.controls.cancel == "escape" && p.controls.search == "s"
+    assert p.controls.quit_app == "q"
+    assert w.len() == 1
+}
+
+test "exceptions keep their title filters" {
+    let json = "[{\"bundleIdentifier\":\"com.apple.finder\",\"hide\":\"2\",\"ignore\":\"0\"},{\"ignore\":\"2\",\"bundleIdentifier\":\"a.b\",\"hide\":\"0\",\"windowTitleDoesNotContain\":true,\"windowTitleContains\":[\"R&amp;D\",\"&lt;x&gt;\"]},{\"bundleIdentifier\":\"c\",\"hide\":\"3\",\"ignore\":\"1\",\"windowTitleContains\":\"one\"}]"
+    let (p, w) = from_alttab(export(text_pref("exceptions", json)))?
+    assert w.is_empty()
+    assert p.exceptions.len() == 3
+    assert p.exceptions[0] == Exception { bundle_id: "com.apple.finder", hide: .NoOpenWindow }
+    assert p.exceptions[1].hide == .TitleDoesNotContain && p.exceptions[1].ignore == .Fullscreen
+    assert p.exceptions[1].titles == ["R&D", "<x>"]
+    assert p.exceptions[2].titles == ["one"] && p.exceptions[2].ignore == .Always
+}
+
+test "unusable values are reported and defaulted" {
+    let body = ""
+    body.push(text_pref("appearanceTheme", "9"))
+    body.push(text_pref("windowDisplayDelay", "soon"))
+    body.push(text_pref("exceptions", "nope"))
+    let (p, w) = from_alttab(export(body))?
+    assert p == Prefs.new()
+    assert w.len() == 3
+}
+
+test "anything but an XML property list is refused" {
+    let refused = try {
+        let _ = from_alttab("{\"shortcutCount\": \"2\"}")?
+        false
+    } catch {
+        BadExport { .. } => true,
+    }
+    assert refused
+}
