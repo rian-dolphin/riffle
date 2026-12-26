@@ -1,0 +1,141 @@
+/// The languages AltTab offers, and which of them to use.
+namespace l10n
+
+@derive(Copy, Eq, Show)
+pub enum Lang {
+    Indonesian
+    German
+    English
+    Spanish
+    French
+    Italian
+    Dutch
+    Polish
+    PortugueseBrazil
+    Swedish
+    Vietnamese
+    Turkish
+    Russian
+    Hebrew
+    Arabic
+    Thai
+    Japanese
+    ChineseSimplified
+    ChineseTraditional
+    ChineseHongKong
+    Korean
+}
+
+/// Every language, in AltTab's menu order. AltTab stores its choice as a position here, plus one.
+pub fn languages() -> Vec<Lang> {
+    [
+        .Indonesian, .German, .English, .Spanish, .French, .Italian, .Dutch, .Polish, .PortugueseBrazil,
+        .Swedish, .Vietnamese, .Turkish, .Russian, .Hebrew, .Arabic, .Thai, .Japanese,
+        .ChineseSimplified, .ChineseTraditional, .ChineseHongKong, .Korean,
+    ]
+}
+
+/// The BCP 47 tag, as macOS names the `.lproj`.
+pub fn Lang.code(l: Lang) -> str {
+    match l {
+        .Indonesian => "id"
+        .German => "de"
+        .English => "en"
+        .Spanish => "es"
+        .French => "fr"
+        .Italian => "it"
+        .Dutch => "nl"
+        .Polish => "pl"
+        .PortugueseBrazil => "pt-BR"
+        .Swedish => "sv"
+        .Vietnamese => "vi"
+        .Turkish => "tr"
+        .Russian => "ru"
+        .Hebrew => "he"
+        .Arabic => "ar"
+        .Thai => "th"
+        .Japanese => "ja"
+        .ChineseSimplified => "zh-CN"
+        .ChineseTraditional => "zh-TW"
+        .ChineseHongKong => "zh-HK"
+        .Korean => "ko"
+    }
+}
+
+/// The language's name in itself, which a language menu shows whatever the current language is.
+pub fn Lang.name(l: Lang) -> str {
+    match l {
+        .Indonesian => "Bahasa Indonesia"
+        .German => "Deutsch"
+        .English => "English"
+        .Spanish => "Español"
+        .French => "Français"
+        .Italian => "Italiano"
+        .Dutch => "Nederlands"
+        .Polish => "Polski"
+        .PortugueseBrazil => "Português (Brasil)"
+        .Swedish => "Svenska"
+        .Vietnamese => "Tiếng Việt"
+        .Turkish => "Türkçe"
+        .Russian => "Русский"
+        .Hebrew => "עִבְרִית"
+        .Arabic => "العربية"
+        .Thai => "ภาษาไทย"
+        .Japanese => "日本語"
+        .ChineseSimplified => "简体中文"
+        .ChineseTraditional => "繁體中文"
+        .ChineseHongKong => "繁體中文 (香港)"
+        .Korean => "한국어"
+    }
+}
+
+/// Whether the language is written right to left, so layouts mirror.
+pub fn Lang.rtl(l: Lang) -> bool { l == .Arabic || l == .Hebrew }
+
+/// The language whose `code` is `code`, exactly.
+pub fn Lang.from_code(code: str) -> Option<Lang> {
+    for l in languages() {
+        if l.code() == code { return .Some(l) }
+    }
+    .None
+}
+
+priv fn lower(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        out.push_byte(if c >= 'A' && c <= 'Z' { c + 32 } else if c == '_' { '-' } else { c })
+    }
+    out.to_str() ?? ""
+}
+
+/// The offered language that serves a system language such as `de-AT`, `zh-Hant-HK` or `pt_PT`.
+pub fn matching(tag: str) -> Option<Lang> {
+    let parts: Vec<str> = []
+    for p in lower(tag).split("-") { parts.push(p.clone()) }
+    if parts.is_empty() { return .None }
+    let base = parts[0].clone()
+    if base == "zh" {
+        let traditional = parts.contains("hant")
+        let hong_kong = parts.contains("hk") || parts.contains("mo")
+        if parts.contains("hans") { return .Some(.ChineseSimplified) }
+        if hong_kong { return .Some(.ChineseHongKong) }
+        if traditional || parts.contains("tw") { return .Some(.ChineseTraditional) }
+        return .Some(.ChineseSimplified)
+    }
+    // Brazil's is the only Portuguese there is, and Hebrew and Indonesian have older codes.
+    if base == "pt" { return .Some(.PortugueseBrazil) }
+    if base == "iw" { return .Some(.Hebrew) }
+    if base == "in" { return .Some(.Indonesian) }
+    Lang.from_code(base)
+}
+
+/// The language to show: the one `setting` names, else the first of the system's `preferred`
+/// languages that is offered, else English.
+pub fn choose(setting: Option<Lang>, preferred: [str]) -> Lang {
+    if setting is .Some(l) { return l }
+    for tag in preferred {
+        if matching(tag) is .Some(l) { return l }
+    }
+    .English
+}

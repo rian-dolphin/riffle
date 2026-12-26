@@ -1,0 +1,159 @@
+namespace l10n
+
+/// A key's variant name, without the type's.
+priv fn name_of(k: Key) -> str {
+    let shown = "$k"
+    let parts = shown.split(".")
+    parts[parts.len() - 1].clone()
+}
+
+priv fn quoted(s: str) -> str {
+    s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("$$", "$$$$")
+}
+
+/// Fails on a translation whose `{name}` marks differ from the English ones, and prints the
+/// strings still to translate as match arms ready to paste.
+priv fn check_language(l: Lang) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let wrong: Vec<str> = []
+    for k in keys() {
+        let own = translation(l, k)
+        if !own.is_empty() && placeholders(own) != placeholders(text(.English, k)) { wrong.push(name_of(k)) }
+    }
+    let todo = missing(l)
+    let out = "${l.code()}: ${todo.len()} of ${keys().len()} strings missing\n"
+    for k in todo {
+        let name = name_of(k)
+        let source = quoted(text(.English, k))
+        out.push("        .$name => \"$source\"\n")
+    }
+    std.sys.Stdio.write_out(std.bytes.of_str(out).view_of())?
+    let list = std.text.join(wrong, ", ")
+    assert list == ""
+}
+
+test "lang id: placeholders match English" {
+    provide { std.sys.Host } { check_language(.Indonesian)? }
+}
+
+test "lang de: placeholders match English" {
+    provide { std.sys.Host } { check_language(.German)? }
+}
+
+test "lang es: placeholders match English" {
+    provide { std.sys.Host } { check_language(.Spanish)? }
+}
+
+test "lang fr: placeholders match English" {
+    provide { std.sys.Host } { check_language(.French)? }
+}
+
+test "lang it: placeholders match English" {
+    provide { std.sys.Host } { check_language(.Italian)? }
+}
+
+test "lang nl: placeholders match English" {
+    provide { std.sys.Host } { check_language(.Dutch)? }
+}
+
+test "lang pl: placeholders match English" {
+    provide { std.sys.Host } { check_language(.Polish)? }
+}
+
+test "lang pt-BR: placeholders match English" {
+    provide { std.sys.Host } { check_language(.PortugueseBrazil)? }
+}
+
+test "lang sv: placeholders match English" {
+    provide { std.sys.Host } { check_language(.Swedish)? }
+}
+
+test "lang vi: placeholders match English" {
+    provide { std.sys.Host } { check_language(.Vietnamese)? }
+}
+
+test "lang tr: placeholders match English" {
+    provide { std.sys.Host } { check_language(.Turkish)? }
+}
+
+test "lang ru: placeholders match English" {
+    provide { std.sys.Host } { check_language(.Russian)? }
+}
+
+test "lang he: placeholders match English" {
+    provide { std.sys.Host } { check_language(.Hebrew)? }
+}
+
+test "lang ar: placeholders match English" {
+    provide { std.sys.Host } { check_language(.Arabic)? }
+}
+
+test "lang th: placeholders match English" {
+    provide { std.sys.Host } { check_language(.Thai)? }
+}
+
+test "lang ja: placeholders match English" {
+    provide { std.sys.Host } { check_language(.Japanese)? }
+}
+
+test "lang zh-CN: placeholders match English" {
+    provide { std.sys.Host } { check_language(.ChineseSimplified)? }
+}
+
+test "lang zh-TW: placeholders match English" {
+    provide { std.sys.Host } { check_language(.ChineseTraditional)? }
+}
+
+test "lang zh-HK: placeholders match English" {
+    provide { std.sys.Host } { check_language(.ChineseHongKong)? }
+}
+
+test "lang ko: placeholders match English" {
+    provide { std.sys.Host } { check_language(.Korean)? }
+}
+
+test "English has every string" {
+    assert missing(.English).is_empty()
+    assert keys().len() > 200
+}
+
+test "a missing translation falls back to English" {
+    for l in languages() {
+        for k in keys() { assert !text(l, k).is_empty() }
+    }
+}
+
+test "marks are filled by name, in any order" {
+    assert fill(.English, .ClashShortcuts, [("second", "2"), ("keys", "⌥⇥"), ("first", "1")]) == "⌥⇥ opens both Shortcut 1 and Shortcut 2."
+    assert fill(.English, .QuitAlttab, []) == "Quit {app}"
+    assert placeholders("{b} and {a} and {b}") == ["a", "b", "b"]
+}
+
+test "the setting wins over the system, and the system's order is kept" {
+    assert choose(.Some(.Korean), ["de-DE"]) == .Korean
+    assert choose(.None, ["nb-NO", "fr-CA", "de-DE"]) == .French
+    assert choose(.None, ["nb-NO"]) == .English
+    assert choose(.None, []) == .English
+}
+
+test "system tags map to the offered languages" {
+    assert matching("de_AT") == .Some(.German)
+    assert matching("zh-Hans-HK") == .Some(.ChineseSimplified)
+    assert matching("zh-Hant-HK") == .Some(.ChineseHongKong)
+    assert matching("zh-Hant-TW") == .Some(.ChineseTraditional)
+    assert matching("zh-SG") == .Some(.ChineseSimplified)
+    assert matching("zh") == .Some(.ChineseSimplified)
+    assert matching("pt-PT") == .Some(.PortugueseBrazil)
+    assert matching("iw") == .Some(.Hebrew)
+    assert matching("en-GB") == .Some(.English)
+    assert matching("nb") == .None && matching("") == .None
+}
+
+test "every language is listed once and named" {
+    let all = languages()
+    assert all.len() == 21
+    for i in 0..all.len() {
+        assert Lang.from_code(all[i].code()) == .Some(all[i])
+        assert !all[i].name().is_empty()
+    }
+    assert Lang.Arabic.rtl() && Lang.Hebrew.rtl() && !Lang.German.rtl()
+}

@@ -1,0 +1,89 @@
+/// From a key to the string to show.
+namespace l10n
+
+/// What `l` itself says for `k`, or `""` when it has no translation yet.
+pub fn translation(l: Lang, k: Key) -> str {
+    match l {
+        .English => english(k)
+        .Indonesian => indonesian(k)
+        .German => german(k)
+        .Spanish => spanish(k)
+        .French => french(k)
+        .Italian => italian(k)
+        .Dutch => dutch(k)
+        .Polish => polish(k)
+        .PortugueseBrazil => portuguese_brazil(k)
+        .Swedish => swedish(k)
+        .Vietnamese => vietnamese(k)
+        .Turkish => turkish(k)
+        .Russian => russian(k)
+        .Hebrew => hebrew(k)
+        .Arabic => arabic(k)
+        .Thai => thai(k)
+        .Japanese => japanese(k)
+        .ChineseSimplified => chinese_simplified(k)
+        .ChineseTraditional => chinese_traditional(k)
+        .ChineseHongKong => chinese_hong_kong(k)
+        .Korean => korean(k)
+    }
+}
+
+/// The string for `k` in `l`, in English where `l` has none.
+pub fn text(l: Lang, k: Key) -> str {
+    let own = translation(l, k)
+    if own.is_empty() { english(k) } else { own }
+}
+
+/// `text` with each `{name}` replaced by the value paired with `name`.
+pub fn fill(l: Lang, k: Key, values: [(str, str)]) -> str {
+    let template = text(l, k)
+    let out = ""
+    let rest: view str = template[0..]
+    loop {
+        let open = try rest.find("{")
+        let .Ok(at) = open else { break }
+        let close = try rest.find_from("}", at)
+        let .Ok(end) = close else { break }
+        out.push(rest[0..at])
+        let name: view str = rest[at + 1..end]
+        let found = for (key, value) in values {
+            if key == name {
+                out.push(value)
+                break true
+            }
+        } else { false }
+        if !found { out.push(rest[at..end + 1]) }
+        rest = rest[end + 1..]
+    }
+    out.push(rest)
+    out
+}
+
+/// The names of the `{name}` marks in `s`, sorted, one per occurrence.
+pub fn placeholders(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let parts = s.split("{")
+    for i in 1..parts.len() {
+        let tail = parts[i].clone()
+        if (try tail.find("}")) is .Ok(end) { out.push(tail[0..end].clone()) }
+    }
+    out.sort()
+    out
+}
+
+/// Every key, in the order they are declared.
+pub fn keys() -> Vec<Key> {
+    let n = std.arena.Ordinal.index(Key.End)
+    let out: Vec<Key> = []
+    for i in 0..n { out.push(std.arena.Ordinal.of(i)) }
+    out
+}
+
+/// The keys `l` has no translation for.
+pub fn missing(l: Lang) -> Vec<Key> {
+    let out: Vec<Key> = []
+    for k in keys() {
+        if translation(l, k).is_empty() { out.push(k) }
+    }
+    out
+}

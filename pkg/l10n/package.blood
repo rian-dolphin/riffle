@@ -1,0 +1,7 @@
+/// `l10n`: the languages of the app, which one to use, and every user-visible string by key. Pure.
+Package {
+    name: "l10n"
+    version: "0.1.0"
+    caps: []
+    test_caps: [.Stdio]
+}
