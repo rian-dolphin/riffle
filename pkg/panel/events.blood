@@ -1,0 +1,155 @@
+/// Everything that comes back to the caller, and how it gets here.
+///
+/// The loop pulls: `App.next` takes one `NSEvent` off the queue and answers at most one `Event`. AppKit
+/// callbacks can't reach Blood state, so the few there are (menu and button actions, drags, clicks in
+/// other apps) each post an application-defined `NSEvent` to that same queue and return.
+namespace panel
+
+/// Tile numbers index the `tiles` of the scene on screen.
+@derive(Eq, Show)
+pub enum Event {
+    /// The mouse moved onto another tile, or off all of them.
+    Hover(Option<u64>)
+    Click(u64)
+    MiddleClick(u64)
+    /// One of the buttons over the hovered thumbnail.
+    Action { tile: u64, action: model.WindowAction }
+    /// A click on another app's window. That app gets the click too.
+    ClickOutside
+    /// A file is being dragged over this tile. Not repeated while it stays there.
+    DragOver(u64)
+    Drop { tile: u64, urls: Vec<str> }
+    /// The search field's whole text, after each change.
+    Search(str)
+    Menu(MenuItem)
+    /// "Grant permission" next to this one, in the permissions window.
+    Grant(Permission)
+    PermissionsClosed
+    /// `App.after` ran out.
+    Timer(i64)
+    /// `wake` was called, from any thread.
+    Woken(i64)
+}
+
+@derive(Copy, Eq, Show)
+pub enum MenuItem { Show, Settings, Permissions, Quit }
+
+@derive(Copy, Eq, Show)
+pub enum Permission { Accessibility, ScreenRecording }
+
+// `NSEvent.subtype` of the events we post.
+priv const WAKE: i16 = 0x4154
+priv const PICK: i16 = 0x4155
+priv const OUTSIDE: i16 = 0x4156
+priv const DRAG: i16 = 0x4157
+priv const DRAG_EXIT: i16 = 0x4158
+priv const DROP: i16 = 0x4159
+
+// `tag` of the menu items and buttons whose action is `pick:`.
+priv const TAG_SHOW: i64 = 1
+priv const TAG_SETTINGS: i64 = 2
+priv const TAG_PERMISSIONS: i64 = 3
+priv const TAG_QUIT: i64 = 4
+priv const TAG_ACCESSIBILITY: i64 = 5
+priv const TAG_RECORDING: i64 = 6
+priv const TAG_CLOSED: i64 = 7
+
+/// `NSEventType`.
+priv const LEFT_DOWN: u64 = 1
+priv const LEFT_UP: u64 = 2
+priv const RIGHT_DOWN: u64 = 3
+priv const RIGHT_UP: u64 = 4
+priv const MOVED: u64 = 5
+priv const LEFT_DRAGGED: u64 = 6
+priv const ENTERED: u64 = 8
+priv const EXITED: u64 = 9
+priv const KEY_DOWN: u64 = 10
+priv const APP_DEFINED: u64 = 15
+priv const SCROLL: u64 = 22
+priv const OTHER_DOWN: u64 = 25
+priv const OTHER_UP: u64 = 26
+
+priv fn post(sub: i16, at: Point, data: i64) needs { Kit } {
+    Kit.post_event(app_object(), Kit.other_event(class(c"NSEvent"), APP_DEFINED, at, 0, 0.0, 0, .None, sub, data, 0), false)
+}
+
+/// Makes `App.next` return `.Woken(code)`. Safe from any thread: `postEvent:atStart:` is one of the few
+/// AppKit calls that are.
+pub fn wake(code: i64) needs { Kit, objc.AutoreleasePool } {
+    objc.with_autorelease_pool() { post(WAKE, Point { x: 0.0, y: 0.0 }, code) }
+}
+
+priv fn picked(tag: i64) -> Option<Event> {
+    match tag {
+        TAG_SHOW => .Some(.Menu(.Show))
+        TAG_SETTINGS => .Some(.Menu(.Settings))
+        TAG_PERMISSIONS => .Some(.Menu(.Permissions))
+        TAG_QUIT => .Some(.Menu(.Quit))
+        TAG_ACCESSIBILITY => .Some(.Grant(.Accessibility))
+        TAG_RECORDING => .Some(.Grant(.ScreenRecording))
+        TAG_CLOSED => .Some(.PermissionsClosed)
+        _ => .None
+    }
+}
+
+// Methods of our Objective-C classes. AppKit calls them on the main thread.
+
+/// `isFlipped`, and `canBecomeKeyWindow`: a borderless window can't be, and then the search field gets no keys.
+@c_fn("panel_yes")
+priv fn yes(this: Obj, cmd: objc.ObjcSel, arg: Option<Obj>) -> i64 { 1 }
+
+/// `pick:`, the action of every menu item and button.
+@c_fn("panel_pick")
+priv fn pick(this: Obj, cmd: objc.ObjcSel, sender: Option<Obj>) -> i64 {
+    provide { Kit } {
+        if sender is .Some(s) { post(PICK, Point { x: 0.0, y: 0.0 }, Kit.tag(s)) }
+    }
+    0
+}
+
+/// `draggingEntered:` and `draggingUpdated:`. Answers `NSDragOperationLink`.
+@c_fn("panel_drag_over")
+priv fn drag_over(this: Obj, cmd: objc.ObjcSel, info: Option<Obj>) -> i64 {
+    provide { Kit } {
+        if info is .Some(d) { post(DRAG, Kit.drag_location(d), 0) }
+    }
+    2
+}
+
+@c_fn("panel_drag_exit")
+priv fn drag_exit(this: Obj, cmd: objc.ObjcSel, info: Option<Obj>) -> i64 {
+    provide { Kit } { post(DRAG_EXIT, Point { x: 0.0, y: 0.0 }, 0) }
+    0
+}
+
+/// `performDragOperation:`. Hands over the URLs as one retained string, a line each.
+@c_fn("panel_drop")
+priv fn drop(this: Obj, cmd: objc.ObjcSel, info: Option<Obj>) -> i64 {
+    provide { Kit } {
+        let .Some(d) = info else { return 0 }
+        let kinds = Kit.array_of(class(c"NSArray"), class(c"NSURL"))
+        let .Some(urls) = Kit.read_objects(Kit.drag_pasteboard(d), kinds, .None) else { return 0 }
+        let .Some(texts) = Kit.value_for(urls, ns("absoluteString")) else { return 0 }
+        let all = Kit.retain(Kit.join(texts, ns("\n")))
+        post(DROP, Kit.drag_location(d), all.raw.to_i64())
+        1
+    }
+}
+
+/// Our Objective-C classes, registered once per process.
+priv fn register_classes() needs { Kit } {
+    let window = Kit.allocate_class(class(c"NSPanel"), c"AltTabPanel", 0)
+    let _ = Kit.add_method(window, Kit.selector(c"canBecomeKeyWindow"), Kit.yes_imp(), c"B@:")
+    Kit.register_class(window)
+    let target = Kit.allocate_class(class(c"NSObject"), c"AltTabTarget", 0)
+    let _ = Kit.add_method(target, Kit.selector(c"pick:"), Kit.pick_imp(), c"v@:@")
+    Kit.register_class(target)
+    let view = Kit.allocate_class(class(c"NSView"), c"AltTabView", 0)
+    // Top-left origin, for the view and the layers in it.
+    let _ = Kit.add_method(view, Kit.selector(c"isFlipped"), Kit.yes_imp(), c"B@:")
+    let _ = Kit.add_method(view, Kit.selector(c"draggingEntered:"), Kit.drag_over_imp(), c"Q@:@")
+    let _ = Kit.add_method(view, Kit.selector(c"draggingUpdated:"), Kit.drag_over_imp(), c"Q@:@")
+    let _ = Kit.add_method(view, Kit.selector(c"draggingExited:"), Kit.drag_exit_imp(), c"v@:@")
+    let _ = Kit.add_method(view, Kit.selector(c"performDragOperation:"), Kit.drop_imp(), c"B@:@")
+    Kit.register_class(view)
+}

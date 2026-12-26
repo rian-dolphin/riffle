@@ -1,0 +1,321 @@
+/// Tiles as CoreAnimation layers. Layers are made once and reused by every later show: a shown tile
+/// only sets what changed, and text is laid out again only when its string or style did.
+namespace panel
+
+/// One tile's layers, in `body`.
+priv struct Cell {
+    body: Obj
+    thumb: Obj
+    icon: Obj
+    icon_mark: Obj
+    title: Obj
+    dash: Obj
+    badge: Obj
+    badge_text: Obj
+    status: Vec<Obj>
+    /// What `title` holds: text, style and matches. Setting a text layer redraws it.
+    title_key: str = ""
+    title_w: f64 = 0.0
+    badge_key: str = ""
+    /// Shown in the grid now.
+    used: bool = false
+}
+
+/// Colours and fonts of one look, for the length of one autorelease pool.
+@derive(Copy)
+priv struct Paint {
+    dark: bool
+    contrast: bool
+    text: Obj
+    accent: Obj
+    title_font: Obj
+}
+
+priv fn font(size: f64, weight: f64) -> Obj needs { Kit } { Kit.system_font(class(c"NSFont"), size, weight) }
+
+priv fn is_dark(theme: prefs.Theme) -> bool needs { Kit } {
+    match theme {
+        .Dark => true
+        .Light => false
+        .System => Kit.contains_text(Kit.name(Kit.effective_appearance(app_object())), ns("Dark"))
+    }
+}
+
+priv fn paint_for(look: Look) -> Paint needs { Kit } {
+    let dark = is_dark(look.theme)
+    let contrast = Kit.increase_contrast(Kit.shared_workspace(class(c"NSWorkspace")))
+    let base = if dark { 1.0 } else { 0.0 }
+    let alpha = if contrast { 1.0 } else if dark { 0.85 } else { 0.8 }
+    Paint {
+        dark,
+        contrast,
+        text: rgba(base, base, base, alpha),
+        accent: Kit.accent(class(c"NSColor")),
+        title_font: font(look.font, if look.style is .AppIcons { 0.3 } else { 0.23 }),
+    }
+}
+
+priv fn cg(c: Obj) -> Obj needs { Kit } { Kit.cg_color(c) }
+priv fn cg_alpha(c: Obj, a: f64) -> Obj needs { Kit } { Kit.cg_color(Kit.with_alpha(c, a)) }
+
+priv fn box4(r: model.Rect) -> Box4 { Box4 { x: r.x, y: r.y, w: r.w, h: r.h } }
+
+/// A new layer in `parent`, which keeps it alive.
+priv fn layer_in(parent: Obj) -> Obj needs { Kit } {
+    let l = Kit.new_layer(class(c"CALayer"))
+    Kit.add_sublayer(parent, l)
+    l
+}
+
+priv fn image_layer_in(parent: Obj) -> Obj needs { Kit } {
+    let l = layer_in(parent)
+    // The default (linear) filter shimmers when a window shrinks to a tenth of its size.
+    Kit.set_minification(l, ns("trilinear"))
+    l
+}
+
+priv fn text_layer_in(parent: Obj) -> Obj needs { Kit } {
+    let l = Kit.new_layer(class(c"CATextLayer"))
+    Kit.add_sublayer(parent, l)
+    l
+}
+
+priv fn new_cell(grid: Obj) -> Cell needs { Kit } {
+    let body = layer_in(grid)
+    let thumb = image_layer_in(body)
+    Kit.set_gravity(thumb, ns("resizeAspect"))
+    Kit.set_shadow_radius(thumb, 3.0)
+    Kit.set_shadow_offset(thumb, Size { w: 0.0, h: 1.5 })
+    let icon_mark = layer_in(body)
+    Kit.set_corner_curve(icon_mark, ns("continuous"))
+    let icon = image_layer_in(body)
+    let title = text_layer_in(body)
+    let dash = layer_in(body)
+    Kit.set_corner(dash, 2.0)
+    let badge = layer_in(body)
+    let badge_text = text_layer_in(badge)
+    Kit.set_alignment(badge_text, ns("center"))
+    Kit.set_background(badge, .Some(cg(rgba(1.0, 0.25, 0.2, 0.95))))
+    let status: Vec<Obj> = [layer_in(body), layer_in(body), layer_in(body), layer_in(body)]
+    Cell { body, thumb, icon, icon_mark, title, dash, badge, badge_text, status }
+}
+
+priv fn text_attributes(face: Obj, color: Obj) -> Obj needs { Kit } {
+    let d = Kit.new_dictionary(class(c"NSMutableDictionary"))
+    Kit.put(d, face, ns("NSFont"))
+    Kit.put(d, color, ns("NSColor"))
+    d
+}
+
+/// An autoreleased `NSMutableAttributedString`.
+priv fn styled(text: str, face: Obj, color: Obj) -> Obj needs { Kit } {
+    Kit.autorelease(Kit.init_attributed(Kit.alloc(class(c"NSMutableAttributedString")), ns(text), text_attributes(face, color)))
+}
+
+priv fn title_text(t: Tile, p: Paint, look: Look) -> Obj needs { Kit } {
+    let s = styled(t.title, p.title_font, p.text)
+    let line = Kit.autorelease(Kit.new(class(c"NSMutableParagraphStyle")))
+    Kit.set_line_break(line, match look.truncation { .Start => 3, .End => 4, .Middle => 5 })
+    Kit.add_attribute(s, ns("NSParagraphStyle"), line, Range { at: 0, len: Kit.length(s) })
+    for m in t.matches {
+        let at = utf16_len(t.title, m.at)
+        let run = Range { at, len: utf16_len(t.title, m.end) - at }
+        Kit.add_attribute(s, ns("NSBackgroundColor"), Kit.with_alpha(rgba(1.0, 0.8, 0.0, 1.0), if p.dark { 0.75 } else { 0.6 }), run)
+        Kit.add_attribute(s, ns("NSColor"), rgba(0.1, 0.1, 0.1, 1.0), run)
+    }
+    s
+}
+
+/// SF Symbols as layer contents, rendered once per size, colour and scale.
+priv struct Symbols { cache: Map<str, (Obj, f64, f64)> }
+
+/// The image and its size in points.
+priv fn Symbols.get(mut s: Symbols, name: str, size: f64, weight: f64, color: Obj, color_key: str, scale: f64) -> Option<(Obj, f64, f64)> needs { Kit } {
+    let key = "$name/$size/$color_key/$scale"
+    if s.cache.lookup(key) is .Some(hit) { return .Some(hit) }
+    let .Some(plain) = Kit.symbol(class(c"NSImage"), ns(name), .None) else { return .None }
+    let config = class(c"NSImageSymbolConfiguration")
+    let look = Kit.symbol_and(Kit.symbol_size(config, size, weight), Kit.symbol_colors(config, Kit.array_of(class(c"NSArray"), color)))
+    let image = Kit.symbol_with(plain, look)
+    let size = Kit.size(image)
+    let made = (Kit.retain(Kit.layer_contents(image, scale)), size.w, size.h)
+    s.cache.insert(key, made)
+    .Some(made)
+}
+
+/// Puts symbol `name` in `l`, centred on a point; hides `l` when this macOS lacks the symbol.
+priv fn Symbols.center(mut s: Symbols, l: Obj, name: str, size: f64, weight: f64, color: Obj, color_key: str, scale: f64, x: f64, y: f64) needs { Kit } {
+    match s.get(name, size, weight, color, color_key, scale) {
+        .Some(found) => {
+            let (image, w, h) = found
+            Kit.set_contents(l, .Some(image))
+            Kit.set_frame(l, Box4 { x: whole(x - w / 2.0), y: whole(y - h / 2.0), w, h })
+            Kit.set_hidden(l, false)
+        }
+        .None => Kit.set_hidden(l, true)
+    }
+}
+
+priv fn truncation_name(t: prefs.TitleTruncation) -> str {
+    match t {
+        .Start => "start"
+        .Middle => "middle"
+        .End => "end"
+    }
+}
+
+priv fn fill_thumb(c: Cell, t: Tile, look: Look, image: Option<Image>) needs { Kit } {
+    if !(look.style is .Thumbnails) {
+        Kit.set_contents(c.thumb, .None)
+        Kit.set_hidden(c.thumb, true)
+        return
+    }
+    let area = parts(t, look).thumb
+    match image {
+        .Some(i) => {
+            Kit.set_contents(c.thumb, .Some(Obj { raw: i.raw }))
+            Kit.set_frame(c.thumb, box4(area))
+            // Without a path CoreAnimation finds the shadow's shape from the pixels, offscreen, each frame.
+            let path = Kit.rounded_path(Box4 { x: 0.0, y: 0.0, w: area.w, h: area.h }, min(5.0, area.w / 2.0), min(5.0, area.h / 2.0), .None)
+            Kit.set_shadow_path(c.thumb, path)
+            Kit.release_path(path)
+            Kit.set_shadow_opacity(c.thumb, 0.35)
+        }
+        .None => {
+            // Until the thumbnail arrives, or for an app without windows: the app's icon.
+            let side = min(min(area.w, area.h) * (if t.windowless { 1.0 } else { 0.5 }), 128.0)
+            Kit.set_contents(c.thumb, match t.icon { .Some(i) => .Some(Obj { raw: i.raw }), .None => .None })
+            Kit.set_frame(c.thumb, Box4 { x: area.x + (area.w - side) / 2.0, y: area.y + (area.h - side) / 2.0, w: side, h: side })
+            Kit.set_shadow_opacity(c.thumb, 0.0)
+        }
+    }
+    Kit.set_hidden(c.thumb, false)
+}
+
+priv fn fill_badge(mut c: Cell, t: Tile, icon: model.Rect, scale: f64) needs { Kit } {
+    Kit.set_hidden(c.badge, t.badge == "")
+    if t.badge == "" { return }
+    let text = badge_text(t.badge)
+    let (h, size) = badge_size(icon.w)
+    let key = "$text/$size/$scale"
+    let s = styled(text, font(size, 0.23), rgba(1.0, 1.0, 1.0, 1.0))
+    let w = max(h, Kit.size(s).w.ceil() + h * 0.55)
+    if c.badge_key != key {
+        Kit.set_scale(c.badge_text, scale)
+        Kit.set_string(c.badge_text, s)
+        c.badge_key = key
+    }
+    let out = whole(icon.w * 0.05)
+    Kit.set_corner(c.badge, h / 2.0)
+    Kit.set_frame(c.badge, Box4 { x: icon.x + icon.w + out - w, y: icon.y - out, w, h })
+    let line = line_height(size)
+    Kit.set_frame(c.badge_text, Box4 { x: 0.0, y: (h - line) / 2.0, w, h: line })
+}
+
+priv fn fill_status(c: Cell, mut symbols: Symbols, t: Tile, look: Look, area: model.Rect, p: Paint, scale: f64) needs { Kit } {
+    let names: Vec<str> = []
+    if !(look.style is .AppIcons) {
+        // From the title outwards; the Space stays at the edge.
+        if t.minimized { names.push("minus.circle") }
+        if t.fullscreen { names.push("plus.circle") }
+        if t.hidden { names.push("circle.slash") }
+        match t.space {
+            .Number(n) => names.push(if n <= 50 { "$n.circle" } else { "star.circle" })
+            .All => names.push("star.circle")
+            .None => {}
+        }
+    }
+    let slot = status_slot(look)
+    for i in 0..c.status.len() {
+        if i >= names.len() {
+            Kit.set_hidden(c.status[i], true)
+            continue
+        }
+        let at = if look.right_to_left { names.len() - 1 - i } else { i }
+        let x = area.x + slot * (at.to_f64() + 0.5)
+        symbols.center(c.status[i], names[i], look.font, 0.0, p.text, "text${p.dark}${p.contrast}", scale, x, area.y + area.h / 2.0)
+    }
+}
+
+/// Shows `t`. Must run inside `without_animation`.
+priv fn fill_cell(mut c: Cell, mut symbols: Symbols, t: Tile, look: Look, p: Paint, scale: f64) needs { Kit } {
+    let at = parts(t, look)
+    Kit.set_frame(c.body, box4(t.rect))
+    Kit.set_hidden(c.body, false)
+    c.used = true
+    fill_thumb(c, t, look, t.thumb)
+    Kit.set_frame(c.icon, box4(at.icon))
+    Kit.set_contents(c.icon, match t.icon { .Some(i) => .Some(Obj { raw: i.raw }), .None => .None })
+
+    Kit.set_hidden(c.icon_mark, !t.app_match)
+    if t.app_match {
+        let grow = max(2.0, at.icon.h * 0.06)
+        Kit.set_frame(c.icon_mark, Box4 { x: at.icon.x - grow, y: at.icon.y - grow, w: at.icon.w + grow * 2.0, h: at.icon.h + grow * 2.0 })
+        Kit.set_corner(c.icon_mark, (at.icon.h + grow * 2.0) * 0.28)
+        Kit.set_background(c.icon_mark, .Some(cg(rgba(1.0, 0.8, 0.0, 0.6))))
+    }
+
+    let icons = look.style is .AppIcons
+    let key = "${t.title}\n${t.matches}${look.font}$icons${p.dark}${p.contrast}$scale${truncation_name(look.truncation)}${look.right_to_left}"
+    if c.title_key != key {
+        let s = title_text(t, p, look)
+        Kit.set_scale(c.title, scale)
+        Kit.set_font(c.title, p.title_font)
+        Kit.set_font_size(c.title, look.font)
+        Kit.set_foreground(c.title, cg(p.text))
+        Kit.set_string(c.title, if t.matches.len() == 0 { ns(t.title) } else { s })
+        Kit.set_truncation(c.title, ns(truncation_name(look.truncation)))
+        Kit.set_alignment(c.title, ns(if icons { "center" } else if look.right_to_left { "right" } else { "left" }))
+        // CATextLayer truncates text that fits exactly, hence the slack.
+        c.title_w = if icons { Kit.size(s).w.ceil() + 4.0 } else { 0.0 }
+        c.title_key = key
+    }
+    Kit.set_frame(c.title, box4(at.title))
+    // Under an app icon only the selected or hovered tile's title shows: `App.outline` does it.
+    Kit.set_hidden(c.title, icons)
+
+    Kit.set_hidden(c.dash, !t.windowless)
+    if t.windowless {
+        let over = if look.style is .Thumbnails { at.thumb } else { at.icon }
+        let (w, h): (f64, f64) = if look.style is .Titles { (7.0, 3.0) } else { (10.0, 5.0) }
+        Kit.set_frame(c.dash, Box4 { x: whole(over.x + (over.w - w) / 2.0), y: whole(over.y + over.h - h + (if h > 3.0 { 10.0 } else { 5.0 })), w, h })
+        Kit.set_background(c.dash, .Some(cg_alpha(p.text, 0.5)))
+    }
+    fill_badge(mut c, t, at.icon, scale)
+    fill_status(c, mut symbols, t, look, at.status, p, scale)
+}
+
+/// Hides the tile and lets go of its images: a thumbnail is megabytes.
+priv fn empty_cell(mut c: Cell) needs { Kit } {
+    if !c.used { return }
+    c.used = false
+    Kit.set_hidden(c.body, true)
+    Kit.set_contents(c.thumb, .None)
+    Kit.set_contents(c.icon, .None)
+}
+
+/// One of the window buttons: a disk with a symbol on it.
+priv struct Button { disk: Obj, symbol: Obj }
+
+priv fn new_button_layer(grid: Obj) -> Button needs { Kit } {
+    let disk = layer_in(grid)
+    Kit.set_corner(disk, BUTTON / 2.0)
+    Kit.set_border(disk, 0.5)
+    Kit.set_hidden(disk, true)
+    Button { disk, symbol: layer_in(disk) }
+}
+
+priv fn fill_button(b: Button, mut symbols: Symbols, action: model.WindowAction, on: bool, at: Box4, hovered: bool, scale: f64) needs { Kit } {
+    let (name, r, g, bl, key): (str, f64, f64, f64, str) = match action {
+        .QuitApp => ("power", 0.75, 0.34, 1.0, "quit")
+        .Close => ("xmark", 1.0, 0.38, 0.35, "close")
+        .ToggleMinimize => ("minus", 1.0, 0.75, 0.18, "minimize")
+        _ => (if on { "arrow.down.right.and.arrow.up.left" } else { "arrow.up.left.and.arrow.down.right" }, 0.15, 0.8, 0.25, "fullscreen")
+    }
+    let shade = if hovered { 0.75 } else { 1.0 }
+    Kit.set_frame(b.disk, at)
+    Kit.set_background(b.disk, .Some(cg(rgba(r * shade, g * shade, bl * shade, 1.0))))
+    Kit.set_border_color(b.disk, cg(rgba(r * 0.75, g * 0.75, bl * 0.75, 1.0)))
+    symbols.center(b.symbol, name, 8.0, 0.4, rgba(r * 0.35, g * 0.3, bl * 0.35, 1.0), key, scale, BUTTON / 2.0, BUTTON / 2.0)
+    Kit.set_hidden(b.disk, false)
+}

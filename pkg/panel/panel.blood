@@ -1,0 +1,709 @@
+/// The app object, the switcher panel and the preview behind it.
+///
+/// Main thread only, except `wake`. Coordinates are global with a top-left origin; AppKit's bottom-left
+/// origin stays in here.
+namespace panel
+
+/// `NSWindow.Level.popUpMenu`: above the Dock, the menu bar and other apps' menus. The next levels up
+/// can't be dropped on.
+priv const LEVEL: i64 = 101
+
+/// How far the mouse travels after the panel appears before it hovers anything: the panel opens under a
+/// mouse nobody is using.
+priv const DEAD_ZONE: f64 = 25.0
+
+priv const FADE_OUT: f64 = 0.15
+priv const FADE_IN: f64 = 0.3
+
+priv struct Timer { at: u64, code: i64 }
+
+pub struct App {
+    priv app: Obj
+    priv target: Obj
+    // Views: effect > host > (canvas, field). `canvas` hosts our layers, with a top-left origin.
+    priv window: Obj
+    priv effect: Obj
+    priv glass: bool
+    priv host: Obj
+    priv canvas: Obj
+    priv field: Obj
+    // Layers: canvas > (clip > grid > (outlines, tiles, buttons), bar, note).
+    priv backdrop: Obj
+    priv clip: Obj
+    priv grid: Obj
+    priv selected_box: Obj
+    priv hovered_box: Obj
+    priv tiles_layer: Obj
+    priv bar: Obj
+    priv note: Obj
+    priv cells: Vec<Cell> = []
+    priv buttons: Vec<Button> = []
+    priv symbols: Symbols
+
+    priv scene: Scene
+    priv visible: bool = false
+    priv scroll: f64 = 0.0
+    priv hovered: Option<u64> = .None
+    priv over: Hit = .Nothing
+    priv pressed: Hit = .Nothing
+    /// Set until the mouse has left the dead zone around it.
+    priv rest: Option<(f64, f64)> = .None
+    priv drag: Option<u64> = .None
+    priv editing: bool = false
+    priv typed: str = ""
+    priv monitor: Option<Obj> = .None
+    priv timers: Vec<Timer> = []
+    priv fading_until: Option<u64> = .None
+    /// Work left for after the frame is on its way to the screen.
+    priv stale: bool = false
+
+    priv preview: Obj
+    priv preview_border: Obj
+    priv preview_on: bool = false
+    priv status_item: Option<Obj> = .None
+    priv permissions: Option<Obj> = .None
+}
+
+priv fn floating_window(kind: std.ffi.CStr) -> Obj needs { Kit } {
+    // Borderless (0) and non-activating (1 << 7); buffered (2).
+    let w = Kit.init_window(Kit.alloc(class(kind)), Box4 { x: 0.0, y: 0.0, w: 10.0, h: 10.0 }, 128, 2, false)
+    Kit.set_released_when_closed(w, false)
+    Kit.set_opaque(w, false)
+    Kit.set_background(w, .Some(Kit.clear(class(c"NSColor"))))
+    Kit.set_hides_on_deactivate(w, false)
+    Kit.set_animation_behavior(w, 2)
+    // Every Space, still during Mission Control, not in the window cycle, over fullscreen apps.
+    Kit.set_collection_behavior(w, 1 | 1 << 4 | 1 << 6 | 1 << 8)
+    w
+}
+
+/// The panel's background: glass on macOS 26, a blur before.
+priv fn effect_view() -> (Obj, bool) needs { Kit } {
+    let zero = Box4 { x: 0.0, y: 0.0, w: 10.0, h: 10.0 }
+    if Kit.class_named(c"NSGlassEffectView") is .Some(c) { return (Kit.init_view(Kit.alloc(c), zero), true) }
+    let v = Kit.init_view(Kit.alloc(class(c"NSVisualEffectView")), zero)
+    // `.hudWindow`, always active: our app never is.
+    Kit.set_material(v, 13)
+    Kit.set_state(v, 1)
+    (v, false)
+}
+
+/// Makes this process an app without a Dock icon and builds the hidden panel. Call once, on the main thread.
+pub fn App.open() -> App needs { Native } {
+    objc.with_autorelease_pool() {
+        register_classes()
+        let app = app_object()
+        let _ = Kit.set_policy(app, 1)
+        Kit.finish_launching(app)
+        let zero = Box4 { x: 0.0, y: 0.0, w: 10.0, h: 10.0 }
+
+        let window = floating_window(c"AltTabPanel")
+        Kit.set_level(window, LEVEL)
+        Kit.set_accepts_moves(window, true)
+        let (effect, glass) = effect_view()
+        Kit.set_wants_layer(effect, true)
+        Kit.set_clips(Kit.layer(effect), true)
+        Kit.set_corner_curve(Kit.layer(effect), ns("continuous"))
+        let host = Kit.init_view(Kit.alloc(class(c"NSView")), zero)
+        Kit.set_wants_layer(host, true)
+        if glass { Kit.set_content_view(effect, host) } else { Kit.add_subview(effect, host) }
+        Kit.set_content_view(window, effect)
+
+        let canvas = Kit.init_view(Kit.alloc(class(c"AltTabView")), zero)
+        let root = Kit.new_layer(class(c"CALayer"))
+        Kit.set_layer(canvas, root)
+        Kit.set_wants_layer(canvas, true)
+        Kit.add_subview(host, canvas)
+        Kit.accept_drags(canvas, Kit.array_of(class(c"NSArray"), ns("public.url")))
+        // Enter and exit, moves, always active, the whole visible rectangle.
+        let area = Kit.init_tracking(Kit.alloc(class(c"NSTrackingArea")), zero, 1 | 2 | 0x80 | 0x200, canvas, .None)
+        Kit.add_tracking(canvas, area)
+
+        let field = Kit.init_view(Kit.alloc(class(c"NSSearchField")), zero)
+        Kit.set_placeholder(field, ns("Search"))
+        // Extra large, the pill macOS 26 draws; large before.
+        Kit.set_control_size(field, if glass { 4 } else { 3 })
+        Kit.set_hidden(field, true)
+        // Or it becomes the first responder, all selected, when the panel appears.
+        Kit.set_refuses_focus(field, true)
+        Kit.add_subview(host, field)
+
+        let backdrop = layer_in(root)
+        let clip = layer_in(root)
+        Kit.set_clips(clip, true)
+        let grid = layer_in(clip)
+        let selected_box = layer_in(grid)
+        let hovered_box = layer_in(grid)
+        for l in [selected_box, hovered_box] {
+            Kit.set_corner_curve(l, ns("continuous"))
+            Kit.set_hidden(l, true)
+        }
+        let tiles_layer = layer_in(grid)
+        let buttons: Vec<Button> = [new_button_layer(grid), new_button_layer(grid), new_button_layer(grid), new_button_layer(grid)]
+        let bar = layer_in(root)
+        Kit.set_corner(bar, 3.0)
+        let note = text_layer_in(root)
+        Kit.set_alignment(note, ns("center"))
+
+        let preview = floating_window(c"NSPanel")
+        Kit.set_level(preview, LEVEL - 1)
+        Kit.set_ignores_mouse(preview, true)
+        let picture = Kit.init_view(Kit.alloc(class(c"NSView")), zero)
+        Kit.set_wants_layer(picture, true)
+        Kit.set_content_view(preview, picture)
+        let preview_border = layer_in(Kit.layer(picture))
+        Kit.set_border(preview_border, 5.0)
+        Kit.set_corner(preview_border, 10.0)
+
+        App {
+            app,
+            target: Kit.new(class(c"AltTabTarget")),
+            window,
+            effect,
+            glass,
+            host,
+            canvas,
+            field,
+            backdrop,
+            clip,
+            grid,
+            selected_box,
+            hovered_box,
+            tiles_layer,
+            bar,
+            note,
+            buttons,
+            symbols: Symbols { cache: Map.new() },
+            scene: Scene { frame: model.Rect {}, viewport: model.Rect {}, grid_h: 0.0, tiles: [] },
+            preview,
+            preview_border,
+        }
+    }
+}
+
+/// A global top-left rectangle in AppKit's coordinates, whose origin is the first screen's bottom left.
+priv fn to_appkit(r: model.Rect) -> Box4 needs { Kit } {
+    let h = match Kit.first(Kit.screens(class(c"NSScreen"))) {
+        .Some(s) => Kit.frame(s).h
+        .None => 0.0
+    }
+    Box4 { x: r.x, y: h - r.y - r.h, w: r.w, h: r.h }
+}
+
+priv fn commit_now() needs { Kit } { Kit.flush(class(c"CATransaction")) }
+
+/// Shows `scene`, or changes the one on screen to it. Doesn't take the keyboard or activate this app,
+/// unless `scene.search` is being edited: then the panel takes the keyboard but the app in front stays
+/// the active one.
+pub fn App.show(mut a: App, move scene: Scene) needs { Native } {
+    objc.with_autorelease_pool() {
+        let first = !a.visible
+        a.visible = true
+        a.fading_until = .None
+        a.scene = scene
+        a.stale = true
+        if first {
+            a.scroll = 0.0
+            a.hovered = .None
+            a.over = .Nothing
+            a.pressed = .Nothing
+            a.drag = .None
+            let m = Kit.mouse_location(class(c"NSEvent"))
+            a.rest = .Some((m.x, m.y))
+        }
+        if a.hovered is .Some(i) && i >= a.scene.tiles.len() { a.hovered = .None }
+        without_animation() { a.draw() }
+        if first {
+            Kit.set_alpha(a.window, 1.0)
+            Kit.order_front(a.window)
+        }
+        commit_now()
+        a.edit(a.scene.search is .Some(s) && s.editing)
+    }
+}
+
+priv fn App.draw(mut a: App) needs { Kit } {
+    let look = a.scene.look
+    let scale = a.scene.scale
+    let p = paint_for(look)
+    let theme = Kit.appearance_named(class(c"NSAppearance"), ns(if p.dark { "NSAppearanceNameDarkAqua" } else { "NSAppearanceNameAqua" }))
+    Kit.set_appearance(a.window, theme)
+    Kit.set_window_frame(a.window, to_appkit(a.scene.frame), false)
+    let whole_panel = Box4 { x: 0.0, y: 0.0, w: a.scene.frame.w, h: a.scene.frame.h }
+    Kit.set_frame(a.host, whole_panel)
+    Kit.set_frame(a.canvas, whole_panel)
+    if a.glass { Kit.set_corner(a.effect, look.corner) }
+    Kit.set_corner(Kit.layer(a.effect), look.corner)
+    // Behind text, a blur alone is too busy for people who asked for contrast.
+    Kit.set_frame(a.backdrop, whole_panel)
+    let solid = if p.dark { rgba(0.1, 0.1, 0.1, 1.0) } else { rgba(0.97, 0.97, 0.97, 1.0) }
+    Kit.set_background(a.backdrop, .Some(cg_alpha(solid, if p.contrast { 0.9 } else if p.dark { 0.25 } else { 0.0 })))
+
+    while a.cells.len() < a.scene.tiles.len() { a.cells.push(new_cell(a.tiles_layer)) }
+    for i in 0..a.cells.len() {
+        if i < a.scene.tiles.len() {
+            fill_cell(mut a.cells[i], mut a.symbols, a.scene.tiles[i], look, p, scale)
+        } else {
+            empty_cell(mut a.cells[i])
+        }
+    }
+    if a.scene.selected is .Some(i) && i < a.scene.tiles.len() { a.scroll = scroll_to(a.scene, a.scroll, i) }
+    a.place_grid()
+    Kit.set_background(a.bar, .Some(cg_alpha(p.text, 0.35)))
+    a.outline()
+
+    Kit.set_hidden(a.note, a.scene.tiles.len() > 0)
+    if a.scene.tiles.len() == 0 {
+        let v = a.scene.viewport
+        Kit.set_scale(a.note, scale)
+        Kit.set_string(a.note, styled(a.scene.empty, font(13.0, 0.0), p.text))
+        Kit.set_frame(a.note, Box4 { x: v.x, y: v.y + (v.h - 16.0) / 2.0, w: v.w, h: 16.0 })
+    }
+
+    match a.scene.search {
+        .Some(s) => {
+            Kit.set_frame(a.field, Box4 { x: s.rect.x, y: a.scene.frame.h - s.rect.y - s.rect.h, w: s.rect.w, h: s.rect.h })
+            Kit.set_hidden(a.field, false)
+            // Only when it differs: setting it would end an input method's composition.
+            if a.typed != s.text {
+                Kit.set_string_value(a.field, ns(s.text))
+                a.typed = s.text.clone()
+            }
+        }
+        .None => Kit.set_hidden(a.field, true)
+    }
+}
+
+/// Moves the grid to the scroll offset.
+priv fn App.place_grid(a: App) needs { Kit } {
+    let v = a.scene.viewport
+    Kit.set_frame(a.clip, box4(v))
+    Kit.set_frame(a.grid, Box4 { x: 0.0, y: -a.scroll, w: v.w, h: a.scene.grid_h })
+    match scroll_bar(a.scene, a.scroll) {
+        .Some(r) => {
+            Kit.set_frame(a.bar, box4(r))
+            Kit.set_hidden(a.bar, false)
+        }
+        .None => Kit.set_hidden(a.bar, true)
+    }
+}
+
+/// Draws the selection, the hover and what goes with them: the title under an app icon and the buttons.
+priv fn App.outline(mut a: App) needs { Kit } {
+    let look = a.scene.look
+    let p = paint_for(look)
+    let hovered: Option<u64> = if a.hovered == a.scene.selected { .None } else { a.hovered }
+    a.outline_box(a.selected_box, a.scene.selected, p, 1.0)
+    a.outline_box(a.hovered_box, hovered, p, 0.5)
+
+    if look.style is .AppIcons {
+        let named: Option<u64> = if a.hovered.is_some() { a.hovered } else { a.scene.selected }
+        for i in 0..a.scene.tiles.len() {
+            let on = named == .Some(i)
+            Kit.set_hidden(a.cells[i].title, !on)
+            if on {
+                let rect = a.scene.tiles[i].rect
+                let (x, w) = icon_title(rect, a.cells[i].title_w, a.scene.viewport.w)
+                let at = parts(a.scene.tiles[i], look).title
+                Kit.set_frame(a.cells[i].title, Box4 { x, y: at.y, w, h: at.h })
+            }
+        }
+    }
+
+    let shown: u64 = 0
+    if a.hovered is .Some(i) && i < a.scene.tiles.len() {
+        let on = a.scene.tiles[i].fullscreen
+        let r = a.scene.tiles[i].rect
+        for b in buttons(a.scene.tiles[i], look) {
+            let at = Box4 { x: r.x + b.1.x, y: r.y + b.1.y, w: b.1.w, h: b.1.h }
+            fill_button(a.buttons[shown], mut a.symbols, b.0, on, at, a.over == .Button { tile: i, action: b.0 }, a.scene.scale)
+            shown += 1
+        }
+    }
+    for i in shown..a.buttons.len() { Kit.set_hidden(a.buttons[i].disk, true) }
+}
+
+priv fn App.outline_box(a: App, l: Obj, tile: Option<u64>, p: Paint, strength: f64) needs { Kit } {
+    let .Some(i) = tile else {
+        Kit.set_hidden(l, true)
+        return
+    }
+    if i >= a.scene.tiles.len() {
+        Kit.set_hidden(l, true)
+        return
+    }
+    let r = a.scene.tiles[i].rect
+    let b = parts(a.scene.tiles[i], a.scene.look).box
+    Kit.set_frame(l, Box4 { x: r.x, y: r.y, w: b.w, h: b.h })
+    Kit.set_corner(l, a.scene.look.cell_corner)
+    Kit.set_background(l, .Some(cg_alpha(p.accent, 0.2 * strength + (if p.contrast { 0.15 } else { 0.0 }))))
+    Kit.set_border_color(l, cg_alpha(p.accent, 0.4 + 0.6 * strength))
+    Kit.set_border(l, (if a.scene.look.style is .Titles { 2.0 } else { 3.0 }) + (if p.contrast { 1.0 } else { 0.0 }))
+    Kit.set_hidden(l, false)
+}
+
+/// Moves the selection, scrolling it into view.
+pub fn App.select(mut a: App, tile: Option<u64>) needs { Native } {
+    if !a.visible || a.scene.selected == tile { return }
+    objc.with_autorelease_pool() {
+        a.scene.selected = tile
+        if tile is .Some(i) && i < a.scene.tiles.len() { a.scroll = scroll_to(a.scene, a.scroll, i) }
+        without_animation() {
+            a.place_grid()
+            a.outline()
+        }
+        commit_now()
+        a.announce()
+    }
+}
+
+/// Swaps in the thumbnail of every tile showing window `id`. Does nothing when the panel is hidden.
+pub fn App.set_thumbnail(mut a: App, id: model.WindowId, image: Image) needs { Native } {
+    if !a.visible { return }
+    objc.with_autorelease_pool() {
+        without_animation() {
+            for i in 0..a.scene.tiles.len() {
+                if a.scene.tiles[i].id != id || a.scene.tiles[i].windowless { continue }
+                a.scene.tiles[i].thumb = .Some(image)
+                fill_thumb(a.cells[i], a.scene.tiles[i], a.scene.look, .Some(image))
+            }
+        }
+    }
+}
+
+/// Takes the panel off screen and gives the keyboard back if it had it. The preview goes too.
+pub fn App.hide(mut a: App, fade: bool) needs { Native } {
+    if !a.visible { return }
+    objc.with_autorelease_pool() {
+        a.visible = false
+        a.stale = true
+        if fade {
+            animate(a.window, FADE_OUT, 0.0)
+            a.fading_until = .Some(std.perf.now_ns() + (FADE_OUT * 1e9).to_u64())
+        } else {
+            Kit.order_out(a.window, .None)
+        }
+        commit_now()
+    }
+    a.hide_preview()
+}
+
+pub fn App.is_visible(a: App) -> bool { a.visible }
+
+/// The panel's `CGWindowID`, so the caller can leave it out of its own window list.
+pub fn App.window_id(a: App) -> model.WindowId needs { Kit } { model.WindowId { raw: Kit.window_number(a.window).to_u32() } }
+
+priv fn animate(window: Obj, seconds: f64, alpha: f64) needs { Kit } {
+    let c = class(c"NSAnimationContext")
+    Kit.begin_animation(c)
+    Kit.set_duration(Kit.current_context(c), seconds)
+    Kit.set_alpha(Kit.animator(window), alpha)
+    Kit.end_animation(c)
+}
+
+/// Gives the search field the keyboard, or takes it away. Both can stall for as long as the system's
+/// text-input services take to answer, so `show` calls this after the frame is on its way.
+priv fn App.edit(mut a: App, on: bool) needs { Kit } {
+    if on && !Kit.is_key(a.window) { Kit.make_key(a.window) }
+    if a.editing == on { return }
+    a.editing = on
+    Kit.set_refuses_focus(a.field, !on)
+    let _ = Kit.make_first_responder(a.window, if on { .Some(a.field) } else { .None })
+    // Focusing a field selects all of it, and the next key would replace the text.
+    if on && Kit.current_editor(a.field) is .Some(editor) {
+        Kit.select_range(editor, Range { at: Kit.length(Kit.string_value(a.field)), len: 0 })
+    }
+}
+
+/// Shows `image` behind the switcher where the window itself is, at `rect`.
+pub fn App.show_preview(mut a: App, image: Image, rect: model.Rect, fade: bool) needs { Native } {
+    objc.with_autorelease_pool() {
+        Kit.set_window_frame(a.preview, to_appkit(rect), false)
+        let all = Box4 { x: 0.0, y: 0.0, w: rect.w, h: rect.h }
+        without_animation() {
+            Kit.set_contents(Kit.layer(Kit.content_view(a.preview)), .Some(Obj { raw: image.raw }))
+            Kit.set_frame(a.preview_border, all)
+            Kit.set_border_color(a.preview_border, cg_alpha(Kit.accent(class(c"NSColor")), 0.5))
+        }
+        if !a.preview_on {
+            a.preview_on = true
+            Kit.set_alpha(a.preview, if fade { 0.0 } else { 1.0 })
+            Kit.order(a.preview, -1, Kit.window_number(a.window))
+            if fade { animate(a.preview, FADE_IN, 1.0) }
+        }
+        commit_now()
+    }
+}
+
+pub fn App.hide_preview(mut a: App) needs { Native } {
+    if !a.preview_on { return }
+    objc.with_autorelease_pool() {
+        a.preview_on = false
+        Kit.order_out(a.preview, .None)
+        // A full-size window image is tens of megabytes.
+        Kit.set_contents(Kit.layer(Kit.content_view(a.preview)), .None)
+        commit_now()
+    }
+}
+
+/// Makes `next` return `.Timer(code)` once, `seconds` from now. Replaces a pending timer of the same code.
+pub fn App.after(mut a: App, seconds: f64, code: i64) {
+    a.cancel(code)
+    a.timers.push(Timer { at: std.perf.now_ns() + (max(0.0, seconds) * 1e9).to_u64(), code })
+}
+
+pub fn App.cancel(mut a: App, code: i64) { a.timers.retain { t => t.code != code } }
+
+/// Seconds until `next` has something to do by itself, for a caller that waits on something else;
+/// `None` when it's waiting for the user.
+pub fn App.timeout(a: App) -> Option<f64> {
+    if a.stale { return .Some(0.0) }
+    let first: Option<u64> = a.fading_until
+    for t in a.timers {
+        if first is .Some(f) && f <= t.at { continue }
+        first = .Some(t.at)
+    }
+    let .Some(at) = first else { return .None }
+    let now = std.perf.now_ns()
+    .Some(if at <= now { 0.0 } else { (at - now).to_f64() / 1e9 })
+}
+
+/// The next event, waiting up to `wait` seconds for one; `None` when the time is up. Runs the main run
+/// loop meanwhile, so callbacks registered there (Accessibility, `CFMachPort`s) fire inside this call;
+/// use `wake` to make it return. `0.0` only drains what is queued.
+pub fn App.next(mut a: App, wait: f64) -> Option<Event> needs { Native } {
+    let end = std.perf.now_ns() + (max(0.0, min(wait, 1e6)) * 1e9).to_u64()
+    loop {
+        if a.fired() is .Some(code) { return .Some(.Timer(code)) }
+        let now = std.perf.now_ns()
+        let left = if end > now { (end - now).to_f64() / 1e9 } else { 0.0 }
+        let (raw, out) = objc.with_autorelease_pool() {
+            let pause = min(left, a.timeout() ?? left)
+            let mode = ns("kCFRunLoopDefaultMode")
+            match Kit.next_event(a.app, std.u64.MAX, Kit.date_in(class(c"NSDate"), pause), mode, true) {
+                .Some(e) => (true, a.take(e))
+                .None => {
+                    // Nothing waiting: the frame has been sent, and now is the time for the rest.
+                    a.settle()
+                    (false, Option<Event>.None)
+                }
+            }
+        }
+        if out.is_some() { return out }
+        if !raw && left <= 0.0 { return .None }
+    }
+}
+
+/// Takes the first timer that is due.
+priv fn App.fired(mut a: App) -> Option<i64> {
+    let now = std.perf.now_ns()
+    for i in 0..a.timers.len() {
+        if a.timers[i].at <= now {
+            let code = a.timers[i].code
+            a.cancel(code)
+            return .Some(code)
+        }
+    }
+    .None
+}
+
+/// What a show or hide leaves for later.
+priv fn App.settle(mut a: App) needs { Native } {
+    if a.fading_until is .Some(at) && std.perf.now_ns() >= at {
+        a.fading_until = .None
+        Kit.order_out(a.window, .None)
+        a.stale = true
+    }
+    if !a.stale || a.fading_until.is_some() { return }
+    a.stale = false
+    if a.visible {
+        a.watch_outside()
+        a.describe()
+        a.announce()
+    } else {
+        if a.monitor is .Some(m) { Kit.remove_monitor(class(c"NSEvent"), m) }
+        a.monitor = .None
+        a.edit(false)
+        without_animation() {
+            for i in 0..a.cells.len() { empty_cell(mut a.cells[i]) }
+        }
+        a.scene.tiles = []
+    }
+}
+
+/// Watches for clicks in other apps' windows, which never reach our queue.
+priv fn App.watch_outside(mut a: App) needs { Native } {
+    if a.monitor.is_some() { return }
+    let b = Kit.event_block() { e => post(OUTSIDE, Point { x: 0.0, y: 0.0 }, 0) }
+    a.monitor = Kit.add_monitor(class(c"NSEvent"), 1 << LEFT_DOWN | 1 << RIGHT_DOWN | 1 << OTHER_DOWN, b)
+    objc.block_release(move b)
+}
+
+/// One accessibility element per tile, so VoiceOver and UI scripts see a list of windows.
+priv fn App.describe(a: App) needs { Kit } {
+    let all = Kit.new_array(class(c"NSMutableArray"))
+    for i in 0..a.scene.tiles.len() {
+        let r = a.scene.tiles[i].rect
+        let v = a.scene.viewport
+        let at = to_appkit(model.Rect { x: a.scene.frame.x + v.x + r.x, y: a.scene.frame.y + v.y + r.y - a.scroll, w: r.w, h: r.h })
+        let e = Kit.new_element(class(c"NSAccessibilityElement"), ns("AXButton"), at, ns(spoken(a.scene.tiles[i])), a.canvas)
+        Kit.set_ax_selected(e, a.scene.selected == .Some(i))
+        Kit.append(all, e)
+    }
+    Kit.set_ax_element(a.canvas, true)
+    Kit.set_ax_role(a.canvas, ns("AXList"))
+    Kit.set_ax_label(a.canvas, ns("Windows"))
+    Kit.set_ax_children(a.canvas, all)
+}
+
+/// Has VoiceOver say the selected tile. The panel doesn't have the keyboard, so focus changes in it
+/// would go unspoken.
+priv fn App.announce(a: App) needs { Kit } {
+    let .Some(i) = a.scene.selected else { return }
+    if i >= a.scene.tiles.len() || !Kit.voice_over(Kit.shared_workspace(class(c"NSWorkspace"))) { return }
+    let info = Kit.new_dictionary(class(c"NSMutableDictionary"))
+    Kit.put(info, ns(spoken(a.scene.tiles[i])), ns("AXAnnouncement"))
+    Kit.post_ax(a.app, ns("AXAnnouncementRequested"), info)
+}
+
+/// Turns an `NSEvent` into ours, passing on what AppKit should see.
+priv fn App.take(mut a: App, e: Obj) -> Option<Event> needs { Kit } {
+    let kind = Kit.event_type(e)
+    if kind == APP_DEFINED {
+        let sub = Kit.subtype(e)
+        let at = Kit.location(e)
+        match sub {
+            WAKE => return .Some(.Woken(Kit.data1(e)))
+            PICK => {
+                let tag = Kit.data1(e)
+                if tag == TAG_CLOSED && a.permissions is .Some(w) { Kit.order_out(w, .None) }
+                return picked(tag)
+            }
+            OUTSIDE => return if a.visible { .Some(.ClickOutside) } else { .None }
+            DRAG => return a.dragged(at.x, a.scene.frame.h - at.y)
+            DRAG_EXIT => {
+                a.drag = .None
+                return a.hover(.Nothing)
+            }
+            DROP => return a.dropped(at.x, a.scene.frame.h - at.y, Obj { raw: Kit.data1(e).to_u64() })
+            _ => {}
+        }
+    }
+    if a.visible && Kit.window_number(e) == Kit.window_number(a.window) {
+        let at = Kit.location(e)
+        let y = a.scene.frame.h - at.y
+        let in_field = a.scene.search is .Some(s) && s.rect.contains(at.x, y)
+        if !in_field && is_mouse(kind) { return a.mouse(e, kind, at.x, y) }
+    }
+    if a.editing && kind == KEY_DOWN && Kit.modifiers(e) & (1 << 20) != 0 && a.edit_command(e) { return changed_text(mut a) }
+    Kit.send_event(a.app, e)
+    if a.editing { changed_text(mut a) } else { .None }
+}
+
+priv fn is_mouse(kind: u64) -> bool { kind >= LEFT_DOWN && kind <= EXITED || kind == SCROLL || kind >= OTHER_DOWN && kind <= OTHER_UP + 1 }
+
+priv fn changed_text(mut a: App) -> Option<Event> needs { Kit } {
+    let now = text_of(Kit.string_value(a.field))
+    if now == a.typed { return .None }
+    a.typed = now.clone()
+    .Some(.Search(now))
+}
+
+/// Command keys in the field. They are menu shortcuts, and this app has no menu bar.
+priv fn App.edit_command(a: App, e: Obj) -> bool needs { Kit } {
+    let action = match Kit.key_code(e) {
+        0 => c"selectAll:"
+        6 => c"undo:"
+        7 => c"cut:"
+        8 => c"copy:"
+        9 => c"paste:"
+        _ => return false
+    }
+    Kit.send_action(a.app, Kit.selector(action), .None, .None)
+}
+
+/// Whether the mouse has left the spot it was at when the panel appeared.
+priv fn App.awake(mut a: App) -> bool needs { Kit } {
+    let .Some(from) = a.rest else { return true }
+    let m = Kit.mouse_location(class(c"NSEvent"))
+    let dx = m.x - from.0
+    let dy = m.y - from.1
+    if dx * dx + dy * dy <= DEAD_ZONE * DEAD_ZONE { return false }
+    a.rest = .None
+    true
+}
+
+priv fn App.mouse(mut a: App, e: Obj, kind: u64, x: f64, y: f64) -> Option<Event> needs { Kit } {
+    match kind {
+        SCROLL => a.wheel(e, x, y)
+        EXITED => a.hover(.Nothing)
+        MOVED => if a.awake() { a.hover(tile_at(a.scene, a.scroll, a.hovered, x, y)) } else { .None }
+        LEFT_DOWN | OTHER_DOWN => {
+            a.pressed = tile_at(a.scene, a.scroll, a.hovered, x, y)
+            .None
+        }
+        LEFT_UP | OTHER_UP => {
+            let hit = tile_at(a.scene, a.scroll, a.hovered, x, y)
+            let pressed = a.pressed
+            a.pressed = .Nothing
+            if hit != pressed { return .None }
+            let middle = kind == OTHER_UP
+            if middle && Kit.button_number(e) != 2 { return .None }
+            match hit {
+                .Nothing => .None
+                .Tile(i) => .Some(if middle { .MiddleClick(i) } else { .Click(i) })
+                .Button { tile, action } => if middle { .Some(.MiddleClick(tile)) } else { .Some(.Action { tile, action }) }
+            }
+        }
+        _ => .None
+    }
+}
+
+/// Moves the hover to `hit`.
+priv fn App.hover(mut a: App, hit: Hit) -> Option<Event> needs { Kit } {
+    let tile: Option<u64> = match hit {
+        .Nothing => .None
+        .Tile(i) => .Some(i)
+        .Button { tile, .. } => .Some(tile)
+    }
+    if hit == a.over && tile == a.hovered { return .None }
+    let moved = tile != a.hovered
+    a.over = hit
+    a.hovered = tile
+    without_animation() { a.outline() }
+    if moved { .Some(.Hover(tile)) } else { .None }
+}
+
+priv fn App.wheel(mut a: App, e: Obj, x: f64, y: f64) -> Option<Event> needs { Kit } {
+    // Shift turns a vertical wheel sideways, and shift can be part of the shortcut being held.
+    let dy = Kit.scroll_y(e)
+    let delta = if dy == 0.0 { Kit.scroll_x(e) } else { dy }
+    let step = if Kit.precise_scroll(e) { delta } else { delta * 24.0 }
+    let to = clamp(a.scroll - step, 0.0, scroll_limit(a.scene))
+    if to == a.scroll { return .None }
+    a.scroll = to
+    a.stale = true
+    without_animation() { a.place_grid() }
+    if a.awake() { a.hover(tile_at(a.scene, a.scroll, a.hovered, x, y)) } else { .None }
+}
+
+priv fn App.dragged(mut a: App, x: f64, y: f64) -> Option<Event> needs { Kit } {
+    let tile: Option<u64> = match tile_at(a.scene, a.scroll, .None, x, y) {
+        .Tile(i) => .Some(i)
+        _ => .None
+    }
+    if tile == a.drag { return .None }
+    a.drag = tile
+    let _ = a.hover(match tile { .Some(i) => .Tile(i), .None => .Nothing })
+    match tile { .Some(i) => .Some(.DragOver(i)), .None => .None }
+}
+
+priv fn App.dropped(mut a: App, x: f64, y: f64, text: Obj) -> Option<Event> needs { Kit } {
+    let urls = text_of(text).split("\n")
+    Kit.release(text)
+    a.drag = .None
+    match tile_at(a.scene, a.scroll, .None, x, y) {
+        .Tile(tile) => .Some(.Drop { tile, urls })
+        _ => .None
+    }
+}

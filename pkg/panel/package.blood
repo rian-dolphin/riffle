@@ -1,0 +1,18 @@
+/// `panel`: everything AppKit. The app object and run loop, the switcher and preview panels, the
+/// menu-bar item and the permissions window. Decides nothing about windows: a `Scene` goes in,
+/// `Event`s come out.
+Package {
+    name: "panel"
+    version: "0.1.0"
+    entry: "panel.demo.main"
+    caps: [.Stdio, .Env, .Clock]
+    deps: [
+        Dep { name: "model" }
+        Dep { name: "prefs" }
+        Dep { name: "objc", source: .Blood, allow_ffi: true }
+    ]
+    ffi: Ffi {
+        symbols: ["*"]
+        macos: Link { frameworks: ["AppKit", "QuartzCore", "CoreGraphics"] }
+    }
+}

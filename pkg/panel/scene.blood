@@ -1,0 +1,299 @@
+/// What the switcher shows, and where things sit inside a tile. Pure: no AppKit here.
+///
+/// A `Scene` is complete: showing one replaces whatever was there. The caller owns the grid's
+/// geometry; this file only divides a tile into icon, title, status icons and thumbnail.
+namespace panel
+
+/// A `CGImage` (or `IOSurface`, or `NSImage`): anything a `CALayer` takes as `contents`. Borrowed for
+/// the length of the call it is passed to; the layer retains what it shows.
+@derive(Copy, Eq)
+@repr(transparent) pub struct Image { priv raw: u64 }
+
+/// `None` for a null reference.
+pub fn Image.from_raw(raw: u64) -> Option<Image> {
+    if raw == 0 { .None } else { .Some(Image { raw }) }
+}
+
+/// Which window buttons a tile offers under the mouse.
+@derive(Copy, Eq, Show)
+pub struct Buttons {
+    pub quit: bool = true
+    pub close: bool = true
+    pub minimize: bool = true
+    pub fullscreen: bool = true
+}
+
+/// The Space label on a tile.
+@derive(Copy, Eq, Show)
+pub enum SpaceMark { None, Number(u64), All }
+
+/// A run of the title to highlight, in bytes: `at..end`.
+@derive(Copy, Eq, Show)
+pub struct Span { pub at: u64, pub end: u64 }
+
+pub struct Tile {
+    /// Where thumbnails for this tile are sent; `0` for a windowless app.
+    pub id: model.WindowId
+    /// Inside the scrolled grid, origin at its top left.
+    pub rect: model.Rect
+    pub title: str
+    /// Read out with the title.
+    pub app: str = ""
+    pub icon: Option<Image> = .None
+    pub thumb: Option<Image> = .None
+    /// The thumbnail's size on screen.
+    pub thumb_w: f64 = 0.0
+    pub thumb_h: f64 = 0.0
+    /// The Dock badge; empty for none.
+    pub badge: str = ""
+    pub minimized: bool = false
+    pub hidden: bool = false
+    pub fullscreen: bool = false
+    pub windowless: bool = false
+    pub space: SpaceMark = .None
+    pub buttons: Buttons = Buttons {}
+    /// Search matches in `title`.
+    pub matches: Vec<Span> = []
+    /// Search matched the app's name.
+    pub app_match: bool = false
+}
+
+/// Sizes in points. Defaults are AltTab's medium thumbnails on macOS 26.
+@derive(Copy, Eq, Show)
+pub struct Look {
+    pub style: prefs.Style = .Thumbnails
+    pub theme: prefs.Theme = .System
+    pub truncation: prefs.TitleTruncation = .End
+    pub right_to_left: bool = false
+    pub corner: f64 = 43.0
+    pub cell_corner: f64 = 18.0
+    /// From a tile's edge to what it holds.
+    pub inset: f64 = 12.0
+    /// Between a tile's header and its thumbnail; twice that between an app icon and its title.
+    pub gap: f64 = 5.0
+    pub icon: f64 = 26.0
+    pub font: f64 = 14.0
+}
+
+/// The search field. While `editing` the panel holds the keyboard and typing arrives as `Event.Search`.
+pub struct SearchBox {
+    /// Inside the panel, origin at its top left.
+    pub rect: model.Rect
+    pub text: str = ""
+    pub editing: bool = true
+}
+
+pub struct Scene {
+    /// The panel on screen: global, top-left origin.
+    pub frame: model.Rect
+    /// The part of the panel the grid scrolls in: origin at the panel's top left.
+    pub viewport: model.Rect
+    /// Height of the whole grid. It scrolls when this exceeds the viewport's.
+    pub grid_h: f64
+    pub tiles: Vec<Tile>
+    pub look: Look = Look {}
+    /// Index into `tiles`.
+    pub selected: Option<u64> = .None
+    pub search: Option<SearchBox> = .None
+    /// Pixels per point of the screen `frame` is on.
+    pub scale: f64 = 2.0
+    /// Shown in place of the grid when there are no tiles.
+    pub empty: str = "No Window"
+}
+
+priv const BUTTON: f64 = 16.0
+priv const BUTTON_GAP: f64 = 8.0
+
+priv fn min(a: f64, b: f64) -> f64 { if a < b { a } else { b } }
+priv fn max(a: f64, b: f64) -> f64 { if a > b { a } else { b } }
+
+/// `v` inside `lo..=hi`; `lo` when they cross.
+priv fn clamp(v: f64, lo: f64, hi: f64) -> f64 { max(lo, min(v, hi)) }
+
+/// `x` on a whole point, so text and hairlines stay sharp at every scale.
+priv fn whole(x: f64) -> f64 { (x + 0.5).floor() }
+
+/// Height of one line of the system font at `size`.
+pub fn line_height(size: f64) -> f64 { (size * 1.2).ceil() }
+
+/// Width of one status icon's slot.
+priv fn status_slot(look: Look) -> f64 { whole(look.font * 1.3) }
+
+priv fn status_count(t: Tile) -> u64 {
+    let n: u64 = 0
+    if t.minimized { n += 1 }
+    if t.hidden { n += 1 }
+    if t.fullscreen { n += 1 }
+    if !(t.space is .None) { n += 1 }
+    n
+}
+
+/// Where a tile's parts go, relative to the tile.
+@derive(Copy, Eq, Show)
+priv struct Parts {
+    /// What selection and hover outline.
+    box: model.Rect
+    icon: model.Rect
+    title: model.Rect
+    /// Zero-sized unless the style is `Thumbnails`.
+    thumb: model.Rect
+    status: model.Rect
+}
+
+priv fn parts(t: Tile, look: Look) -> Parts {
+    let w = t.rect.w
+    let line = line_height(look.font)
+    if look.style is .AppIcons {
+        let icon = model.Rect { x: whole((w - look.icon) / 2.0), y: look.inset, w: look.icon, h: look.icon }
+        return Parts {
+            box: model.Rect { w, h: look.icon + look.inset * 2.0 },
+            icon,
+            // Placed by `icon_title`, which needs the text's width.
+            title: model.Rect { y: icon.y + icon.h + look.gap * 2.0, w, h: line },
+            thumb: model.Rect {},
+            status: model.Rect {},
+        }
+    }
+    let inner = w - look.inset * 2.0
+    let head = max(look.icon, line)
+    let status_w = status_slot(look) * status_count(t).to_f64()
+    let title_w = max(0.0, inner - look.icon - look.gap - status_w)
+    let title_x = if look.right_to_left { look.inset + status_w } else { look.inset + look.icon + look.gap }
+    let icon_x = if look.right_to_left { w - look.inset - look.icon } else { look.inset }
+    let status_x = if look.right_to_left { look.inset } else { w - look.inset - status_w }
+    let thumb = if look.style is .Thumbnails {
+        let top = look.inset + head + look.gap
+        // Centred in what is left under the header, which only shorter thumbnails don't fill.
+        let room = t.rect.h - top - look.inset
+        model.Rect {
+            x: whole((w - t.thumb_w) / 2.0),
+            y: top + max(0.0, whole((room - t.thumb_h) / 2.0)),
+            w: t.thumb_w,
+            h: t.thumb_h,
+        }
+    } else {
+        model.Rect {}
+    }
+    Parts {
+        box: model.Rect { w, h: t.rect.h },
+        icon: model.Rect { x: icon_x, y: look.inset + whole((head - look.icon) / 2.0), w: look.icon, h: look.icon },
+        title: model.Rect { x: title_x, y: look.inset + whole((head - line) / 2.0), w: title_w, h: line },
+        thumb,
+        status: model.Rect { x: status_x, y: look.inset, w: status_w, h: head },
+    }
+}
+
+/// The title under an app icon is as wide as its text, centred on its tile, and pushed back inside the
+/// viewport. Relative to the tile.
+priv fn icon_title(tile: model.Rect, text_w: f64, viewport_w: f64) -> (f64, f64) {
+    let w = min(text_w, viewport_w)
+    let x = clamp(tile.x + (tile.w - w) / 2.0, 0.0, viewport_w - w)
+    (whole(x - tile.x), w)
+}
+
+/// What is under the mouse.
+@derive(Copy, Eq, Show)
+priv enum Hit { Nothing, Tile(u64), Button { tile: u64, action: model.WindowAction } }
+
+/// The buttons `t` offers, left to right from its thumbnail's corner, wrapping when it is narrow.
+/// Relative to the tile.
+priv fn buttons(t: Tile, look: Look) -> Vec<(model.WindowAction, model.Rect)> {
+    let out: Vec<(model.WindowAction, model.Rect)> = []
+    if !(look.style is .Thumbnails) { return out }
+    let area = parts(t, look).thumb
+    let x: f64 = 3.0
+    let y: f64 = 2.0
+    let b = t.buttons
+    let all: [(model.WindowAction, bool); 4] = [
+        (.QuitApp, b.quit),
+        (.Close, b.close && !t.windowless),
+        (.ToggleMinimize, b.minimize && !t.windowless),
+        (.ToggleFullscreen, b.fullscreen && !t.windowless),
+    ]
+    for item in all {
+        if !item.1 { continue }
+        if x > 3.0 && x + BUTTON > area.w {
+            x = 3.0
+            y += BUTTON + BUTTON_GAP
+        }
+        out.push((item.0, model.Rect { x: area.x + x, y: area.y + y, w: BUTTON, h: BUTTON }))
+        x += BUTTON + BUTTON_GAP
+    }
+    out
+}
+
+/// The tile, or button of the `hovered` tile, at a point in the panel.
+priv fn tile_at(s: Scene, scroll: f64, hovered: Option<u64>, x: f64, y: f64) -> Hit {
+    if !s.viewport.contains(x, y) { return .Nothing }
+    let gx = x - s.viewport.x
+    let gy = y - s.viewport.y + scroll
+    for i in 0..s.tiles.len() {
+        let r = s.tiles[i].rect
+        // One point more than the tile, so the gaps between tiles belong to one of them.
+        let reach = model.Rect { x: r.x, y: r.y, w: r.w + 1.0, h: r.h + 1.0 }
+        if !reach.contains(gx, gy) { continue }
+        if hovered == .Some(i) {
+            for b in buttons(s.tiles[i], s.look) {
+                if b.1.contains(gx - r.x, gy - r.y) { return .Button { tile: i, action: b.0 } }
+            }
+        }
+        return .Tile(i)
+    }
+    .Nothing
+}
+
+priv fn scroll_limit(s: Scene) -> f64 { max(0.0, s.grid_h - s.viewport.h) }
+
+/// The nearest scroll offset to `scroll` that shows all of tile `i`.
+priv fn scroll_to(s: Scene, scroll: f64, i: u64) -> f64 {
+    let r = s.tiles[i].rect
+    let low = r.y + r.h - s.viewport.h
+    clamp(if scroll < low { low } else if scroll > r.y { r.y } else { scroll }, 0.0, scroll_limit(s))
+}
+
+/// The scroll bar inside the panel; `None` when everything fits.
+priv fn scroll_bar(s: Scene, scroll: f64) -> Option<model.Rect> {
+    let limit = scroll_limit(s)
+    if limit <= 0.0 { return .None }
+    let h = max(24.0, s.viewport.h * s.viewport.h / s.grid_h)
+    let x = if s.look.right_to_left { s.viewport.x - 9.0 } else { s.viewport.x + s.viewport.w + 3.0 }
+    .Some(model.Rect { x, y: s.viewport.y + (s.viewport.h - h) * scroll / limit, w: 6.0, h })
+}
+
+/// What VoiceOver says for a tile: title, app, state.
+priv fn spoken(t: Tile) -> str {
+    let out = t.title.clone()
+    if t.app != "" && t.app != t.title { out.push(if out == "" { t.app } else { ", ${t.app}" }) }
+    if t.windowless { out.push(", no open window") }
+    if t.minimized { out.push(", minimized") }
+    if t.hidden { out.push(", hidden") }
+    if t.fullscreen { out.push(", fullscreen") }
+    match t.space {
+        .Number(n) => out.push(", Space $n")
+        .All => out.push(", on every Space")
+        .None => {}
+    }
+    if t.badge != "" { out.push(", badge ${t.badge}") }
+    out
+}
+
+/// UTF-16 length of the first `end` bytes of `s`, the unit AppKit counts text in.
+priv fn utf16_len(s: str, end: u64) -> u64 {
+    let n: u64 = 0
+    for c in s[..s.floor_char_boundary(end)].chars() { n += if c > 0xFFFF { 2 } else { 1 } }
+    n
+}
+
+/// Badge height and font size for an app icon of size `icon`.
+priv fn badge_size(icon: f64) -> (f64, f64) {
+    let raw = max(11.0, whole(icon * 0.43))
+    let font = clamp(whole(raw * 0.57), 8.0, 18.0)
+    (max(11.0, min(raw, (font / 0.57).ceil())), font)
+}
+
+/// More than four characters don't fit a badge.
+priv fn badge_text(s: str) -> str {
+    let n: u64 = 0
+    for _ in s.chars() { n += 1 }
+    if n > 4 { "★" } else { s.clone() }
+}

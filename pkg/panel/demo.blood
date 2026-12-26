@@ -1,0 +1,301 @@
+/// `panel.demo.main`: shows the switcher with made-up windows, saves a picture of it, and exits.
+///
+///     demo STYLE THEME TILES OUT.png [search|rtl|hover|preview|permissions|menu|bench]...
+///
+/// Never activates: the app in front stays in front.
+namespace panel
+
+/// What the demo needs and the panel doesn't: making pictures and saving them.
+priv extern service Draw {
+    @objc("dataWithBytes:length:") fn data(c: Obj, @ptr b: [u8], n: u64) -> Obj
+    fn provider(d: Obj) -> Obj = "CGDataProviderCreateWithCFData"
+    fn rgb() -> Obj = "CGColorSpaceCreateDeviceRGB"
+    fn image(w: u64, h: u64, bits: u64, pixel: u64, row: u64, space: Obj, info: u32, from: Obj, decode: Option<Obj>, smooth: bool, intent: i32) -> Obj = "CGImageCreate"
+    @objc("iconForFile:") fn icon(w: Obj, path: Obj) -> Obj
+    @objc("CGImageForProposedRect:context:hints:") fn as_image(i: Obj, r: Option<Obj>, c: Option<Obj>, h: Option<Obj>) -> Obj
+    @objc("setSize:") fn resize(i: Obj, move s: Size)
+    fn list(a: Option<Obj>, @ptr v: [u64], n: i64, callbacks: Option<Obj>) -> Obj = "CFArrayCreate"
+    fn shoot(move r: Box4, ids: Obj, options: u32) -> Option<Obj> = "CGWindowListCreateImageFromArray"
+    @objc("keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:")
+    fn key(c: Obj, kind: u64, move at: Point, flags: u64, time: f64, window: i64, context: Option<Obj>, text: Obj, plain: Obj, again: bool, code: u16) -> Obj
+    fn usage(who: i32, @ptr mut out: [u64]) -> i32 = "getrusage"
+    @objc("initWithCGImage:") fn bitmap(b: Obj, i: Obj) -> Obj
+    @objc("representationUsingType:properties:") fn encode(b: Obj, kind: u64, p: Obj) -> Obj
+    @objc("writeToFile:atomically:") fn write(d: Obj, path: Obj, atomic: bool) -> bool
+}
+
+priv fn picture(w: u64, h: u64, shade: (u64, u64) -> u32) -> Obj needs { Kit, Draw } {
+    let px = std.bytes.Bytes.with_capacity(w * h * 4)
+    for y in 0..h {
+        for x in 0..w { px.push_u32_le(shade(x, y)) }
+    }
+    let data = Draw.data(class(c"NSData"), px.view_of(), px.len())
+    // 8 bits each of red, green, blue and premultiplied alpha.
+    Draw.image(w, h, 8, 32, w * 4, Draw.rgb(), 1, Draw.provider(data), .None, true, 0)
+}
+
+priv fn pixel(r: u64, g: u64, b: u64) -> u32 { (0xFF000000 | (b & 255) << 16 | (g & 255) << 8 | r & 255).to_u32() }
+
+/// A window: title bar, sidebar, lines of text, rounded corners.
+priv fn fake_window(w: u64, h: u64, seed: u64) -> Obj needs { Kit, Draw } {
+    let dark = seed % 3 == 0
+    picture(w, h) { x, y =>
+        let cx = if x < 12 { 12 - x } else if x + 12 >= w { x + 13 - w } else { 0 }
+        let cy = if y < 12 { 12 - y } else if y + 12 >= h { y + 13 - h } else { 0 }
+        if cx * cx + cy * cy > 144 { return 0 }
+        if y < 30 {
+            for i: u64 in 0..3 {
+                let dx = if x > 18 + i * 20 { x - 18 - i * 20 } else { 18 + i * 20 - x }
+                let dy = if y > 15 { y - 15 } else { 15 - y }
+                if dx * dx + dy * dy <= 36 { return if i == 0 { pixel(255, 95, 87) } else if i == 1 { pixel(254, 188, 46) } else { pixel(40, 200, 64) } }
+            }
+            return if dark { pixel(52, 54, 60) } else { pixel(236, 236, 238) }
+        }
+        if seed % 4 == 1 {
+            return pixel(60 + x * 150 / w, 90 + y * 120 / h, 210 - x * 90 / w)
+        }
+        if x < w / 5 { return if dark { pixel(43, 45, 50) } else { pixel(246, 246, 248) } }
+        let line = (y - 30) / 14
+        let long = w / 4 + (line * 7919 + seed * 104729) % (w * 2 / 3)
+        if (y - 30) % 14 > 7 && line % 6 != 5 && x > w / 4 && x < long {
+            return match (line + seed) % 4 {
+                0 => pixel(200, 120, 50)
+                1 => pixel(90, 150, 90)
+                2 => pixel(90, 140, 210)
+                _ => if dark { pixel(150, 155, 165) } else { pixel(120, 125, 135) }
+            }
+        }
+        if dark { pixel(30, 32, 36) } else { pixel(255, 255, 255) }
+    }
+}
+
+priv fn app_icon(path: str) -> Obj needs { Kit, Draw } {
+    let i = Draw.icon(Kit.shared_workspace(class(c"NSWorkspace")), ns(path))
+    Draw.resize(i, Size { w: 128.0, h: 128.0 })
+    Kit.retain(Draw.as_image(i, .None, .None, .None))
+}
+
+priv fn demo_tiles(n: u64, look: Look, max_w: f64) -> (Vec<Tile>, f64, f64) needs { Kit, Draw } {
+    let apps: [(str, str, str); 8] = [
+        ("Chess", "Game 1 | Louis - Computer (White to Move)", "/System/Applications/Chess.app"),
+        ("Safari", "When is the best time to visit Japan?", "/Applications/Safari.app"),
+        ("Terminal", "alt-tab-macos [~/git/alt-tab-macos] zsh 120×40", "/System/Applications/Utilities/Terminal.app"),
+        ("Mail", "Inbox (12 messages)", "/System/Applications/Mail.app"),
+        ("Notes", "Résumé ☕️ ideas", "/System/Applications/Notes.app"),
+        ("Music", "Music", "/System/Applications/Music.app"),
+        ("Calendar", "Calendar", "/System/Applications/Calendar.app"),
+        ("Preview", "frontpage.jpg", "/System/Applications/Preview.app"),
+    ]
+    let icons = [app_icon(a.2).raw for a in apps]
+    let thumbs = [fake_window(if i % 3 == 2 { 420 } else { 640 }, 400, i).raw for i in 0..apps.len()]
+    let out: Vec<Tile> = []
+    let x: f64 = 0.0
+    let y: f64 = 0.0
+    let widest: f64 = 0.0
+    let head = max(look.icon, line_height(look.font))
+    let thumb_h: f64 = 150.0
+    let tile_h = match look.style {
+        .Thumbnails => look.inset * 2.0 + head + look.gap + thumb_h
+        .AppIcons => look.inset * 2.0 + look.icon + look.gap * 2.0 + line_height(look.font)
+        .Titles => look.inset * 2.0 + head
+    }
+    for i in 0..n {
+        let k = i % apps.len()
+        let thumb_w = if k % 3 == 2 { thumb_h * 1.05 } else { thumb_h * 1.6 }
+        let w = match look.style {
+            .Thumbnails => thumb_w + look.inset * 2.0
+            .AppIcons => look.icon + look.inset * 2.0
+            .Titles => 560.0
+        }
+        if x > 0.0 && (x + w > max_w || look.style is .Titles) {
+            x = 0.0
+            y += tile_h + 1.0
+        }
+        out.push(Tile {
+            id: model.WindowId { raw: (i + 1).to_u32() },
+            rect: model.Rect { x, y, w, h: tile_h },
+            title: apps[k].1.clone(),
+            app: apps[k].0.clone(),
+            icon: Image.from_raw(icons[k]),
+            thumb: if k == 5 || k == 6 { .None } else { Image.from_raw(thumbs[k]) },
+            thumb_w,
+            thumb_h,
+            badge: if k == 3 { "12" } else if k == 6 { "3" } else { "" },
+            minimized: k == 2,
+            hidden: k == 4,
+            fullscreen: k == 7,
+            windowless: k == 5,
+            space: if k == 2 || k == 3 { .Number(k) } else if k == 7 { .All } else { .None },
+        })
+        x += w + 1.0
+        widest = max(widest, x)
+    }
+    if look.right_to_left {
+        for t in mut out { t.rect.x = widest - 1.0 - t.rect.x - t.rect.w }
+    }
+    (out, widest - 1.0, y + tile_h)
+}
+
+priv fn demo_look(style: str, theme: str, rtl: bool) -> Look {
+    let theme: prefs.Theme = if theme == "dark" { .Dark } else if theme == "light" { .Light } else { .System }
+    match style {
+        "icons" => Look { style: .AppIcons, theme, right_to_left: rtl, icon: 110.0, inset: 6.0, corner: 55.0, cell_corner: 35.0 }
+        "titles" => Look { style: .Titles, theme, right_to_left: rtl, icon: 24.0, inset: 7.0, corner: 23.0, cell_corner: 10.0 }
+        _ => Look { theme, right_to_left: rtl }
+    }
+}
+
+/// Saves our own windows as they look on screen, front to back.
+priv fn save(windows: Vec<Obj>, area: Box4, path: str) needs { Kit, Draw } {
+    let ids: Vec<u64> = [Kit.window_number(w).to_u64() for w in windows]
+    let list = Draw.list(.None, ids, ids.len().to_i64(), .None)
+    // Best resolution.
+    let .Some(image) = Draw.shoot(area, list, 8) else {
+        return
+    }
+    let rep = Draw.bitmap(Kit.alloc(class(c"NSBitmapImageRep")), image)
+    // PNG.
+    let _ = Draw.write(Draw.encode(rep, 4, Kit.new_dictionary(class(c"NSDictionary"))), ns(path), true)
+}
+
+/// Lets the run loop turn for `seconds`, printing what comes out.
+priv fn spend(mut a: App, seconds: f64) needs { Native, std.sys.Stdio } {
+    let end = std.perf.now_ns() + (seconds * 1e9).to_u64()
+    while std.perf.now_ns() < end {
+        if a.next(0.02) is .Some(e) { std.sys.Stdio.eprintln("$e") }
+    }
+}
+
+priv fn demo_mouse(mut a: App, kind: u64, x: f64, y: f64) needs { Kit } {
+    let e = Kit.mouse_event(class(c"NSEvent"), kind, Point { x, y: a.scene.frame.h - y }, 0, 0.0, Kit.window_number(a.window), .None, 0, 1, 1.0)
+    Kit.post_event(a.app, e, false)
+}
+
+priv fn ms(ns: u64) -> str { "${ns / 1000000}.${ns / 100000 % 10} ms" }
+
+priv fn resident_kb() -> u64 needs { Draw } {
+    // `getrusage`'s peak, in bytes on macOS, is the fifth word.
+    let u: [u64; 18] = [0; 18]
+    let _ = Draw.usage(0, mut u)
+    u[4] / 1024
+}
+
+priv fn demo_run(args: Vec<str>) needs { Native, Draw, std.sys.Stdio } {
+    let look = demo_look(args.get(0) ?? "thumbnails", args.get(1) ?? "dark", args.contains("rtl"))
+    let n = std.num.parse_u64(args.get(2) ?? "5") ?? 5
+    let out = args.get(3) ?? "demo.png"
+
+    let started = std.perf.now_ns()
+    let a = App.open()
+    std.sys.Stdio.eprintln("open ${ms(std.perf.now_ns() - started)}")
+    let searching = args.contains("search")
+    let pad: f64 = if look.style is .Thumbnails { 28.0 } else { 18.0 }
+    let bar = if searching { 46.0 } else { 0.0 }
+    let (tiles, w, h) = demo_tiles(n, look, 1180.0)
+    if searching {
+        for t in mut tiles {
+            if t.title.contains("es") {
+                let at = t.title.find("es") ?? 0
+                t.matches = [Span { at, end: at + 2 }]
+            }
+            t.app_match = t.app == "Chess"
+        }
+    }
+    let view_h = min(h, 560.0)
+    let scene = Scene {
+        frame: model.Rect { x: 160.0, y: 140.0, w: w + pad * 2.0, h: view_h + pad * 2.0 + bar },
+        viewport: model.Rect { x: pad, y: pad + bar, w, h: view_h },
+        grid_h: h,
+        tiles,
+        look,
+        selected: if n > 0 { .Some(1) } else { .None },
+        search: if searching { .Some(SearchBox { rect: model.Rect { x: pad + w / 2.0 - 160.0, y: 22.0, w: 320.0, h: 36.0 }, text: "es", editing: false }) } else { .None },
+    }
+
+    // Something of our own to blur: the picture must not show the user's windows.
+    let behind = floating_window(c"NSPanel")
+    Kit.set_level(behind, LEVEL - 2)
+    Kit.set_ignores_mouse(behind, true)
+    Kit.set_has_shadow(behind, false)
+    let around = to_appkit(model.Rect { x: 110.0, y: 90.0, w: scene.frame.w + 100.0, h: scene.frame.h + 100.0 })
+    Kit.set_window_frame(behind, around, false)
+    let wall = Kit.init_view(Kit.alloc(class(c"NSView")), around)
+    Kit.set_wants_layer(wall, true)
+    Kit.set_content_view(behind, wall)
+    let scenery = picture(480, 300) { x, y =>
+        let hill = 160 + (x * 37 / 100) % 60
+        if y > hill { pixel(60 + x / 8, 110 + y / 4, 70) } else if (x / 60 + y / 50) % 2 == 0 { pixel(235, 190, 90) } else { pixel(120 + y / 3, 170, 225) }
+    }
+    Kit.set_contents(Kit.layer(wall), .Some(scenery))
+    Kit.order_front(behind)
+    spend(mut a, 0.2)
+
+    if args.contains("bench") {
+        for round in 0..200 {
+            let next = scene.clone()
+            let t0 = std.perf.now_ns()
+            a.show(move next)
+            let t1 = std.perf.now_ns()
+            let _ = a.next(0.0)
+            let t2 = std.perf.now_ns()
+            spend(mut a, 0.02)
+            let t3 = std.perf.now_ns()
+            a.select(.Some(0))
+            let t4 = std.perf.now_ns()
+            a.hide(false)
+            let t5 = std.perf.now_ns()
+            spend(mut a, 0.02)
+            if round < 3 || round % 50 == 49 {
+                std.sys.Stdio.eprintln("round $round: show ${ms(t1 - t0)}, then idle work ${ms(t2 - t1)}, select ${ms(t4 - t3)}, hide ${ms(t5 - t4)}, peak ${resident_kb()} KB")
+            }
+        }
+        return
+    }
+
+    a.show(scene.clone())
+    if args.contains("menu") { a.set_menu_icon(.Some(.Filled)) }
+    if args.contains("permissions") { a.show_permissions(false, false) }
+    if args.contains("preview") {
+        let i = fake_window(900, 560, 1)
+        a.show_preview(Image { raw: i.raw }, model.Rect { x: 130.0, y: 110.0, w: 900.0, h: 560.0 }, true)
+    }
+    spend(mut a, 0.3)
+    if args.contains("hover") {
+        a.rest = .None
+        demo_mouse(mut a, MOVED, pad + 60.0, pad + bar + 80.0)
+        spend(mut a, 0.1)
+        demo_mouse(mut a, MOVED, pad + 12.0 + 12.0, pad + bar + 12.0 + 26.0 + 5.0 + 10.0)
+        for k in [LEFT_DOWN, LEFT_UP] { demo_mouse(mut a, k, pad + 24.0, pad + bar + 53.0) }
+        for k in [LEFT_DOWN, LEFT_UP] { demo_mouse(mut a, k, pad + 60.0, pad + bar + 150.0) }
+    }
+    if args.contains("type") {
+        // The keyboard stays with the user's app: the keys go to the field without the panel being key.
+        Kit.set_refuses_focus(a.field, false)
+        let _ = Kit.make_first_responder(a.window, .Some(a.field))
+        for k in ["n", "o", "é"] {
+            Kit.send_event(a.window, Draw.key(class(c"NSEvent"), KEY_DOWN, Point { x: 0.0, y: 0.0 }, 0, 0.0, Kit.window_number(a.window), .None, ns(k), ns(k), false, 45))
+            if changed_text(mut a) is .Some(e) { std.sys.Stdio.eprintln("$e") }
+        }
+    }
+    wake(42)
+    a.after(0.1, 7)
+    spend(mut a, 0.5)
+    let shots: Vec<Obj> = []
+    if a.permissions is .Some(p) { shots.push(p) }
+    shots.push(a.window)
+    if a.preview_on { shots.push(a.preview) }
+    shots.push(behind)
+    save(shots, Box4 { x: 110.0, y: 90.0, w: around.w, h: around.h }, out)
+    std.sys.Stdio.eprintln("active ${Kit.is_active(a.app)}, key ${Kit.is_key(a.window)}, visible ${Kit.is_visible(a.window)}")
+    spend(mut a, 1.0)
+    a.hide(true)
+    spend(mut a, 0.3)
+    std.sys.Stdio.eprintln("after hide: visible ${Kit.is_visible(a.window)}")
+}
+
+namespace panel.demo
+
+pub fn main() needs { std.sys.Stdio, std.sys.Env } {
+    let args = std.os.args()
+    provide { panel.Native, panel.Draw } { panel.demo_run(args) }
+}

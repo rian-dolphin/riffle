@@ -1,0 +1,268 @@
+/// The Objective-C and C calls this package makes. Classes are looked up by name, so a class or a
+/// method of a newer macOS costs nothing on an older one until it is used.
+namespace panel
+
+/// An Objective-C object, class or CoreFoundation reference. Unretained: whoever stores one makes sure
+/// something else keeps it alive (a superlayer, a window, or a `+1` that is never given back).
+@derive(Copy)
+@repr(transparent) pub struct Obj { priv raw: u64 }
+
+@derive(Copy)
+@repr(C) priv struct Point { x: f64, y: f64 }
+
+@derive(Copy)
+@repr(C) priv struct Size { w: f64, h: f64 }
+
+/// `CGRect`. AppKit's origin is bottom-left; inside our own layers it is top-left.
+@derive(Copy)
+@repr(C) priv struct Box4 { x: f64, y: f64, w: f64, h: f64 }
+
+/// `NSRange`, in UTF-16 units.
+@derive(Copy)
+@repr(C) priv struct Range { at: u64, len: u64 }
+
+/// `shareable`: `wake` is called from worker threads.
+pub shareable extern service Kit {
+    // Runtime
+    priv fn class_named(name: std.ffi.CStr) -> Option<Obj> = "objc_getClass"
+    priv fn allocate_class(base: Obj, name: std.ffi.CStr, extra: u64) -> Obj = "objc_allocateClassPair"
+    priv fn register_class(c: Obj) = "objc_registerClassPair"
+    priv fn add_method(c: Obj, sel: objc.ObjcSel, imp: std.ffi.CFn<fn(Obj, objc.ObjcSel, Option<Obj>) -> i64>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    priv fn selector(name: std.ffi.CStr) -> objc.ObjcSel = "sel_registerName"
+    @c_symbol("panel_yes") priv fn yes_imp() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Option<Obj>) -> i64>
+    @c_symbol("panel_pick") priv fn pick_imp() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Option<Obj>) -> i64>
+    @c_symbol("panel_drag_over") priv fn drag_over_imp() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Option<Obj>) -> i64>
+    @c_symbol("panel_drag_exit") priv fn drag_exit_imp() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Option<Obj>) -> i64>
+    @c_symbol("panel_drop") priv fn drop_imp() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Option<Obj>) -> i64>
+    @objc_block("repeatable") priv fn event_block(f: Obj -> ()) -> objc.ObjcBlock<fn(Obj) -> ()>
+
+    // Foundation
+    @objc("alloc") priv fn alloc(c: Obj) -> Obj
+    @objc("new") priv fn new(c: Obj) -> Obj
+    @objc("init") priv fn init(o: Obj) -> Obj
+    @objc("retain") priv fn retain(o: Obj) -> Obj
+    @objc("release") priv fn release(o: Obj)
+    @objc("autorelease") priv fn autorelease(o: Obj) -> Obj
+    @objc("initWithBytes:length:encoding:") priv fn init_bytes(s: Obj, @ptr b: [u8], len: u64, encoding: u64) -> Obj
+    @objc("UTF8String") priv fn utf8(s: Obj) -> Option<str>
+    @objc("isEqualToString:") priv fn same_text(a: Obj, b: Obj) -> bool
+    @objc("containsString:") priv fn contains_text(a: Obj, b: Obj) -> bool
+    @objc("length") priv fn length(s: Obj) -> u64
+    @objc("arrayWithObject:") priv fn array_of(c: Obj, o: Obj) -> Obj
+    @objc("array") priv fn new_array(c: Obj) -> Obj
+    @objc("addObject:") priv fn append(a: Obj, o: Obj)
+    @objc("componentsJoinedByString:") priv fn join(a: Obj, by: Obj) -> Obj
+    @objc("dictionary") priv fn new_dictionary(c: Obj) -> Obj
+    @objc("setObject:forKey:") priv fn put(d: Obj, value: Obj, key: Obj)
+    @objc("valueForKey:") priv fn value_for(o: Obj, key: Obj) -> Option<Obj>
+    @objc("null") priv fn null(c: Obj) -> Obj
+    @objc("distantFuture") priv fn distant_future(c: Obj) -> Obj
+    @objc("dateWithTimeIntervalSinceNow:") priv fn date_in(c: Obj, seconds: f64) -> Obj
+    @objc("defaultCenter") priv fn default_center(c: Obj) -> Obj
+
+    // Application and events
+    @objc("sharedApplication") priv fn shared_app(c: Obj) -> Obj
+    @objc("setActivationPolicy:") priv fn set_policy(a: Obj, p: i64) -> bool
+    @objc("finishLaunching") priv fn finish_launching(a: Obj)
+    @objc("effectiveAppearance") priv fn effective_appearance(a: Obj) -> Obj
+    @objc("name") priv fn name(a: Obj) -> Obj
+    @objc("nextEventMatchingMask:untilDate:inMode:dequeue:") priv fn next_event(a: Obj, mask: u64, until: Obj, mode: Obj, dequeue: bool) -> Option<Obj>
+    @objc("sendEvent:") priv fn send_event(a: Obj, e: Obj)
+    @objc("postEvent:atStart:") priv fn post_event(a: Obj, e: Obj, start: bool)
+    @objc("sendAction:to:from:") priv fn send_action(a: Obj, sel: objc.ObjcSel, to: Option<Obj>, from: Option<Obj>) -> bool
+    @objc("otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:")
+    priv fn other_event(c: Obj, kind: u64, move at: Point, flags: u64, time: f64, window: i64, context: Option<Obj>, sub: i16, a: i64, b: i64) -> Obj
+    @objc("mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:")
+    priv fn mouse_event(c: Obj, kind: u64, move at: Point, flags: u64, time: f64, window: i64, context: Option<Obj>, number: i64, clicks: i64, pressure: f32) -> Obj
+    @objc("addGlobalMonitorForEventsMatchingMask:handler:") priv fn add_monitor(c: Obj, mask: u64, handler: objc.ObjcBlock<fn(Obj) -> ()>) -> Option<Obj>
+    @objc("removeMonitor:") priv fn remove_monitor(c: Obj, m: Obj)
+    @objc("mouseLocation") priv fn mouse_location(c: Obj) -> Point
+    @objc("type") priv fn event_type(e: Obj) -> u64
+    @objc("subtype") priv fn subtype(e: Obj) -> i16
+    @objc("data1") priv fn data1(e: Obj) -> i64
+    @objc("windowNumber") priv fn window_number(e: Obj) -> i64
+    @objc("locationInWindow") priv fn location(e: Obj) -> Point
+    @objc("buttonNumber") priv fn button_number(e: Obj) -> i64
+    @objc("modifierFlags") priv fn modifiers(e: Obj) -> u64
+    @objc("keyCode") priv fn key_code(e: Obj) -> u16
+    @objc("scrollingDeltaX") priv fn scroll_x(e: Obj) -> f64
+    @objc("scrollingDeltaY") priv fn scroll_y(e: Obj) -> f64
+    @objc("hasPreciseScrollingDeltas") priv fn precise_scroll(e: Obj) -> bool
+
+    // Windows
+    @objc("initWithContentRect:styleMask:backing:defer:") priv fn init_window(w: Obj, move r: Box4, style: u64, backing: u64, lazy: bool) -> Obj
+    @objc("setLevel:") priv fn set_level(w: Obj, level: i64)
+    @objc("setOpaque:") priv fn set_opaque(w: Obj, on: bool)
+    @objc("setHasShadow:") priv fn set_has_shadow(w: Obj, on: bool)
+    @objc("setHidesOnDeactivate:") priv fn set_hides_on_deactivate(w: Obj, on: bool)
+    @objc("setReleasedWhenClosed:") priv fn set_released_when_closed(w: Obj, on: bool)
+    @objc("setIgnoresMouseEvents:") priv fn set_ignores_mouse(w: Obj, on: bool)
+    @objc("setAcceptsMouseMovedEvents:") priv fn set_accepts_moves(w: Obj, on: bool)
+    @objc("setAnimationBehavior:") priv fn set_animation_behavior(w: Obj, b: i64)
+    @objc("setCollectionBehavior:") priv fn set_collection_behavior(w: Obj, b: u64)
+    @objc("setAppearance:") priv fn set_appearance(w: Obj, a: Option<Obj>)
+    @objc("appearanceNamed:") priv fn appearance_named(c: Obj, name: Obj) -> Option<Obj>
+    @objc("setAlphaValue:") priv fn set_alpha(w: Obj, a: f64)
+    @objc("animator") priv fn animator(w: Obj) -> Obj
+    @objc("setFrame:display:") priv fn set_window_frame(w: Obj, move r: Box4, display: bool)
+    @objc("setContentView:") priv fn set_content_view(w: Obj, v: Obj)
+    @objc("orderFrontRegardless") priv fn order_front(w: Obj)
+    @objc("orderWindow:relativeTo:") priv fn order(w: Obj, mode: i64, other: i64)
+    @objc("orderOut:") priv fn order_out(w: Obj, sender: Option<Obj>)
+    @objc("makeKeyWindow") priv fn make_key(w: Obj)
+    @objc("isKeyWindow") priv fn is_key(w: Obj) -> bool
+    @objc("isVisible") priv fn is_visible(w: Obj) -> bool
+    @objc("isActive") priv fn is_active(a: Obj) -> bool
+    @objc("makeFirstResponder:") priv fn make_first_responder(w: Obj, v: Option<Obj>) -> bool
+    @objc("center") priv fn center(w: Obj)
+    @objc("standardWindowButton:") priv fn standard_button(w: Obj, which: u64) -> Option<Obj>
+    @objc("screens") priv fn screens(c: Obj) -> Obj
+    @objc("firstObject") priv fn first(a: Obj) -> Option<Obj>
+    @objc("contentView") priv fn content_view(w: Obj) -> Obj
+    @objc("setDuration:") priv fn set_duration(c: Obj, seconds: f64)
+    @objc("beginGrouping") priv fn begin_animation(c: Obj)
+    @objc("endGrouping") priv fn end_animation(c: Obj)
+    @objc("currentContext") priv fn current_context(c: Obj) -> Obj
+    @objc("sharedWorkspace") priv fn shared_workspace(c: Obj) -> Obj
+    @objc("accessibilityDisplayShouldIncreaseContrast") priv fn increase_contrast(w: Obj) -> bool
+    @objc("isVoiceOverEnabled") priv fn voice_over(w: Obj) -> bool
+
+    // Views
+    @objc("frame") priv fn frame(v: Obj) -> Box4
+    @objc("initWithFrame:") priv fn init_view(v: Obj, move r: Box4) -> Obj
+    @objc("setFrame:") priv fn set_frame(v: Obj, move r: Box4)
+    @objc("addSubview:") priv fn add_subview(v: Obj, child: Obj)
+    @objc("setWantsLayer:") priv fn set_wants_layer(v: Obj, on: bool)
+    @objc("setLayer:") priv fn set_layer(v: Obj, l: Obj)
+    @objc("layer") priv fn layer(v: Obj) -> Obj
+    @objc("setHidden:") priv fn set_hidden(v: Obj, on: bool)
+    @objc("setMaterial:") priv fn set_material(v: Obj, m: i64)
+    @objc("setState:") priv fn set_state(v: Obj, s: i64)
+    @objc("setStyle:") priv fn set_style(v: Obj, s: i64)
+    @objc("initWithRect:options:owner:userInfo:") priv fn init_tracking(t: Obj, move r: Box4, options: u64, owner: Obj, info: Option<Obj>) -> Obj
+    @objc("addTrackingArea:") priv fn add_tracking(v: Obj, t: Obj)
+    @objc("registerForDraggedTypes:") priv fn accept_drags(v: Obj, types: Obj)
+    @objc("draggingLocation") priv fn drag_location(d: Obj) -> Point
+    @objc("draggingPasteboard") priv fn drag_pasteboard(d: Obj) -> Obj
+    @objc("readObjectsForClasses:options:") priv fn read_objects(p: Obj, classes: Obj, options: Option<Obj>) -> Option<Obj>
+    @objc("setRefusesFirstResponder:") priv fn set_refuses_focus(f: Obj, on: bool)
+    @objc("currentEditor") priv fn current_editor(f: Obj) -> Option<Obj>
+    @objc("setSelectedRange:") priv fn select_range(t: Obj, move r: Range)
+    @objc("stringValue") priv fn string_value(f: Obj) -> Obj
+    @objc("setStringValue:") priv fn set_string_value(f: Obj, s: Obj)
+    @objc("setPlaceholderString:") priv fn set_placeholder(f: Obj, s: Obj)
+    @objc("setControlSize:") priv fn set_control_size(f: Obj, s: u64)
+    @objc("setFont:") priv fn set_font(v: Obj, f: Obj)
+    @objc("setTextColor:") priv fn set_text_color(v: Obj, c: Obj)
+    @objc("setTarget:") priv fn set_target(v: Obj, t: Obj)
+    @objc("setAction:") priv fn set_action(v: Obj, sel: objc.ObjcSel)
+    @objc("setTag:") priv fn set_tag(v: Obj, tag: i64)
+    @objc("tag") priv fn tag(v: Obj) -> i64
+    @objc("setImage:") priv fn set_image(v: Obj, i: Obj)
+    @objc("setToolTip:") priv fn set_tool_tip(v: Obj, s: Obj)
+    @objc("setTitle:") priv fn set_title(w: Obj, s: Obj)
+    @objc("setKeyEquivalent:") priv fn set_key_equivalent(b: Obj, s: Obj)
+    @objc("setContentTintColor:") priv fn set_tint(v: Obj, c: Obj)
+    @objc("labelWithString:") priv fn new_label(c: Obj, s: Obj) -> Obj
+    @objc("wrappingLabelWithString:") priv fn new_paragraph(c: Obj, s: Obj) -> Obj
+    @objc("imageViewWithImage:") priv fn new_image_view(c: Obj, i: Obj) -> Obj
+    @objc("buttonWithTitle:target:action:") priv fn new_button(c: Obj, title: Obj, target: Obj, sel: objc.ObjcSel) -> Obj
+
+    // Menu bar
+    @objc("systemStatusBar") priv fn status_bar(c: Obj) -> Obj
+    @objc("statusItemWithLength:") priv fn status_item(b: Obj, length: f64) -> Obj
+    @objc("removeStatusItem:") priv fn remove_status_item(b: Obj, i: Obj)
+    @objc("button") priv fn item_button(i: Obj) -> Obj
+    @objc("setMenu:") priv fn set_menu(i: Obj, m: Obj)
+    @objc("addItem:") priv fn add_item(m: Obj, i: Obj)
+    @objc("addItemWithTitle:action:keyEquivalent:") priv fn add_menu_item(m: Obj, title: Obj, sel: objc.ObjcSel, key: Obj) -> Obj
+    @objc("separatorItem") priv fn separator(c: Obj) -> Obj
+
+    // Layers, text, colours, images
+    @objc("layer") priv fn new_layer(c: Obj) -> Obj
+    @objc("begin") priv fn begin(c: Obj)
+    @objc("commit") priv fn commit(c: Obj)
+    @objc("flush") priv fn flush(c: Obj)
+    @objc("setDisableActions:") priv fn disable_actions(c: Obj, on: bool)
+    @objc("addSublayer:") priv fn add_sublayer(l: Obj, child: Obj)
+    @objc("setMasksToBounds:") priv fn set_clips(l: Obj, on: bool)
+    @objc("setCornerRadius:") priv fn set_corner(l: Obj, r: f64)
+    @objc("setCornerCurve:") priv fn set_corner_curve(l: Obj, name: Obj)
+    @objc("setBackgroundColor:") priv fn set_background(l: Obj, c: Option<Obj>)
+    @objc("setBorderColor:") priv fn set_border_color(l: Obj, c: Obj)
+    @objc("setBorderWidth:") priv fn set_border(l: Obj, w: f64)
+    @objc("setContents:") priv fn set_contents(l: Obj, image: Option<Obj>)
+    @objc("setContentsGravity:") priv fn set_gravity(l: Obj, name: Obj)
+    @objc("setContentsScale:") priv fn set_scale(l: Obj, s: f64)
+    @objc("setMinificationFilter:") priv fn set_minification(l: Obj, name: Obj)
+    @objc("setShadowOpacity:") priv fn set_shadow_opacity(l: Obj, o: f32)
+    @objc("setShadowRadius:") priv fn set_shadow_radius(l: Obj, r: f64)
+    @objc("setShadowOffset:") priv fn set_shadow_offset(l: Obj, move o: Size)
+    @objc("setShadowPath:") priv fn set_shadow_path(l: Obj, p: Obj)
+    @objc("setString:") priv fn set_string(l: Obj, s: Obj)
+    @objc("setFontSize:") priv fn set_font_size(l: Obj, size: f64)
+    @objc("setForegroundColor:") priv fn set_foreground(l: Obj, c: Obj)
+    @objc("setTruncationMode:") priv fn set_truncation(l: Obj, name: Obj)
+    @objc("setAlignmentMode:") priv fn set_alignment(l: Obj, name: Obj)
+    @objc("initWithString:attributes:") priv fn init_attributed(s: Obj, text: Obj, attributes: Obj) -> Obj
+    @objc("setLineBreakMode:") priv fn set_line_break(p: Obj, mode: u64)
+    @objc("addAttribute:value:range:") priv fn add_attribute(s: Obj, name: Obj, value: Obj, move r: Range)
+    @objc("size") priv fn size(o: Obj) -> Size
+    @objc("systemFontOfSize:weight:") priv fn system_font(c: Obj, size: f64, weight: f64) -> Obj
+    @objc("controlAccentColor") priv fn accent(c: Obj) -> Obj
+    @objc("labelColor") priv fn label_color(c: Obj) -> Obj
+    @objc("secondaryLabelColor") priv fn secondary_color(c: Obj) -> Obj
+    @objc("clearColor") priv fn clear(c: Obj) -> Obj
+    @objc("colorWithAlphaComponent:") priv fn with_alpha(c: Obj, a: f64) -> Obj
+    @objc("colorWithSRGBRed:green:blue:alpha:") priv fn srgb(c: Obj, r: f64, g: f64, b: f64, a: f64) -> Obj
+    @objc("CGColor") priv fn cg_color(c: Obj) -> Obj
+    @objc("imageWithSystemSymbolName:accessibilityDescription:") priv fn symbol(c: Obj, name: Obj, about: Option<Obj>) -> Option<Obj>
+    @objc("configurationWithPointSize:weight:") priv fn symbol_size(c: Obj, size: f64, weight: f64) -> Obj
+    @objc("configurationWithPaletteColors:") priv fn symbol_colors(c: Obj, colors: Obj) -> Obj
+    @objc("configurationByApplyingConfiguration:") priv fn symbol_and(c: Obj, other: Obj) -> Obj
+    @objc("imageWithSymbolConfiguration:") priv fn symbol_with(i: Obj, c: Obj) -> Obj
+    @objc("setTemplate:") priv fn set_template(i: Obj, on: bool)
+    @objc("layerContentsForContentsScale:") priv fn layer_contents(i: Obj, scale: f64) -> Obj
+    priv fn rounded_path(move r: Box4, rx: f64, ry: f64, transform: Option<Obj>) -> Obj = "CGPathCreateWithRoundedRect"
+    priv fn release_path(p: Obj) = "CGPathRelease"
+
+    // Accessibility
+    @objc("accessibilityElementWithRole:frame:label:parent:") priv fn new_element(c: Obj, role: Obj, move r: Box4, label: Obj, parent: Obj) -> Obj
+    @objc("setAccessibilityElement:") priv fn set_ax_element(v: Obj, on: bool)
+    @objc("setAccessibilityRole:") priv fn set_ax_role(v: Obj, role: Obj)
+    @objc("setAccessibilityLabel:") priv fn set_ax_label(v: Obj, label: Obj)
+    @objc("setAccessibilityChildren:") priv fn set_ax_children(v: Obj, children: Obj)
+    @objc("setAccessibilitySelected:") priv fn set_ax_selected(v: Obj, on: bool)
+    priv fn post_ax(element: Obj, name: Obj, info: Obj) = "NSAccessibilityPostNotificationWithUserInfo"
+}
+
+/// What `App` runs on. `main` provides it.
+pub bundle Native = { Kit, objc.Runtime, objc.DarwinAutoreleasePool, objc.BlockSys, objc.DarwinBlockRuntime }
+
+/// The class called `name`; traps when this macOS doesn't have it.
+priv fn class(name: std.ffi.CStr) -> Obj needs { Kit } {
+    let found = Kit.class_named(name)
+    assert found.is_some()
+    found ?? Obj { raw: 0 }
+}
+
+/// An autoreleased `NSString`.
+priv fn ns(s: str) -> Obj needs { Kit } {
+    Kit.autorelease(Kit.init_bytes(Kit.alloc(class(c"NSString")), std.bytes.of_str(s), s.len(), 4))
+}
+
+priv fn text_of(s: Obj) -> str needs { Kit } { Kit.utf8(s) ?? "" }
+
+priv fn app_object() -> Obj needs { Kit } { Kit.shared_app(class(c"NSApplication")) }
+
+priv fn rgba(r: f64, g: f64, b: f64, a: f64) -> Obj needs { Kit } { Kit.srgb(class(c"NSColor"), r, g, b, a) }
+
+/// Runs `f` as one CoreAnimation transaction, without the animations layers do by default.
+@inline
+priv fn without_animation(f: () -> ()) needs { Kit } {
+    let t = class(c"CATransaction")
+    Kit.begin(t)
+    Kit.disable_actions(t, true)
+    f()
+    Kit.commit(t)
+}
