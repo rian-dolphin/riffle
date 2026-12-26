@@ -3,7 +3,78 @@
 A window switcher for macOS, written in [Blood](https://github.com/anomalyco/blood). It is a rewrite of
 [AltTab](https://github.com/lwouis/alt-tab-macos), not a line-by-line port.
 
-**Status:** under construction. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Hold a key, tap another, and pick any window from a panel of live thumbnails. It works, but it is young: nobody
+has used it every day yet. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) says how it is built.
+
+## What it does
+
+- Up to nine shortcuts, each with its own rules: which apps, Spaces and screens to list, what to do with minimized,
+  hidden and fullscreen windows and apps without one, and in what order.
+- Three styles (thumbnails, app icons, titles), four sizes, light and dark.
+- While it is open: arrows or vim keys, close, minimize, fullscreen, hide and quit from the keyboard or the mouse,
+  drop a file on a window, and type to search titles and apps.
+- Exceptions per app: leave its windows out, or let it keep the shortcuts.
+- A trackpad swipe can open it (not tried on a real trackpad yet).
+- Settings in a window or in a text file, which is read again whenever it is saved.
+- 21 languages, right-to-left ones included. Many strings are still English in some of them.
+- Works without Screen Recording, with app icons for thumbnails.
+
+## Keys
+
+The defaults are AltTab's: hold Option and tap Tab. Release to switch. Add Shift to go back. Option and the key above
+Tab goes through the windows of the app in front.
+
+While the panel is open: arrows to move, Return to switch, Escape to leave, `W` close, `M` minimize, `F` fullscreen,
+`H` hide the app, `Q` quit the app, `S` search.
+
+A shortcut with Command and Tab replaces the system's own switcher for as long as the app runs. The system's comes back
+when it quits or dies, and while a password field has the keyboard, because macOS hides those keys from every app.
+
+## Settings
+
+Open them from the menu-bar icon, with `alttab settings`, or by opening the app again. They are kept in
+`~/.config/alttab-blood/config.toml` (`$XDG_CONFIG_HOME` is honoured), written with every setting and its choices on
+the first run. A file with a syntax error is ignored until it is fixed. For example:
+
+```toml
+[appearance]
+style = "app_icons"             # thumbnails | app_icons | titles
+window_display_delay_ms = 50
+
+[controls]
+vim_keys = true
+
+[[shortcuts]]                   # every window
+hold = "cmd"
+next = "tab"
+
+[[shortcuts]]                   # the windows of the app in front, on this Space
+hold = "cmd"
+next = "`"
+apps = "active"
+spaces = "visible"
+
+[[exceptions]]                  # a remote desktop gets the keys while it is fullscreen
+bundle_id = "com.apple.ScreenSharing"
+ignore = "fullscreen"
+```
+
+`alttab import-alttab` copies the settings of AltTab into this file.
+
+## Command line
+
+The binary is in the app: `AltTab Blood.app/Contents/MacOS/alttab`.
+
+```text
+alttab                          run the switcher
+alttab settings                 open the settings window
+alttab list [--json]            print the open windows
+alttab focus <WINDOW>           switch to a window from the list
+alttab action <ACTION> <WINDOW> close, minimize, fullscreen, hide or quit
+alttab show [N]                 open the switcher for shortcut N, and leave it open
+alttab import-alttab            copy AltTab's settings
+alttab quit                     stop the switcher
+```
 
 ## Build and install
 
@@ -31,10 +102,18 @@ First run and permissions:
 
 1. Open the app. It has no Dock icon; it lives in the menu bar.
 2. macOS asks for Accessibility (to focus windows) and Screen Recording (to draw window previews).
-   Grant both in System Settings > Privacy & Security, then quit and reopen the app.
+   Grant them from the window the app shows. It starts working as soon as Accessibility is on; macOS may only
+   apply Screen Recording once the app is opened again.
+3. The app adds itself to the login items. Turn that off in its settings.
 
 Do not run it at the same time as AltTab. Both take the same keyboard shortcuts, so one of them
 will miss the keys. Quit AltTab first (or quit this app) before you test.
+
+## Tests
+
+`blood check`, `blood lint` and `blood test` cover the whole workspace. `scripts/e2e.sh` drives the real app with
+synthetic keys against windows of its own. It takes over the keyboard for two minutes, so it refuses to start while
+someone is using the Mac. Its shortcuts are ones nothing else uses, and it never touches Command-Tab.
 
 ## Licence
 

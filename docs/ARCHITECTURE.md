@@ -24,24 +24,65 @@ turn OS state into `model` values and `model` values into OS calls.
 | `panel` | native | `NSApplication`, the switcher panel and its layers, the preview panel, the menu-bar item |
 | `settings` | native | the settings window |
 | `ipc` | sockets | command-line parsing, the request protocol, the daemon's Unix socket server and its client |
-| `alttab` | app | wiring, `main` |
+| `alttab` | app | `main`: the loop, the shared `Board`, sessions, picture cache, config file, command line |
+| `e2e` | test | a driver and a test app: the real daemon, synthetic keys, windows of its own |
 
 Dependencies point down this list's order only: pure packages depend on `model` (and `prefs` where they need
 settings), native packages on pure ones, `alttab` on everything.
 
+## Threads
+
+| Thread | Does | Never |
+|---|---|---|
+| main | owns all state (`Daemon`): `track`, the session, the panel, the config | waits on another app |
+| `alttab.input` | the event tap: runs `keys` on each event and decides on the spot whether it is ours | waits, except for the `Board` lock |
+| 6 Accessibility workers | reads and actions, each app always on the same one | |
+| 1 WindowServer worker, 3 picture workers | surveys, the app list, badges; captures and icons | |
+| the socket's | one command-line request at a time, answered by main | |
+
+`Board` is what the tap and main share, behind a mutex that is only held for microseconds and never around an OS
+call: the key state machine, the queue of orders for main, and the few facts the tap needs (search on, the field has
+the keyboard, the app in front keeps the shortcuts, where the panel is). The tap updates "search on" itself, so a key
+typed before main has looked is still judged right. Each opening has a serial number: closing an old one can't hit the
+next, which the tap may already have opened.
+
 ## Data flow
 
 ```
-OS callbacks (AX, SkyLight, NSWorkspace, event tap)
-  -> mac: decode into track.Event / keys.Input
-  -> main thread: track.reduce(state, event) -> effects
-  -> on shortcut: pick.rows(state, prefs) -> layout.grid(...) -> panel.show(...)
-  -> on release: mac.focus(window)
+key press -> tap: keys.Machine -> Board.orders, ring the bell
+main loop: hub.wait -> take_orders -> panel events -> notices -> socket -> timers -> refresh
+  open:    pick.rows -> pick.Selection                     (nothing is drawn yet)
+  due:     layout.grid -> panel.show -> captures           (after the display delay, if still open)
+  release: panel.hide -> mac.focus -> track Chosen         (in that order)
+OS notices -> mac.Notice -> track.Event -> track.reduce -> effects, run after their delay -> workers -> notices
 ```
 
-- State lives on the main thread. Accessibility calls can block on a hung app, so they run on worker threads and post results back.
-- The event tap must never wait on anything: it runs the `keys` state machine and nothing else.
+- **Orders come first.** All waiting orders are carried out before anything is drawn, so a tap that is released at once
+  never shows the panel.
+- **A switch we make is certain.** `track.Chosen` moves the order at once; late news of earlier switches can't undo it.
+- **Pictures.** The panel opens with the cached ones, or icons, and swaps in fresh ones as they arrive: the selected
+  window's first, then those in view. The cache holds 64 MB and drops what was used longest ago. A window that is
+  left is captured in the background if the settings allow it.
+- **Typing in search.** Letters are the panel's own text field's, so dead keys, input methods, the caret and paste work.
+  The panel becomes the key window without activating the app, and the tap lets text keys through once it is. Until
+  then (a few milliseconds) and if it never is, the tap keeps them and sends them as commands, so no letter can reach
+  the app in front. While an input method composes, every key is its own.
+- **Clicks outside** the panel are swallowed by a tap that is switched on only while the panel is up.
+- **Command-Tab.** The system's is off only while a shortcut needs it, our tap runs and no password field has the
+  keyboard. A helper process switches it on again however the daemon ends.
+- **Once a second** main looks at what macOS doesn't announce: the config file, permissions, secure input.
+- While the settings window is in front the shortcuts are off, so that it can record them.
 - Coordinates are global, top-left origin, in points everywhere except inside `panel`.
+
+Measured on an M4 Pro, macOS 26.6, no display delay: key press to panel shown 2 ms (median of 241 openings of 4
+windows; 9 to 18 ms for the first, about 30 ms with 10 real windows), release to focus request sent 5 ms, release to the
+other app saying it has the keyboard 18 ms on average. Idle: under 0.1% of a core, 25 to 35 MB footprint.
+
+## Environment
+
+For tests: `ALTTAB_CONFIG` names the config file; the socket moves beside it and login items are left alone.
+`ALTTAB_SECONDS` makes the daemon quit by itself. `ALTTAB_TRACE` prints openings, switches and their timings.
+`FILE.no-control` and `FILE.no-record` beside that config act as a missing permission.
 
 ## Differences from AltTab
 

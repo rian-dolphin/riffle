@@ -67,6 +67,7 @@ It fetches at the toolchain's tag and builds first time (`Dep { name: "ui", sour
 ## AppKit from Blood (`pkg/panel`)
 
 - No shim: an `NSPanel` subclass, a view with drag-and-drop methods and a menu target are `objc_allocateClassPair` + `class_addMethod` with `@c_fn`s. `objc.ClassBuilder` can't be used outside the Blood repo: `add_method` needs `std.Unsafe`, which a fetched package may never hold (`service_wiring` in 0.0.23).
+- Depending on the `objc` package at all makes a workspace-wide `blood check` refuse seven of its definitions, for the same reason. `panel` has its own four-line pool and selector type instead.
 - One handle type for objects *and* classes (`objc_getClass("NSPanel")` returns the same `Obj`) saves an `@objc_class` line per class, and a class newer than the running macOS is `None` instead of a crash at launch.
 - **AppKit's event queue is the callback channel.** A callback can't reach Blood state, so it posts an application-defined `NSEvent` (`subtype`, `data1`, a point) and returns; `panel.App.next` pulls it like any other event. `postEvent:atStart:` is safe from any thread, so `panel.wake` is too.
 - A `@c_fn` can't be called from Blood except in `main`, a test or a library root. To exercise one, send its message.
@@ -80,3 +81,11 @@ It fetches at the toolchain's tag and builds first time (`Dep { name: "ui", sour
 - A `std.sys.Thread.spawn` closure can't use `std.sys.Unix`, even by providing it on the spot. `std.sys.Net` accepts Unix listeners and is shareable; for the peer's uid use `std.os.unix_peer` with `std.os.Libc`.
 - A test can only `provide { std.os.Libc }` if its package declares `ffi` (an empty `symbols` list will do).
 - `std.test.TempDir` paths under `blood test` are longer than the 103 bytes a Unix socket path can have. Make socket folders with `std.os.temp_dir("/tmp", ..)`.
+
+## macOS input, found while wiring the app
+
+- `CGEventSourceKeyState` with the combined session state (0) says *up* for a held key whose press an active session tap swallowed. The HID state (1) is right. Modifiers are never swallowed, so either will do for them.
+- `CGEventPost` at the HID tap goes through every tap, sets both states, and counts as user activity (`HIDIdleTime`).
+- A process stopped with `SIGSTOP` in the middle of a tap callback is a fair test of a lost key-up: macOS gives up on the tap, and tells it so once it runs again.
+- `screencapture` can bring up the system's question about the terminal's Screen Recording. Capture a window by id through `mac` instead (`e2e.snap.main PID OUT.png`).
+- A linear value in a struct field can't be assigned over: `if move std.mem.replace(mut d.tap, .Some(new)) is .Some(old) { .. }`.
