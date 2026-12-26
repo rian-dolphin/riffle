@@ -17,7 +17,7 @@ has used it every day yet. [docs/parity.md](docs/parity.md) compares it with Alt
 - Exceptions per app: leave its windows out, or let it keep the shortcuts.
 - A trackpad swipe can open it (not tried on a real trackpad yet).
 - Settings in a window or in a text file, which is read again whenever it is saved.
-- 21 languages, right-to-left ones included. Many strings are still English in some of them.
+- 21 languages, right-to-left ones included. Much of the text was machine-translated and needs a native speaker's eye.
 - Works without Screen Recording, with app icons for thumbnails.
 
 ## Keys
@@ -29,7 +29,8 @@ While the panel is open: arrows to move, Return to switch, Escape to leave, `W` 
 `H` hide the app, `Q` quit the app, `S` search.
 
 A shortcut with Command and Tab replaces the system's own switcher for as long as the app runs. The system's comes back
-when it quits or dies, and while a password field has the keyboard, because macOS hides those keys from every app.
+when it quits or dies. While a password field has the keyboard, macOS hides most keys from every app: opening, stepping
+and releasing still work then, but Escape and the other keys don't.
 
 ## Settings
 
