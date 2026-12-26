@@ -10,11 +10,11 @@ Package {
         symbols: [
             "mac_*", "malloc", "free", "memcpy", "pipe", "read", "write", "fcntl", "close", "getpid", "blood_objc_try", "signal", "_NSGetExecutablePath", "abort", "usleep",
             "CF*", "kCF*", "CG*", "kCG*", "SLS*", "SLPS*", "_SLPS*", "AX*", "_AX*", "kAX*", "NS*", "SM*",
-            "TIS*", "kTIS*", "UCKeyTranslate", "LMGetKbdType", "IsSecureEventInputEnabled", "GetProcessForPID",
+            "TIS*", "kTIS*", "UCKeyTranslate", "LMGetKbdType", "IsSecureEventInputEnabled", "GetProcessForPID", "GetProcessInformation",
             "objc_*", "class_*", "object_*", "sel_registerName",
             "retain", "release", "alloc", "init", "count", "objectAtIndex:", "allObjects", "objectForKey:",
             "sharedWorkspace", "runningApplications", "frontmostApplication", "notificationCenter", "defaultCenter",
-            "userInfo", "object", "name", "processIdentifier", "bundleIdentifier", "localizedName", "bundleURL",
+            "userInfo", "object", "name", "processIdentifier", "bundleIdentifier", "localizedName", "bundleURL", "executableURL",
             "path", "activationPolicy", "isHidden", "isTerminated", "icon",
             "runningApplicationWithProcessIdentifier:", "hide", "unhide", "terminate", "activateWithOptions:",
             "configuration", "openApplicationAtURL:configuration:completionHandler:",

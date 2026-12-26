@@ -21,6 +21,8 @@ pub struct Surface {
     pub app_hidden: bool
     /// On a fullscreen Space.
     pub fullscreen: bool
+    /// Every Space it is on, whether shown there or not. None for a background tab.
+    pub spaces: Vec<u64>
     pub tags: u64
     pub attributes: u64
 }
@@ -33,15 +35,22 @@ priv const SPACE_MASK_FULLSCREEN: u64 = 0x20
 /// On screen, off screen, and at screen-saver level (which includes windows assigned to all Spaces).
 priv const EVERY_WINDOW: u32 = 7
 
-/// Rows for `ids` in one round trip. Ids the WindowServer doesn't know are missing from the answer; a
+/// Rows for `ids`, in no particular order. Ids the WindowServer doesn't know are missing from the answer; a
 /// closed window can keep answering for as long as its app lives.
 pub fn surfaces(ids: [model.WindowId]) -> Vec<Surface> needs { Sys } {
+    let rows = query(ids)
+    for r in mut rows { r.spaces = spaces_of(r.id) }
+    rows
+}
+
+/// One round trip for any number of windows; `spaces` stays empty.
+priv fn query(ids: [model.WindowId]) -> Vec<Surface> needs { Sys } {
     if ids.len() == 0 { return [] }
     pooled() {
         let raws: Vec<u64> = [i.raw.to_u64() for i in ids]
         let out: Vec<Surface> = Vec.with_capacity(ids.len())
-        let .Some(query) = own(Sys.query_windows(Sys.connection(), cf_numbers(raws), QUERY_TITLES)) else { return out }
-        let .Some(rows) = own(Sys.query_rows(query)) else { return out }
+        let .Some(answer) = own(Sys.query_windows(Sys.connection(), cf_numbers(raws), QUERY_TITLES)) else { return out }
+        let .Some(rows) = own(Sys.query_rows(answer)) else { return out }
         while out.len() < ids.len() && Sys.row_next(rows) != 0 {
             let f = Sys.row_bounds(rows)
             let tags = Sys.row_tags(rows)
@@ -58,6 +67,7 @@ pub fn surfaces(ids: [model.WindowId]) -> Vec<Surface> needs { Sys } {
                 minimized: tags & TAG_MINIMIZED != 0
                 app_hidden: tags & TAG_APP_HIDDEN != 0
                 fullscreen: Sys.row_space_mask(rows) & SPACE_MASK_FULLSCREEN != 0
+                spaces: []
                 tags
                 attributes
             })
@@ -77,10 +87,40 @@ pub fn window_ids(spaces: [u64]) -> Vec<model.WindowId> needs { Sys } {
     }
 }
 
-/// The Spaces one window is on. Empty for a minimized window, a background tab, or an unknown id;
-/// several when it is on all Spaces.
+/// The Spaces one window is on: none for a background tab or an unknown id, several when it is on all.
 pub fn spaces_of(id: model.WindowId) -> Vec<u64> needs { Sys } {
     pooled() {
         [number(.Some(n)).to_u64() for n in elements(own(Sys.spaces_of_windows(Sys.connection(), 7, cf_numbers([id.raw.to_u64()]))))]
     }
+}
+
+/// Every window on every Space, front to back, the shown Spaces first. `also` adds windows no list holds:
+/// background tabs.
+pub fn survey(also: [model.WindowId]) -> Survey needs { Sys } {
+    let displays = displays()
+    let order: Vec<u64> = [d.current for d in displays]
+    for d in displays {
+        for s in d.spaces { if !order.contains(s.id) { order.push(s.id) } }
+    }
+    let at: Map<u32, Vec<u64>> = Map.new()
+    let ids: Vec<model.WindowId> = []
+    for space in order {
+        for w in window_ids([space]) {
+            let on = at.lookup(w.raw) ?? []
+            if on.is_empty() { ids.push(w) }
+            on.push(space)
+            at.insert(w.raw, on)
+        }
+    }
+    for w in also { if !at.contains(w.raw) { ids.push(w) } }
+    let rows: Map<u32, Surface> = Map.new()
+    for r in query(ids) { rows.insert(r.id.raw, r.clone()) }
+    let surfaces: Vec<Surface> = []
+    for w in ids {
+        if rows.remove(w.raw) is .Some(r) {
+            r.spaces = at.lookup(w.raw) ?? []
+            surfaces.push(r)
+        }
+    }
+    Survey { displays, surfaces }
 }

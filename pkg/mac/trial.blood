@@ -8,6 +8,15 @@ pub fn press_f19() needs { Sys } {
     }
 }
 
+/// Posts a trackpad frame without fingers, as macOS itself does between real ones.
+pub fn post_gesture() needs { Sys } {
+    pooled() {
+        let e = Sys.autorelease(Sys.event_new(0))
+        Sys.event_set_type(e, TYPE_GESTURE)
+        Sys.post_event(0, e)
+    }
+}
+
 pub fn crash() needs { Sys } { Sys.abort() }
 
 pub fn pause_ms(ms: u32) needs { Sys } { let _ = Sys.usleep(ms * 1000) }

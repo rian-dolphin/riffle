@@ -14,7 +14,7 @@ test "everything about one app goes to one worker" {
     let lane = job_lane(.Watch { pid: 77 })
     let id = model.WindowId { raw: 5 }
     assert lane < SKY_LANE && job_lane(.Raise { pid: 77, id }) == lane && job_lane(.Restore { pid: 77, id }) == lane
-    assert job_lane(.Capture { id, width: 1, height: 1 }) < LANES && job_lane(.Survey) == SKY_LANE
+    assert job_lane(.Capture { id, width: 1, height: 1 }) < LANES && job_lane(.Survey { also: [] }) == SKY_LANE
 }
 
 test "every notification macOS sends us decodes to its own news" {
@@ -48,4 +48,9 @@ test "records come out of a bell in order, and an overflow is reported once" {
         assert bell_take_lost(b) && !bell_take_lost(b)
         bell_free(b)
     }
+}
+
+test "the first scalar of what a key types, joining a surrogate pair" {
+    assert first_scalar([0x61, 0], 1) == 0x61 && first_scalar([0x61, 0], 0) == 0
+    assert first_scalar([0xD83E, 0xDE9F], 2) == 0x1_FA9F && first_scalar([0xD83E, 0], 1) == 0
 }

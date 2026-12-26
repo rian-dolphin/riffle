@@ -1,11 +1,12 @@
 /// What this package reports. Everything arrives on the main loop, through `Hub.next`.
 namespace mac
 
-/// `at` is when macOS told us, in `mac.now` nanoseconds; handling may come much later.
+/// `at` is in `mac.now` nanoseconds: when macOS reported the event, or, for an answer to a `Job`, when the
+/// read began. Any event with a later `at` is newer than the answer.
 pub struct Notice { pub at: u64, pub news: News }
 
 pub enum News {
-    /// The list of running apps changed: send `Job.ReadApps`, or call `mac.apps()`.
+    /// The list of running apps changed: send `Job.ReadApps`.
     Apps
     AppActivated { pid: i32 }
     AppHidden { pid: i32 }
@@ -37,7 +38,7 @@ pub enum News {
     /// Mission Control, App Exposé or Show Desktop opened or closed.
     MissionControl { open: bool }
 
-    /// From an app's Accessibility observer, for apps named to `Job.Watch`. `WindowFocused` also answers `Job.ReadFocus`.
+    /// From an app's Accessibility observer, for apps named to `Job.Watch`.
     WindowFocused { pid: i32, id: model.WindowId }
     /// The app's main window changed; usually alongside `WindowFocused`, and all some apps send.
     WindowMain { pid: i32, id: model.WindowId }
@@ -47,20 +48,22 @@ pub enum News {
     /// The app says the window is closed.
     WindowGone { pid: i32, id: model.WindowId }
 
-    /// Answer to `Job.Watch` and `Job.ReadApp`.
+    /// Answer to `Job.ReadApp`, also sent once `Job.Watch` has subscribed. `None`: the app didn't answer.
     AppWindows { pid: i32, read: Option<AppRead> }
+    /// Answer to `Job.ReadFocus`. `id` is `0` when the app has no focused window.
+    FocusRead { pid: i32, answered: bool, id: model.WindowId }
     /// Answer to `Job.ReadWindow`. `None`: no element could be found, or the app didn't answer.
     WindowRead { pid: i32, id: model.WindowId, window: Option<AxWindow> }
-    /// Answer to `Job.FindWindows`: only the ones found in time.
-    WindowsFound { pid: i32, windows: Vec<AxWindow> }
     /// Answer to `Job.ReadApps`.
-    AppList { apps: Vec<model.App> }
+    AppList { front: i32, apps: Vec<AppInfo> }
+    /// Answer to `Job.ReadProcess`. `None`: not an app, or gone.
+    AppRead { pid: i32, app: Option<AppInfo> }
     /// Answer to `Job.ReadBadges`: every running app with a badge.
     Badges { badges: Vec<Badge> }
     /// Answer to `Job.Survey`.
     Survey { survey: Survey }
     /// Answer to `Job.ReadSurfaces`.
-    Surfaces { asked: Vec<model.WindowId>, rows: Vec<Surface> }
+    Surfaces { asked: Vec<model.WindowId>, displays: Vec<Display>, rows: Vec<Surface> }
     /// Answer to `Job.Capture`. The receiver owns the image.
     Captured { id: model.WindowId, image: Option<Image> }
     /// Answer to `Job.Icon`. The receiver owns the image.
@@ -70,7 +73,8 @@ pub enum News {
     Lost
 }
 
-/// An app's own account of its windows.
+/// An app's own account of its windows. Ones on other Spaces are missing unless focused, main, or searched
+/// for.
 @derive(Eq, Show)
 pub struct AppRead {
     /// The window with the keyboard, on any Space.
@@ -101,8 +105,9 @@ pub enum Tabs {
     /// The app didn't answer fully. Not evidence of anything.
     Unknown
     None
-    /// Titles in tab order. `token` is the same for every window of the group while it is the selected tab.
-    Group { titles: Vec<str>, token: u64 }
+    /// Titles in tab order. `id` names the tab bar: the same for every window of the group while
+    /// it is the selected tab.
+    Group { titles: Vec<str>, id: u64 }
 }
 
 @derive(Eq, Show)
@@ -112,10 +117,5 @@ pub struct Badge { pub pid: i32, pub text: str }
 @derive(Eq, Show)
 pub struct Survey {
     pub displays: Vec<Display>
-    /// Window ids per Space, front to back.
-    pub spaces: Vec<SpaceWindows>
     pub surfaces: Vec<Surface>
 }
-
-@derive(Eq, Show)
-pub struct SpaceWindows { pub space: u64, pub ids: Vec<model.WindowId> }

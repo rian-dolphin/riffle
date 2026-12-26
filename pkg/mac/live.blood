@@ -57,7 +57,7 @@ priv fn tap() needs { mac.Sys, std.sys.Stdio, std.sys.Threads } {
                     } else { mac.Verdict.Pass }
                 }
                 .Touches { touches, .. } => {
-                    if lines.len() < 20 { lines.push("$touches") }
+                    if lines.len() < 40 { lines.push("touches $touches") }
                     mac.Verdict.Pass
                 }
                 .Flags { .. } => mac.Verdict.Pass
@@ -72,6 +72,7 @@ priv fn tap() needs { mac.Sys, std.sys.Stdio, std.sys.Threads } {
     })
     mac.pause_ms(500)
     for _ in 0..3 { mac.press_f19() }
+    for _ in 0..2 { mac.post_gesture() }
     match move runner {
         .Ok(th) => for l in std.sys.Thread.join(move th) { say(l) }
         .Err(_) => say("no thread")
@@ -106,7 +107,6 @@ priv fn settle(mut hub: mac.Hub, ms: u64, what: str, pid: i32, ids: Vec<model.Wi
                 .SpaceChanged => "space changed"
                 .Apps => "apps"
                 .Lost => "lost"
-                .WindowsFound { windows, .. } => "found ${[w.id.raw for w in windows]}"
                 .AppWindows { read, .. } => if read is .Some(r) { "read: focused ${r.focused} ${[(w.id.raw, w.title, w.tabs) for w in r.windows]}" } else { "read: no answer" }
                 .Captured { id, image } => if image is .Some(i) {
                     let line = "captured ${id.raw} ${i.width}x${i.height}"
@@ -121,11 +121,16 @@ priv fn settle(mut hub: mac.Hub, ms: u64, what: str, pid: i32, ids: Vec<model.Wi
 }
 
 priv fn windows(mut hub: mac.Hub, pid: i32) needs { mac.Sys, std.sys.Stdio } {
-    let ids: Vec<model.WindowId> = [s.id for s in mac.survey().surfaces if s.pid == pid && s.level == 0]
+    let ids: Vec<model.WindowId> = [s.id for s in mac.survey([]).surfaces if s.pid == pid && s.level == 0]
     say("windows ${[i.raw for i in ids]}")
     hub.watch_windows(ids)
     hub.ask(.Watch { pid })
     settle(mut hub, 700, "watch", pid, ids)
+    if ids.len() < 2 {
+        hub.ask(.ReadApp { pid, want: [], tabs: 1 })
+        settle(mut hub, 400, "look for a background tab", pid, ids)
+        hub.ask(.ReadFocus { pid })
+    }
     if ids.len() < 2 { return say("the rest needs an app with two windows") }
     let a = ids[0]
     let b = ids[1]
@@ -158,7 +163,7 @@ priv fn windows(mut hub: mac.Hub, pid: i32) needs { mac.Sys, std.sys.Stdio } {
     settle(mut hub, 1800, "fullscreen ${a.raw}", pid, ids)
     hub.focus(pid, b, false)
     settle(mut hub, 1500, "focus ${b.raw} on the first Space", pid, ids)
-    hub.ask(.FindWindows { pid, ids: [a], budget_ms: 250 })
+    hub.ask(.ReadApp { pid, want: [a], tabs: 0 })
     settle(mut hub, 400, "find ${a.raw} from another Space", pid, ids)
     hub.focus(pid, a, false)
     settle(mut hub, 1500, "focus ${a.raw} on its own Space", pid, ids)

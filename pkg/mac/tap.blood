@@ -2,7 +2,8 @@
 namespace mac
 
 pub enum Input {
-    Key { down: bool, code: u16, flags: u64, repeat: bool, at: u64 }
+    /// `ch` is the character the press types, as a Unicode scalar; `0` for none.
+    Key { down: bool, code: u16, flags: u64, repeat: bool, ch: u32, at: u64 }
     /// A modifier went down or up; `flags` is what is held now.
     Flags { code: u16, flags: u64, at: u64 }
     /// Every finger on the trackpad. macOS mixes in frames without any.
@@ -20,6 +21,8 @@ pub struct Touch {
     /// `0..1` from the trackpad's bottom left.
     pub x: f64
     pub y: f64
+    /// `false` when macOS gives no position, as for some touches from another Mac over Universal Control.
+    pub readable: bool
 }
 
 @derive(Copy, Eq, Show)
@@ -123,7 +126,18 @@ priv fn decode_input(kind: u32, event: u64) -> Input needs { Sys } {
     let code = Sys.event_int(event, FIELD_CODE).to_u16()
     let flags = Sys.event_flags(event)
     if kind == TYPE_FLAGS { return .Flags { code, flags, at } }
-    .Key { down: kind == TYPE_KEY_DOWN, code, flags, repeat: Sys.event_int(event, FIELD_REPEAT) != 0, at }
+    let chars: [u16; 4] = [0; 4]
+    let n: u64 = 0
+    if kind == TYPE_KEY_DOWN { Sys.event_chars(event, 4, mut n, mut chars) }
+    .Key { down: kind == TYPE_KEY_DOWN, code, flags, repeat: Sys.event_int(event, FIELD_REPEAT) != 0, ch: first_scalar(chars, n), at }
+}
+
+priv fn first_scalar(units: [u16], n: u64) -> u32 {
+    if n == 0 { return 0 }
+    let a = units[0].to_u32()
+    if a < 0xD800 || a > 0xDFFF { return a }
+    let b = units[1].to_u32()
+    if n > 1 && a < 0xDC00 && b >= 0xDC00 && b <= 0xDFFF { 0x1_0000 + ((a - 0xD800) << 10) + (b - 0xDC00) } else { 0 }
 }
 
 /// Fingers only: a resting palm, a touch screen or the Touch Bar don't count.
@@ -139,17 +153,16 @@ priv fn read_touches(event: u64) -> Vec<Touch> needs { Sys } {
         defer Sys.free_c(spot)
         Sys.poke_u64(spot, [t.raw], 8)
         let thrown: Option<Ref> = .None
-        if Sys.guarded(Sys.touch_position_fn(), spot, mut thrown) != 0 {
-            if thrown is .Some(x) { Sys.release(x) }
-            continue
-        }
+        let readable = Sys.guarded(Sys.touch_position_fn(), spot, mut thrown) == 0
+        if thrown is .Some(x) { Sys.release(x) }
         let p = Point { x: 0.0, y: 0.0 }
-        Sys.peek_point(mut p, spot + 8, 16)
+        if readable { Sys.peek_point(mut p, spot + 8, 16) }
         out.push(Touch {
             id: Sys.hash(Sys.touch_identity(t))
             phase: match Sys.touch_phase(t) { 1 => .Began, 2 => .Moved, 4 => .Still, _ => .Ended }
             x: p.x
             y: p.y
+            readable
         })
     }
     out

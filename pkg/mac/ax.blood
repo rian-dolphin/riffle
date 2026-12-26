@@ -86,40 +86,59 @@ priv fn read_tabs(children: Vec<Ref>) -> Tabs needs { Sys } {
             let .Some(t) = ax_read(tab, ["AXSubrole", "AXTitle"]) else { return .Unknown }
             if text(.Some(t[0])) == "AXTabButton" { titles.push(text(.Some(t[1]))) }
         }
-        return if titles.len() >= 2 { .Group { titles, token: Sys.hash(child) } } else { .None }
+        return if titles.len() >= 2 { .Group { titles, id: element_id(child) } } else { .None }
     }
     .None
 }
 
-/// Finds windows an app won't list because they are on other Spaces, by trying the element ids it hands
-/// out in sequence. `found` gets each window's id and element. Ids only grow over an app's life, so this
-/// is bounded by time and can miss.
-priv fn search_windows(pid: i32, ids: [model.WindowId], budget_ns: u64, found: (model.WindowId, Ref) -> ()) needs { Sys } {
+/// The number an app gives each element it creates, counting up over its life. `0` when unreadable.
+priv fn element_id(el: Ref) -> u64 needs { Sys } {
+    let out: u64 = 0
+    // The token `search_windows` builds, the other way round.
+    if own(Sys.ax_token(el)) is .Some(d) && Sys.data_len(d) >= 20 { Sys.peek_u64(mut out, Sys.data_ptr(d) + 12, 8) }
+    out
+}
+
+/// Finds windows an app won't list, because they are on other Spaces or are background tabs, by trying its
+/// element ids one after another from `from`: ~10,000 per 250 ms. Stops once every one of `ids` and `extra`
+/// more standard windows, not in `skip`, have gone to `found`, or when `budget_ns` runs out. Answers where
+/// to go on, or `None` when done.
+priv fn search_windows(pid: i32, from: u64, ids: [model.WindowId], extra: u64, skip: Vec<model.WindowId>, budget_ns: u64, found: (model.WindowId, Ref) -> ()) -> Option<u64> needs { Sys } {
     let left: Vec<model.WindowId> = [i for i in ids]
+    let more = extra
+    let seen: Vec<model.WindowId> = skip.clone()
     let stop = now() + budget_ns
-    let element: u64 = 0
-    while !left.is_empty() && now() < stop {
+    let element = from
+    while now() < stop {
         pooled() {
             // One pool per batch: each try allocates.
             for _ in 0..64 {
+                if left.is_empty() && more == 0 { break }
                 let token: std.bytes.Bytes = std.bytes.Bytes.with_capacity(20)
                 token.push_u32_le(pid.to_u32())
                 token.push_u32_le(0)
                 token.push_u32_le(0x636f_636f)
                 token.push_u64_le(element)
                 element += 1
-                let data = Sys.autorelease(Sys.data_new(0, token, 20))
-                let .Some(el) = own(Sys.ax_from_token(data)) else { continue }
+                let .Some(el) = own(Sys.ax_from_token(Sys.autorelease(Sys.data_new(0, token, 20)))) else { continue }
                 let .Some(id) = window_of(el) else { continue }
-                if !left.contains(id) { continue }
+                let wanted = left.contains(id)
+                if !wanted && (more == 0 || seen.contains(id)) { continue }
                 // A child element answers with its window's id too.
-                let role: Option<Ref> = .None
-                if Sys.ax_get(el, cf("AXRole"), mut role) != AX_OK || text(own(role)) != "AXWindow" { continue }
-                left = left.filter { i => i != id }
+                let .Some(v) = ax_read(el, ["AXRole", "AXSubrole"]) else { continue }
+                if text(.Some(v[0])) != "AXWindow" { continue }
+                if wanted {
+                    left = left.filter { i => i != id }
+                } else if text(.Some(v[1])) == "AXStandardWindow" {
+                    more -= 1
+                } else { continue }
+                seen.push(id)
                 found(id, el)
             }
         }
+        if left.is_empty() && more == 0 { return .None }
     }
+    .Some(element)
 }
 
 /// Badge texts from the Dock's own tiles.

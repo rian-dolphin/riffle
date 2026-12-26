@@ -45,12 +45,12 @@ priv fn facts() needs { mac.Sys, std.sys.Stdio } {
     say("${apps.len()} apps, front ${mac.frontmost()}")
     let screens = timed("screens") { => mac.screens() }
     for s in screens { say("$s") }
-    let all = timed("survey") { => mac.survey() }
+    let all = timed("survey") { => mac.survey([]) }
     for d in all.displays { say("$d") }
     say("${all.surfaces.len()} surfaces")
     for r in all.surfaces {
         if r.level == 0 && r.parent.raw == 0 {
-            say("${r.id.raw} pid ${r.pid} ${r.frame} visible=${r.visible} min=${r.minimized} full=${r.fullscreen} spaces=${mac.spaces_of(r.id)} ${r.title}")
+            say("${r.id.raw} pid ${r.pid} ${r.frame} visible=${r.visible} min=${r.minimized} full=${r.fullscreen} spaces=${r.spaces} ${r.title}")
         }
     }
 }
@@ -60,7 +60,7 @@ priv fn regular() -> Vec<i32> needs { mac.Sys } { [a.pid for a in mac.apps() if 
 priv fn ask_apps(mut hub: mac.Hub) needs { mac.Sys, std.sys.Stdio } {
     let waiting = regular().len()
     let t0 = mac.now()
-    for pid in regular() { hub.ask(.ReadApp { pid }) }
+    for pid in regular() { hub.ask(.ReadApp { pid, want: [], tabs: 0 }) }
     hub.ask(.ReadBadges)
     while waiting > 0 && mac.now() < t0 + 5000 * MS {
         hub.wait(0.5)
@@ -84,7 +84,7 @@ priv fn ask_apps(mut hub: mac.Hub) needs { mac.Sys, std.sys.Stdio } {
 
 /// Times thumbnails of every window a switcher would show, and their apps' icons.
 priv fn pictures(mut hub: mac.Hub) needs { mac.Sys, std.sys.Stdio } {
-    let rows: Vec<mac.Surface> = [s.clone() for s in mac.survey().surfaces if s.level == 0 && s.parent.raw == 0 && s.frame.w > 100.0]
+    let rows: Vec<mac.Surface> = [s.clone() for s in mac.survey([]).surfaces if s.level == 0 && s.parent.raw == 0 && s.frame.w > 100.0]
     let t0 = mac.now()
     for s in rows { hub.ask(.Capture { id: s.id, width: 600, height: 400 }) }
     for s in rows { hub.ask(.Icon { pid: s.pid, px: 128 }) }
@@ -111,7 +111,7 @@ priv fn pictures(mut hub: mac.Hub) needs { mac.Sys, std.sys.Stdio } {
 }
 
 priv fn watch(mut hub: mac.Hub, seconds: u64) needs { mac.Sys, std.sys.Stdio } {
-    hub.watch_windows([s.id for s in mac.survey().surfaces if s.level == 0])
+    hub.watch_windows([s.id for s in mac.survey([]).surfaces if s.level == 0])
     for a in mac.apps() { if a.kind is .Regular || a.bundle_id == "com.apple.dock" { hub.ask(.Watch { pid: a.pid }) } }
     let stop = mac.now() + seconds * 1000 * MS
     while mac.now() < stop {
@@ -124,10 +124,10 @@ priv fn watch(mut hub: mac.Hub, seconds: u64) needs { mac.Sys, std.sys.Stdio } {
 priv fn soak(mut hub: mac.Hub, rounds: u64) needs { mac.Sys, std.sys.Stdio } {
     let pids = regular()
     for i in 0..rounds {
-        let front = mac.survey().surfaces
+        let front = mac.survey([]).surfaces
         let _ = mac.screens()
         let waiting: u64 = pids.len()
-        for pid in pids { hub.ask(.ReadApp { pid }) }
+        for pid in pids { hub.ask(.ReadApp { pid, want: [], tabs: 0 }) }
         for s in front {
             if s.level != 0 || s.frame.w < 100.0 { continue }
             hub.ask(.Capture { id: s.id, width: 400, height: 300 })
@@ -186,8 +186,9 @@ priv fn describe(news: mac.News) -> str {
         .WindowGone { pid, id } => "ax gone $pid ${id.raw}"
         .AppWindows { pid, read } => "app $pid: ${if read is .Some(r) { r.windows.len() } else { 0 }} windows"
         .WindowRead { id, .. } => "read ${id.raw}"
-        .WindowsFound { pid, windows } => "found ${windows.len()} in $pid"
-        .AppList { apps } => "${apps.len()} apps"
+        .FocusRead { pid, id, .. } => "focus read $pid ${id.raw}"
+        .AppRead { pid, .. } => "app read $pid"
+        .AppList { apps, .. } => "${apps.len()} apps"
         .Badges { badges } => "$badges"
         .Survey { .. } => "survey"
         .Surfaces { rows, .. } => "${rows.len()} surfaces"
