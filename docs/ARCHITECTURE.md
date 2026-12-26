@@ -23,7 +23,8 @@ turn OS state into `model` values and `model` values into OS calls.
 | `mac` | native | CoreFoundation, CoreGraphics, Accessibility, SkyLight, event taps, capture, workspace, run loop, permissions, login item |
 | `panel` | native | `NSApplication`, the switcher panel and its layers, the preview panel, the menu-bar item |
 | `settings` | native | the settings window |
-| `alttab` | app | wiring, IPC, CLI, `main` |
+| `ipc` | sockets | command-line parsing, the request protocol, the daemon's Unix socket server and its client |
+| `alttab` | app | wiring, `main` |
 
 Dependencies point down this list's order only: pure packages depend on `model` (and `prefs` where they need
 settings), native packages on pure ones, `alttab` on everything.

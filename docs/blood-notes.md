@@ -74,3 +74,9 @@ It fetches at the toolchain's tag and builds first time (`Dep { name: "ui", sour
 - A `CATextLayer` given an `NSAttributedString` that doesn't fit draws *nothing* unless the string has a paragraph style with a truncating line break; `truncationMode` alone only works for plain strings.
 - `CGWindowListCreateImageFromArray` still works on macOS 26, and takes window ids front to back. (Tried only from a terminal that has Screen Recording permission.) Put a window of our own behind glass to see it blur something.
 - `[f(x) for ..]`, tuples and mixed literals often need a type on the binding (`untyped_literal`): annotate the `let`.
+
+## Threads and sockets
+
+- A `std.sys.Thread.spawn` closure can't use `std.sys.Unix`, even by providing it on the spot. `std.sys.Net` accepts Unix listeners and is shareable; for the peer's uid use `std.os.unix_peer` with `std.os.Libc`.
+- A test can only `provide { std.os.Libc }` if its package declares `ffi` (an empty `symbols` list will do).
+- `std.test.TempDir` paths under `blood test` are longer than the 103 bytes a Unix socket path can have. Make socket folders with `std.os.temp_dir("/tmp", ..)`.
