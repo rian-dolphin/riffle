@@ -47,6 +47,14 @@ priv linear struct Daemon {
     hold_was_up: bool = false
     next_hold_check: u64 = 0
     quitting: bool = false
+    /// Hot keys held while secure input is on.
+    hotkeys: Vec<mac.HotKey> = []
+    /// macOS gave us all of them.
+    hotkeys_work: bool = false
+    /// The settings window is recording a shortcut.
+    recording: bool = false
+    /// Apps already asked to quit: the second time they are made to.
+    quit_asked: Set<i32> = Set.new()
 }
 
 priv struct Soon { at: u64, job: mac.Job }
@@ -55,14 +63,12 @@ priv linear struct Tapping { tap: mac.Tap, thread: std.sys.Thread<bool>, gesture
 
 /// How often to look at what macOS doesn't announce: the config file, permissions, secure input.
 priv const POLL_NS: u64 = 1_000_000_000
-/// Longer than a tap takes to start.
-priv const TAP_START_NS: u64 = 50_000_000
 /// How often to check that the hold key is still down.
 priv const HOLD_NS: u64 = 250_000_000
 /// macOS ignores a minimize or close during the way out of fullscreen.
 priv const FULLSCREEN_MS: u64 = 1000
 /// How long a dragged file rests on a tile before its window opens.
-priv const DRAG_SECONDS: f64 = 1.0
+priv const DRAG_SECONDS: f64 = 2.0
 priv const DRAG_TIMER: i64 = 1
 
 /// `mac.Job.Capture` tags.
@@ -72,7 +78,7 @@ priv const FOR_PREVIEW: u64 = 1
 priv const DOCK: str = "com.apple.dock"
 priv const FINDER: str = "com.apple.finder"
 
-priv fn daemon(paths: Paths) -> u8 needs { World, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Threads, std.os.Libc } {
+priv fn daemon(paths: Paths) -> u8 needs { World, std.sys.Signals, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Threads, std.os.Libc } {
     let (server, stopper) = ipc.Server.open(paths.socket) catch {
         e => {
             std.sys.Stdio.eprintln("alttab: ${e.message()}")
@@ -97,6 +103,12 @@ priv fn daemon(paths: Paths) -> u8 needs { World, std.sys.Stdio, std.sys.Env, st
     d.apply_prefs()
     d.start()
     if !d.can_control || (first_run && !d.can_record) { d.show_permissions() }
+    // Killed in the middle of a capture, an app has macOS ask the user about Screen Recording again: it finds
+    // nobody at the other end. So a signal ends us like Quit does.
+    let signals: Option<std.sys.SignalWatcher> = match move try std.sys.Signals.open([.Int, .Term, .Hup]) {
+        .Ok(w) => .Some(w)
+        .Err(_) => .None
+    }
 
     while !d.quitting {
         d.hub.wait(d.patience())
@@ -109,7 +121,9 @@ priv fn daemon(paths: Paths) -> u8 needs { World, std.sys.Stdio, std.sys.Env, st
         }
         d.on_time()
         d.refresh()
+        if signals is .Some(w) && (std.sys.Signals.wait(w, .Some(0)) ?? .None) is .Some(_) { d.quitting = true }
     }
+    if move signals is .Some(w) { w.close() ?? () }
 
     stopper.stop()
     mailbox.close()
@@ -165,6 +179,9 @@ priv fn Daemon.close(move d: Daemon) needs { World, std.sys.Process } {
 
 priv fn Daemon.log(d: Daemon, line: str) needs { std.sys.Stdio } { if d.trace { std.sys.Stdio.eprintln("${mac.now() / 1000} $line") } }
 
+/// The middle of `r`, for the trace: a test has to know where to click.
+priv fn spot(r: model.Rect) -> str { " @ ${(r.x + r.w / 2.0).to_i64()} ${(r.y + r.h / 2.0).to_i64()} @" }
+
 // ---- Starting, settings, permissions ----
 
 /// Reads the whole world, once Accessibility allows it.
@@ -184,11 +201,7 @@ priv fn Daemon.start_tap(mut d: Daemon) needs { mac.Sys, std.sys.Threads, std.sy
     let gestures = !(d.bindings.gesture is .Disabled)
     let start = Listener { board: d.board.share(), tap, bell: d.hub.bell(), gestures }
     match move std.sys.Thread.spawn(move start, std.sys.Thread.Options { name: .Some("alttab.input") }, { move l => listen(move l) }) {
-        .Ok(thread) => {
-            if move std.mem.replace(mut d.tap, .Some(Tapping { tap, thread, gestures })) is .Some(old) { old.stop() }
-            // It takes a moment to run, and Command-Tab waits for that.
-            d.next_poll = mac.now() + TAP_START_NS
-        }
+        .Ok(thread) => if move std.mem.replace(mut d.tap, .Some(Tapping { tap, thread, gestures })) is .Some(old) { old.stop() }
         .Err(e) => {
             let std.sys.Thread.SpawnError { arg, .. } = e
             let Listener { board, .. } = arg
@@ -202,6 +215,7 @@ priv fn Daemon.start_tap(mut d: Daemon) needs { mac.Sys, std.sys.Threads, std.sy
 /// The input thread: answers every key at once.
 priv fn listen(move l: Listener) -> bool needs { mac.Sys } {
     let Listener { board, tap, bell, gestures } = l
+    let secure = false
     let ran = tap.run(gestures, 0.0) { i =>
         // Asked before locking: these go to the WindowServer.
         let up: Vec<u16> = []
@@ -210,6 +224,12 @@ priv fn listen(move l: Listener) -> bool needs { mac.Sys } {
             flags = mac.held_flags()
             let held = Shared.with_mutex(board) { mut b => swallowed_keys(b) }
             for code in held { if !mac.key_held(code) { up.push(code) } }
+        }
+        // Secure input just began or ended, and a shortcut may be next: main shouldn't find out a second later.
+        if i is .Flags { .. } && mac.secure_input() != secure {
+            secure = !secure
+            Shared.with_mutex(board) { mut b => b.look = true }
+            bell.ring()
         }
         let now = mac.now()
         let (verdict, queued, give_back) = Shared.with_mutex(board) { mut b =>
@@ -244,16 +264,6 @@ priv fn Daemon.stop_tap(mut d: Daemon) needs { mac.Sys } {
     if move std.mem.replace(mut d.tap, .None) is .Some(t) { t.stop() }
 }
 
-/// macOS can refuse a tap in spite of the permission, or end one. Until a new one runs no key is ours.
-priv fn Daemon.revive_tap(mut d: Daemon) needs { mac.Sys, std.sys.Threads, std.sys.Stdio } {
-    let ended = d.tap is .Some(t) && std.sys.Thread.is_finished(t.thread)
-    if !ended { return }
-    d.stop_tap()
-    d.start_tap()
-    // Not at once: it may be refused again.
-    d.next_poll = mac.now() + POLL_NS
-}
-
 /// Puts `d.prefs` in force.
 priv fn Daemon.apply_prefs(mut d: Daemon) needs { World, std.sys.Stdio, std.sys.Threads, std.sys.Process } {
     d.end_session()
@@ -281,20 +291,33 @@ priv fn Daemon.follow_login_item(d: Daemon) needs { mac.Sys } {
     if (wanted && now is .Off) || (!wanted && now is .On) { let _ = mac.set_login_item(wanted) }
 }
 
-/// Whether a shortcut is the system's own Command-Tab, or its reverse with Shift. With any other modifier
-/// macOS leaves the key to us, and Command-Tab has to go on working.
+/// Whether a shortcut is the system's own Command-Tab.
 priv fn wants_command_tab(b: keys.Bindings) -> bool {
     for i in 0..b.count {
         let s = b.slots[i]
-        let mods = s.hold.or(s.next.mods).without(keys.Mods.of(keys.SHIFT | keys.FN))
-        if s.next.key == .Some(keys.KEY_TAB) && mods == keys.Mods.of(keys.CMD) { return true }
+        if s.hold.has(keys.Mods.of(keys.CMD)) && s.next.key == .Some(keys.KEY_TAB) { return true }
     }
     false
 }
 
-/// Has the system's Command-Tab off exactly while ours works: password fields hide the keys from us.
+/// Holds hot keys exactly while secure input keeps the presses from the tap. Not all the time: a hot key can't
+/// be passed on to an app that should keep it.
+priv fn Daemon.follow_secure_input(mut d: Daemon) needs { mac.Sys, std.sys.Stdio } {
+    let wanted: Vec<mac.HotKey> = []
+    let ignored = Shared.with_mutex(d.board) { mut b => b.ignored }
+    if d.tap is .Some(_) && mac.secure_input() && !ignored {
+        for c in d.bindings.chords() { wanted.push(mac.HotKey { code: c.key, flags: c.mods.event_flags() }) }
+    }
+    if wanted == d.hotkeys { return }
+    d.hotkeys_work = d.hub.hold_hotkeys(wanted)
+    d.log("hot keys: ${wanted.len()}, granted: ${d.hotkeys_work}")
+    d.hotkeys = move wanted
+}
+
+/// Has the system's Command-Tab off exactly while ours works.
 priv fn Daemon.take_command_tab(mut d: Daemon) needs { mac.Sys, std.sys.Process, std.sys.Stdio } {
-    let wanted = d.tap is .Some(t) && t.tap.is_running() && wants_command_tab(d.bindings) && !mac.secure_input()
+    let heard = !mac.secure_input() || (!d.hotkeys.is_empty() && d.hotkeys_work)
+    let wanted = d.tap is .Some(_) && wants_command_tab(d.bindings) && heard
     if wanted == (d.command_tab is .Some(_)) {
         // The tap switched it on while this thread was stuck.
         if wanted && mac.system_command_tab() { mac.set_system_command_tab(false) }
@@ -414,7 +437,8 @@ priv fn Daemon.on_time(mut d: Daemon) needs { World, std.sys.Stdio, std.sys.Fs, 
     if d.session is .Some(s) {
         d.watch_keys(now)
     }
-    if now >= d.next_poll {
+    let look = Shared.with_mutex(d.board) { mut b => std.mem.replace(mut b.look, false) }
+    if now >= d.next_poll || look {
         d.next_poll = now + POLL_NS
         if now >= d.ends_at { d.quitting = true }
         d.poll()
@@ -423,7 +447,7 @@ priv fn Daemon.on_time(mut d: Daemon) needs { World, std.sys.Stdio, std.sys.Fs, 
 
 priv fn Daemon.poll(mut d: Daemon) needs { World, std.sys.Stdio, std.sys.Fs, std.sys.Threads, std.sys.Process } {
     d.check_permissions()
-    d.revive_tap()
+    d.follow_secure_input()
     d.take_command_tab()
     if changed_config(mut d.file) is .Some(p) && p != d.prefs {
         d.prefs = p
@@ -501,7 +525,11 @@ priv fn Daemon.on_notice(mut d: Daemon, n: mac.Notice) needs { World, std.sys.St
                 if apps.find_index({ a => a.pid == pid }) is .Some(_) { continue }
                 let _ = d.watched.remove(pid)
                 d.hub.ask(.Unwatch { pid })
-                if pid == d.settings_pid { d.settings_pid = 0 }
+                let _ = d.quit_asked.remove(pid)
+                if pid == d.settings_pid {
+                    d.settings_pid = 0
+                    d.recording = false
+                }
             }
             prune(mut d.images, d.state.ids(), [a.pid for a in apps])
         }
@@ -510,6 +538,11 @@ priv fn Daemon.on_notice(mut d: Daemon, n: mac.Notice) needs { World, std.sys.St
         .Surfaces { displays, .. } => d.see_displays(displays)
         .Screens => { d.screens = mac.screens() }
         .Woke | .Unlocked => if d.tap is .Some(t) { t.tap.enable() }
+        .HotKey { code, flags, down } => {
+            let at = n.at
+            Shared.with_mutex(d.board) { mut b => { let _ = on_input(mut b, .Key { down, code, flags, repeat: false, ch: 0, at }) } }
+            d.take_orders()
+        }
         .Badges { badges } => {
             for a in d.state.apps() {
                 let at = badges.find_index({ b => b.pid == a.pid })
@@ -562,7 +595,7 @@ priv fn Daemon.refresh(mut d: Daemon) needs { World, std.sys.Stdio } {
     let windows = d.state.windows()
     let apps = d.state.apps()
     let front = d.state.front()
-    let ignored = front == d.settings_pid && front != 0
+    let ignored = d.recording && front == d.settings_pid && front != 0
         || pick.passes_through(windows, apps, d.screens, d.prefs, .Some(front))
     Shared.with_mutex(d.board) { mut b => b.ignored = ignored }
     d.keep_front_picture(windows)
@@ -690,7 +723,7 @@ priv fn Daemon.edit(mut d: Daemon, c: keys.Command) needs { World, std.sys.Stdio
 
 priv fn Daemon.select(mut d: Daemon, at: Option<u64>) needs { World, std.sys.Stdio } {
     d.app.select(at)
-    if d.trace && d.session is .Some(s) && at is .Some(i) { d.log("selected ${window_at(s, i).title}") }
+    if d.trace && d.session is .Some(s) && at is .Some(i) { d.log("selected ${window_at(s, i).title}${spot(d.app.tile_frame(i))}") }
     d.want_preview()
 }
 
@@ -720,6 +753,8 @@ priv fn Daemon.preferred_screen(mut d: Daemon, windows: Vec<model.Window>, x: f6
         }
         if best is .Some(i) { return d.screens[i].clone() }
     }
+    // The first screen is the one with the menu bar in System Settings.
+    if d.prefs.appearance.show_on_screen is .IncludingMenubar { return d.screens[0].clone() }
     let uuid = mac.active_display()
     for s in d.screens { if s.uuid == uuid { return s.clone() } }
     d.screens[0].clone()
@@ -750,6 +785,7 @@ priv fn Daemon.open(mut d: Daemon, o: Order, slot: u64, search: bool, reverse: b
     let s = Session {
         serial: o.serial, slot, shortcut, show_at: o.at + delay, pressed_at: o.at, ctx, screen, windows, apps,
         all, shown: pick.Shown {}, selection, search: if search { .Some("") } else { .None },
+        finder_quits: mac.finder_quits(),
     }
     narrow(mut s)
     d.hold_was_up = false
@@ -779,6 +815,7 @@ priv fn Daemon.present(mut d: Daemon) needs { World, std.sys.Stdio } {
         Shared.with_mutex(d.board) { mut b => b.machine.shown(b.bindings, now / MS) }
         d.log("shown ${(now - s.pressed_at) / 1000} us after the key, ${(now - std.num.max(s.show_at, s.pressed_at)) / 1000} us after it was due: layout ${(t1 - t0) / 1000}, show ${(now - t1) / 1000}")
     } else { d.log("redrawn: layout ${(t1 - t0) / 1000}, show ${(mac.now() - t1) / 1000}") }
+    if d.trace && first { for i in 0..s.shown.rows.len() { d.log("tile ${window_at(s, i).title}${spot(d.app.tile_frame(i))}") } }
     // The tap only swallows clicks while there is a panel for them to be outside of.
     Shared.with_mutex(d.board) { mut b => b.panel = .Some(at) }
     if d.tap is .Some(t) { t.tap.watch_buttons(true) }
@@ -879,7 +916,10 @@ priv fn Daemon.act(mut d: Daemon, w: model.Window, a: model.App, action: model.W
             d.switch_to(w)
             if !w.windowless { d.feed(.Chosen(id)) }
         }
-        .QuitApp => if a.bundle_id != FINDER { mac.quit_app(pid) }
+        .QuitApp => if a.bundle_id != FINDER || mac.finder_quits() {
+            // An app that is stuck, or was asked and stays.
+            if d.quit_asked.insert(pid) { mac.quit_app(pid) } else { mac.kill_app(pid) }
+        }
         .ToggleHideApp => mac.set_app_hidden(pid, !a.hidden)
         _ if w.windowless => {}
         .Close => d.leave_fullscreen_then(w, .Close { pid, id })
@@ -931,17 +971,28 @@ priv fn Daemon.pick_row(mut d: Daemon, i: u64) needs { World, std.sys.Stdio } {
 
 priv fn Daemon.on_panel(mut d: Daemon, e: panel.Event) needs { World, std.sys.Stdio, std.sys.Process } {
     match e {
-        .Hover(tile) => if d.prefs.controls.mouse_hover && tile is .Some(i) { d.pick_row(i) }
+        .Hover(tile) => {
+            if d.trace && d.session is .Some(s) && tile is .Some(i) && i < s.shown.rows.len() {
+                let line = "hover ${window_at(s, i).title}"
+                for b in d.app.tile_buttons(i) { line.push(" ${b.0}${spot(b.1)}") }
+                d.log(line)
+            }
+            if d.prefs.controls.mouse_hover && tile is .Some(i) { d.pick_row(i) }
+        }
         .Click(i) => {
             d.pick_row(i)
             d.commit(mac.now())
         }
-        .MiddleClick(i) => d.act_on_row(i, .Close)
+        .MiddleClick(i) => {
+            let bare = d.session is .Some(s) && i < s.shown.rows.len() && window_at(s, i).windowless
+            d.act_on_row(i, if bare { .QuitApp } else { .Close })
+        }
         .Action { tile, action } => d.act_on_row(tile, action)
         .DragOver(i) => {
             d.pick_row(i)
             d.app.after(DRAG_SECONDS, DRAG_TIMER)
         }
+        .DragOut => d.app.cancel(DRAG_TIMER)
         .Drop { tile, urls } => {
             if d.session is .Some(s) && tile < s.shown.rows.len() { mac.open_urls(s.shown.rows[tile].key.pid, urls) }
             d.end_session()
@@ -1012,6 +1063,11 @@ priv fn Daemon.on_request(mut d: Daemon, r: ipc.Request) -> ipc.Reply needs { Wo
             .Failed { message: "AltTab needs the Accessibility permission first" }
         } else if d.open_for(shortcut) { .Done } else {
             .Failed { message: "shortcut ${shortcut + 1} isn't set up" }
+        }
+        .Recording { on } => {
+            d.recording = on
+            d.dirty = true
+            .Done
         }
         .Quit => {
             d.quitting = true

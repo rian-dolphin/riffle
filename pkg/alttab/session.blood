@@ -25,6 +25,8 @@ priv struct Session {
     /// Pixels a thumbnail can fill.
     thumb_w: u64 = 0
     thumb_h: u64 = 0
+    /// The Finder can be quit, which it can't unless a hidden setting says so.
+    finder_quits: bool = false
     /// Its windows have been asked for fresh pictures.
     captured: bool = false
 }
@@ -104,7 +106,7 @@ priv fn tile_of(s: Session, i: u64, spaces: [model.Space], p: prefs.Prefs, mut p
         fullscreen: marks && w.fullscreen
         minimized: marks && w.minimized
         windowless: w.windowless
-        buttons: panel.Buttons { quit: buttons, close: buttons, minimize: buttons, fullscreen: buttons }
+        buttons: panel.Buttons { quit: buttons && (a.bundle_id != FINDER || s.finder_quits), close: buttons, minimize: buttons, fullscreen: buttons }
         matches
         app_match: !s.shown.rows[i].app_spans.is_empty()
     }

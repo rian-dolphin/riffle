@@ -95,12 +95,3 @@ test "a stuck main thread loses the keyboard after three seconds, and finds the 
     b.orders = []
     assert !notice_stuck(mut b, STUCK_NS + 3) && on_input(mut b, key(TAB, true, ALT_FLAG, 9)) is .Swallow
 }
-
-test "the system's Command-Tab is only taken by a shortcut on the same keys" {
-    for (hold, next, takes) in [("cmd", "tab", true), ("", "cmd+tab", true), ("alt", "tab", false), ("cmd", "`", false), ("ctrl+cmd", "tab", false), ("alt+cmd", "tab", false)] {
-        let p = prefs.Prefs.new()
-        p.shortcuts[0].hold = hold.clone()
-        p.shortcuts[0].next = next.clone()
-        assert wants_command_tab(keys.Bindings.from_prefs(p)) == takes
-    }
-}

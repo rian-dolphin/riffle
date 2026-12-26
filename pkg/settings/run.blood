@@ -61,8 +61,9 @@ priv fn start(move options: Options, mut file: ConfigFile, dark: bool, move layo
 
 /// Runs the settings window until it is closed. `0`, or `2` when no window could be opened.
 /// `alttab` is the importer behind "Import from AltTab": AltTab's preferences as XML, or `.None`
-/// when there are none. `alttab_export` is the real one.
-pub fn run(move options: Options, alttab: () -> Option<str>) -> u8 needs { ui.WindowHost, MacSys, std.sys.Fs, std.sys.Process, ui.desktop.DesktopSys } {
+/// when there are none. `alttab_export` is the real one. `recording` is told when a shortcut starts and
+/// stops being recorded.
+pub fn run(move options: Options, alttab: () -> Option<str>, recording: (bool) -> ()) -> u8 needs { ui.WindowHost, MacSys, std.sys.Fs, std.sys.Process, ui.desktop.DesktopSys } {
     provide { ui.desktop.Host.Live } {
         let quit_after = options.quit_after_ms
         let file = ConfigFile.at(options.config_path)
@@ -70,6 +71,7 @@ pub fn run(move options: Options, alttab: () -> Option<str>) -> u8 needs { ui.Wi
         let runner = ui.app.Runner.open<ui.app.Main, Msg>()
         defer runner.close()
         let opened = false
+        let was_recording = false
         while runner.next(mut state,
             { s, mut shell =>
                 shell.window_with(ui.app.MAIN, l10n.text(s.lang, .SettingsWindowTitle), window_spec(s.dark))
@@ -95,6 +97,9 @@ pub fn run(move options: Options, alttab: () -> Option<str>) -> u8 needs { ui.Wi
                     }
                     _ => file.handle(mut s, move msg, alttab)
                 }
+                let is_recording = s.recording is .Some(_)
+                if is_recording != was_recording { recording(is_recording) }
+                was_recording = is_recording
                 if s.open is .Some(link) {
                     s.open = .None
                     open_target(file.path, link)

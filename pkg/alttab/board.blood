@@ -26,6 +26,8 @@ priv struct Board {
     composing: bool = false
     /// The app in front keeps the shortcuts for itself: an exception, or our settings recording one.
     ignored: bool = false
+    /// Main should look at once at what it otherwise looks at every second.
+    look: bool = false
     /// Where the panel is, while it is on screen.
     panel: Option<model.Rect> = .None
     /// Mouse buttons whose press was swallowed and which are still down.
