@@ -74,9 +74,9 @@ priv fn import_alttab(path: str) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sy
         }
     }
     for w in warnings { std.sys.Stdio.eprintln("alttab: ${w.message}") }
-    let old: str = std.sys.Fs.read_text(path) catch {
-        std.sys.IoError { .. } => ""
-        std.Malformed { .. } => ""
+    let .Some(old) = text_to_edit(path) else {
+        std.sys.Stdio.eprintln("alttab: can't read $path, so it stays as it is")
+        return 1
     }
     if !save_config(path, prefs.update_toml(old, p)) {
         std.sys.Stdio.eprintln("alttab: can't write $path")
