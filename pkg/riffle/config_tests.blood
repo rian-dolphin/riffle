@@ -58,3 +58,23 @@ test "settings that can't be read are not replaced by an import" {
         assert text_to_edit(path) == .Some("x = 1")
     }
 }
+
+test "a first run copies the earlier folder's settings, except under a test config" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("riffle")?
+        defer { dir.close() ?? () }
+        let old = std.path.join(dir.path(), "alttab-blood/config.toml")
+        let p = Paths { config: std.path.join(dir.path(), "riffle/config.toml"), socket: "", is_test: false }
+        adopt_old_config(p)
+        assert !std.sys.Fs.exists(p.config)?
+        std.sys.Fs.make_dir_all(std.path.join(dir.path(), "alttab-blood"))?
+        std.sys.write_text(old, "[controls]\nvim_keys = true\n")?
+        adopt_old_config(Paths { is_test: true, ..p.clone() })
+        assert !std.sys.Fs.exists(p.config)?
+        adopt_old_config(p)
+        assert std.sys.Fs.read_text(p.config)? == std.sys.Fs.read_text(old)?
+        std.sys.write_text(p.config, "")?
+        adopt_old_config(p)
+        assert std.sys.Fs.read_text(p.config)? == ""
+    }
+}

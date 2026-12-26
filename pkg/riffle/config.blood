@@ -44,6 +44,14 @@ priv fn find_paths() -> Paths needs { std.sys.Env } {
     }
 }
 
+/// Move-over code, to be removed once the one existing user has run Riffle: with no settings yet, copies
+/// those in the `alttab-blood` folder. A test's config is left as it is.
+priv fn adopt_old_config(p: Paths) needs { std.sys.Fs } {
+    if p.is_test || (std.sys.Fs.exists(p.config) ?? true) { return }
+    let base = std.path.parent(std.path.parent(p.config) ?? ".") ?? "."
+    if text_to_edit(std.path.join(base, "alttab-blood/config.toml")) is .Some(text) && text != "" { let _ = save_config(p.config, text) }
+}
+
 /// What a file looked like, to notice that it changed.
 @derive(Copy, Eq)
 priv struct Seen { len: u64, modified: i64, inode: u64 }

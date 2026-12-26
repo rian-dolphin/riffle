@@ -21,6 +21,8 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
             }
         }
         let paths = find_paths()
+        // Move-over code, with `adopt_old_config`. Not for the other commands, which only read or ask.
+        if command is .Daemon | .Settings | .ImportAltTab { adopt_old_config(paths) }
         match command {
             .Daemon => daemon(paths)
             .Settings => {
