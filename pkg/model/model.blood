@@ -53,7 +53,7 @@ pub struct Window {
     /// Stand-in for a running app without windows; `id` is `0`.
     pub windowless: bool = false
     pub on_all_spaces: bool = false
-    /// `CGSSpaceID`s; empty while the window is minimized or its app hidden.
+    /// `CGSSpaceID`s. A minimized window keeps its Space, and so do the windows of a hidden app.
     pub spaces: Vec<u64> = []
     /// `0` is the most recently focused. Dense across the tracked set.
     pub focus_order: u64 = 0
