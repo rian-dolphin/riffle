@@ -91,18 +91,11 @@ priv fn read_tabs(children: Vec<Ref>) -> Tabs needs { Sys } {
     .None
 }
 
-/// `'coco'`, the kind of element AppKit makes.
-priv const COCOA: u32 = 0x636f_636f
-
 /// The number an app gives each element it creates, counting up over its life. `0` when unreadable.
 priv fn element_id(el: Ref) -> u64 needs { Sys } {
     let out: u64 = 0
-    let kind: u32 = 0
-    // The token `search_windows` builds, the other way round. Another toolkit's holds something else there.
-    if own(Sys.ax_token(el)) is .Some(d) && Sys.data_len(d) >= 20 {
-        Sys.peek_u32(mut kind, Sys.data_ptr(d) + 8, 4)
-        if kind == COCOA { Sys.peek_u64(mut out, Sys.data_ptr(d) + 12, 8) }
-    }
+    // The token `search_windows` builds, the other way round.
+    if own(Sys.ax_token(el)) is .Some(d) && Sys.data_len(d) >= 20 { Sys.peek_u64(mut out, Sys.data_ptr(d) + 12, 8) }
     out
 }
 
@@ -120,12 +113,11 @@ priv fn search_windows(pid: i32, from: u64, ids: [model.WindowId], extra: u64, s
         pooled() {
             // One pool per batch: each try allocates.
             for _ in 0..64 {
-                // Each try is a round trip, and a second long once the app hangs.
-                if (left.is_empty() && more == 0) || now() >= stop { break }
+                if left.is_empty() && more == 0 { break }
                 let token: std.bytes.Bytes = std.bytes.Bytes.with_capacity(20)
                 token.push_u32_le(pid.to_u32())
                 token.push_u32_le(0)
-                token.push_u32_le(COCOA)
+                token.push_u32_le(0x636f_636f)
                 token.push_u64_le(element)
                 element += 1
                 let .Some(el) = own(Sys.ax_from_token(Sys.autorelease(Sys.data_new(0, token, 20)))) else { continue }

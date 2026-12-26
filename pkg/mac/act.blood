@@ -67,6 +67,19 @@ pub fn quit_app(pid: i32) needs { Sys } {
     pooled() { if Sys.app_for_pid(Sys.app_class(), pid) is .Some(app) { let _ = Sys.app_quit(app) } }
 }
 
+/// Ends the app without asking it; unsaved work is lost.
+pub fn kill_app(pid: i32) needs { Sys } {
+    pooled() { if Sys.app_for_pid(Sys.app_class(), pid) is .Some(app) { let _ = Sys.app_kill(app) } }
+}
+
+/// Whether the Finder's own menu offers to quit it, a hidden setting of its.
+pub fn finder_quits() -> bool needs { Sys } {
+    pooled() {
+        let valid: u8 = 0
+        Sys.app_setting(cf("QuitMenuItem"), cf("com.apple.finder"), mut valid) != 0 && valid != 0
+    }
+}
+
 /// Opens files or links in the app, as dropping them on its Dock icon does.
 pub fn open_urls(pid: i32, urls: Vec<str>) needs { Sys } {
     pooled() {

@@ -16,6 +16,8 @@ pub linear struct Hub {
     priv lanes: Vec<Lane>
     /// The Objective-C object `NSWorkspace` reports to.
     priv observer: Ref
+    /// `EventHotKeyRef`s.
+    priv hotkeys: Vec<u64> = []
 }
 
 priv linear struct Lane { jobs: std.sync.Sink<Job>, bell: Bell, thread: Option<std.sys.Thread<()>> }
@@ -51,7 +53,8 @@ pub fn Hub.open() -> Hub needs { Sys, std.sys.Threads } {
 
 /// Stops the workers, waiting for calls in progress (up to a second or so each).
 pub fn Hub.close(move h: Hub) needs { Sys } {
-    let Hub { bell, inbox, lanes, observer } = h
+    let _ = h.hold_hotkeys([])
+    let Hub { bell, inbox, lanes, observer, .. } = h
     pooled() { => unlisten(bell, observer) }
     lanes.drain_with { move l =>
         let Lane { jobs, bell, thread } = l
@@ -59,8 +62,6 @@ pub fn Hub.close(move h: Hub) needs { Sys } {
         bell.ring()
         std.sync.Sink.release(move jobs)
         if move thread is .Some(t) { std.sys.Thread.join(move t) }
-        // Not by the worker: it can be done before the ring above.
-        bell_free(bell)
     }
     std.sync.Channel.release(move inbox)
     bell_free(bell)
@@ -109,6 +110,58 @@ priv const CF_NOTES: [(str, u32); 4] = [
     ("NSApplicationDidChangeScreenParametersNotification", 2),
 ]
 
+priv const ON_HOTKEY: u32 = 17
+priv const ON_HOTKEY_UP: u32 = 18
+
+/// A key press macOS sends us whatever app is in front.
+@derive(Copy, Eq, Show)
+pub struct HotKey { pub code: u16, pub flags: u64 }
+
+/// `CGEventFlags` and Carbon's own bits for control, option, shift and command.
+priv const CARBON_MODIFIERS: [(u64, u32); 4] = [(0x4_0000, 0x1000), (0x8_0000, 0x800), (0x2_0000, 0x200), (0x10_0000, 0x100)]
+
+/// Carbon's `keyb`, `----`, `hkid` and our signature.
+priv const KEYBOARD_CLASS: u32 = 0x6B65_7962
+priv const DIRECT_OBJECT: u32 = 0x2D2D_2D2D
+priv const HOTKEY_ID: u32 = 0x686B_6964
+priv const SIGNATURE: u64 = 0x616C_7462
+
+/// Has macOS send these as `News.HotKey`, instead of the ones before. They work while secure input keeps key
+/// presses from every tap. No app gets a press we hold; one our tap swallows doesn't get this far. Answers
+/// whether all of them were granted. Main thread only.
+pub fn Hub.hold_hotkeys(mut h: Hub, keys: [HotKey]) -> bool needs { Sys } {
+    for k in h.hotkeys { let _ = Sys.hotkey_drop(k) }
+    h.hotkeys = []
+    for k in keys {
+        let mods: u32 = 0
+        for (flag, carbon) in CARBON_MODIFIERS { if k.flags & flag != 0 { mods |= carbon } }
+        let held: u64 = 0
+        let id = (k.code.to_u64() << 16 | mods.to_u64()) << 32 | SIGNATURE
+        if Sys.hotkey_hold(k.code.to_u32(), mods, id, Sys.event_target(), 0, mut held) == 0 { h.hotkeys.push(held) }
+    }
+    h.hotkeys.len() == keys.len()
+}
+
+priv fn hotkey_of(id: u32, down: bool) -> News {
+    let flags: u64 = 0
+    for (flag, carbon) in CARBON_MODIFIERS { if id & carbon != 0 { flags |= flag } }
+    .HotKey { code: (id >> 16).to_u16(), flags, down }
+}
+
+@c_fn("mac_on_hotkey")
+priv fn on_hotkey(_next: u64, event: u64, ctx: u64) -> i32 {
+    provide { Sys } {
+        let id: u64 = 0
+        if Sys.carbon_number(event, DIRECT_OBJECT, HOTKEY_ID, 0, 8, 0, mut id) == 0 {
+            // `kEventHotKeyPressed`
+            let r = record(if Sys.carbon_kind(event) == 5 { ON_HOTKEY } else { ON_HOTKEY_UP })
+            r.id = (id >> 32).to_u32()
+            bell_post(Bell { addr: ctx }, r)
+        }
+    }
+    0
+}
+
 priv fn decode(r: Record) -> News {
     let id = model.WindowId { raw: r.id }
     match r.kind {
@@ -121,6 +174,8 @@ priv fn decode(r: Record) -> News {
         14 => .Locked
         15 => .Unlocked
         16 => .KeyboardLayout
+        ON_HOTKEY => hotkey_of(r.id, true)
+        ON_HOTKEY_UP => hotkey_of(r.id, false)
         804 => .WindowDestroyed { id }
         806 => .WindowMoved { id }
         807 => .WindowResized { id }
@@ -193,6 +248,8 @@ priv fn listen(bell: Bell) -> Ref needs { Sys } {
     let ctx = bell.addr
     for e in SKY_EVENTS { let _ = Sys.sky_listen(Sys.connection(), Sys.on_sky_fn(), e, ctx) }
     let _ = Sys.on_displays(Sys.on_display_fn(), ctx)
+    // Silent until `hold_hotkeys`. Pressed and released.
+    let _ = Sys.event_handler(Sys.event_target(), Sys.on_hotkey_fn(), 2, [KEYBOARD_CLASS, 5, KEYBOARD_CLASS, 6], ctx, 0)
     // `4`: deliver at once, even while the app is in the background.
     for (name, kind) in CF_NOTES {
         let center = if kind == ON_SCREENS { Sys.center_local() } else { Sys.center_distributed() }

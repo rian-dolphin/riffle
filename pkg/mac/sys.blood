@@ -218,6 +218,8 @@ pub shareable extern service Sys {
     priv fn warp(move p: Point) -> i32 = "CGWarpMouseCursorPosition";
     @objc("hide") priv fn app_hide(a: Ref) -> u8;
     @objc("unhide") priv fn app_unhide(a: Ref) -> u8;
+    @objc("forceTerminate") priv fn app_kill(a: Ref) -> u8;
+    priv fn app_setting(key: Ref, app: Ref, mut valid: u8) -> u8 = "CFPreferencesGetAppBooleanValue";
     @objc("terminate") priv fn app_quit(a: Ref) -> u8;
     @objc_class("NSWorkspaceOpenConfiguration") priv fn open_config_class() -> Ref;
     @objc("configuration") priv fn open_config(c: Ref) -> Ref;
@@ -256,6 +258,14 @@ pub shareable extern service Sys {
     priv fn hotkey_set(id: i32, on: u8) -> i32 = "CGSSetSymbolicHotKeyEnabled";
     priv fn hotkey_on(id: i32) -> u8 = "CGSIsSymbolicHotKeyEnabled";
     priv fn secure_input() -> u8 = "IsSecureEventInputEnabled";
+    /// The id is an `EventHotKeyID`: the signature in the low half, our number in the high one.
+    priv fn hotkey_hold(code: u32, modifiers: u32, id: u64, target: u64, options: u32, mut out: u64) -> i32 = "RegisterEventHotKey";
+    priv fn hotkey_drop(key: u64) -> i32 = "UnregisterEventHotKey";
+    priv fn event_target() -> u64 = "GetEventDispatcherTarget";
+    priv fn event_handler(target: u64, f: std.ffi.CFn<fn(u64, u64, u64) -> i32>, n: u64, @ptr kinds: [u32], ctx: u64, out: u64) -> i32 = "InstallEventHandler";
+    priv fn carbon_kind(e: u64) -> u32 = "GetEventKind";
+    priv fn carbon_number(e: u64, name: u32, kind: u32, actual: u64, size: u64, took: u64, mut out: u64) -> i32 = "GetEventParameter";
+    @c_symbol("mac_on_hotkey") priv fn on_hotkey_fn() -> std.ffi.CFn<fn(u64, u64, u64) -> i32>;
     priv fn signal(number: i32, handler: u64) -> u64 = "signal";
     priv fn exe_path(@ptr mut buf: [u8], mut size: u32) -> i32 = "_NSGetExecutablePath";
 

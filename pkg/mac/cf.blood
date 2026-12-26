@@ -31,15 +31,11 @@ priv fn cf(s: str) -> Ref needs { Sys } {
     Sys.autorelease(made)
 }
 
-/// More than any name, path or readable title, in UTF-16 units. A web page can give its window a title of
-/// megabytes, and every search and every frame would go through all of it.
-priv const LONGEST_TEXT: i64 = 4096
-
-/// Text of a `CFString`, at most `LONGEST_TEXT` of it; `""` for anything else. Unpaired surrogates become `?`.
+/// Text of a `CFString`; `""` for anything else. Unpaired surrogates become `?`.
 priv fn text(x: Option<Ref>) -> str needs { Sys } {
     let .Some(s) = x else { return "" }
     if Sys.type_of(s) != Sys.string_type() { return "" }
-    let chars = std.num.min(Sys.string_len(s), LONGEST_TEXT)
+    let chars = Sys.string_len(s)
     if chars <= 0 { return "" }
     let size = chars * 3
     let buf: Vec<u8> = Vec.filled(size.to_u64(), 0)

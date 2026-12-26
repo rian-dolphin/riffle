@@ -56,7 +56,7 @@ priv fn bell_attach(b: Bell) needs { Sys } {
     Sys.loop_add(m.at_loop, m.source, constant(Sys.common_modes()))
 }
 
-/// Call once nothing can post or ring any more: on the owning thread, or after it ended.
+/// Call on the owning thread once nothing can post any more.
 priv fn bell_free(b: Bell) needs { Sys } {
     let m = bell_mem(b)
     Sys.source_end(m.source)

@@ -35,6 +35,8 @@ pub enum News {
     Locked
     Unlocked
     KeyboardLayout
+    /// One of `Hub.hold_hotkeys`. `flags` are the `CGEventFlags` it was asked for with.
+    HotKey { code: u16, flags: u64, down: bool }
     /// Mission Control, App Exposé or Show Desktop opened or closed.
     MissionControl { open: bool }
 

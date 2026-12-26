@@ -194,6 +194,7 @@ priv fn describe(news: mac.News) -> str {
         .Surfaces { rows, .. } => "${rows.len()} surfaces"
         .Captured { id, .. } => "captured ${id.raw}"
         .Icon { pid, .. } => "icon $pid"
+        .HotKey { code, flags, down } => "hot key $code flags $flags down=$down"
         .Lost => "lost events"
     }
 }
