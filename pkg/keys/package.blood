@@ -1,0 +1,9 @@
+/// `keys`: shortcut strings and key codes, the keyboard and trackpad state machines, key repeat.
+Package {
+    name: "keys"
+    version: "0.1.0"
+    caps: []
+    test_caps: [.Clock, .Env, .Scheduler, .Stdio]
+    deps: [Dep { name: "model" }, Dep { name: "prefs" }]
+    test_deps: [Dep { name: "verify", source: .Blood }]
+}

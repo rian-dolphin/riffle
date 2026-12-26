@@ -1,0 +1,112 @@
+/// Modifier sets, key combos, and their two printed forms: `alt+tab` and `⌥⇥`.
+namespace keys
+
+/// A set of modifier keys.
+@derive(Copy, Eq, Hash, Show)
+pub struct Mods { pub bits: u8 = 0 }
+
+pub const CTRL: u8 = 1
+pub const ALT: u8 = 2
+pub const SHIFT: u8 = 4
+pub const CMD: u8 = 8
+pub const FN: u8 = 16
+
+pub fn Mods.of(bits: u8) -> Mods { Mods { bits } }
+
+pub fn Mods.is_empty(m: Mods) -> bool { m.bits == 0 }
+
+pub fn Mods.has(m: Mods, other: Mods) -> bool { m.bits & other.bits == other.bits }
+
+pub fn Mods.or(m: Mods, other: Mods) -> Mods { Mods { bits: m.bits | other.bits } }
+
+pub fn Mods.without(m: Mods, other: Mods) -> Mods { Mods { bits: m.bits & ~other.bits } }
+
+/// From `CGEventFlags`. Caps Lock and the keypad bit are not modifiers here. macOS also sets the
+/// `fn` bit on arrow and function key events while `fn` is up, so matching ignores `fn` unless a
+/// binding asks for it.
+pub fn Mods.from_event_flags(flags: u64) -> Mods {
+    let bits: u8 = 0
+    if flags & 0x40000 != 0 { bits |= CTRL }
+    if flags & 0x80000 != 0 { bits |= ALT }
+    if flags & 0x20000 != 0 { bits |= SHIFT }
+    if flags & 0x100000 != 0 { bits |= CMD }
+    if flags & 0x800000 != 0 { bits |= FN }
+    Mods { bits }
+}
+
+priv struct ModName { bit: u8, name: str, symbol: str }
+
+priv fn mod_name(i: u64) -> ModName {
+    match i {
+        0 => ModName { bit: CTRL, name: "ctrl", symbol: "⌃" },
+        1 => ModName { bit: ALT, name: "alt", symbol: "⌥" },
+        2 => ModName { bit: SHIFT, name: "shift", symbol: "⇧" },
+        3 => ModName { bit: CMD, name: "cmd", symbol: "⌘" },
+        _ => ModName { bit: FN, name: "fn", symbol: "fn" },
+    }
+}
+
+priv fn mod_bit(name: str) -> u8 {
+    for i in 0..5 {
+        if mod_name(i).name == name { return mod_name(i).bit }
+    }
+    match name {
+        "control" => CTRL,
+        "option" | "opt" => ALT,
+        "command" => CMD,
+        _ => 0,
+    }
+}
+
+/// Modifiers plus at most one key. The default is unbound.
+@derive(Copy, Eq, Show)
+pub struct Combo {
+    pub mods: Mods = Mods {}
+    pub key: Option<u16> = .None
+}
+
+pub fn Combo.is_empty(c: Combo) -> bool { c.mods.is_empty() && c.key.is_none() }
+
+/// Names joined by `+`, any order, at most one key. `.None` for the empty string (unbound) and for
+/// anything with an unknown or second key name.
+pub fn Combo.parse(text: str) -> Option<Combo> {
+    let c = Combo {}
+    for part in text.split("+") {
+        let name = part.trim()
+        let bit = mod_bit(name)
+        if bit != 0 {
+            c.mods.bits |= bit
+        } else {
+            let .Some(code) = key_code(name) else { return .None }
+            if c.key.is_some() { return .None }
+            c.key = .Some(code)
+        }
+    }
+    if c.is_empty() { .None } else { .Some(c) }
+}
+
+/// The form `parse` reads back: `ctrl+alt+right`. A code outside the table prints as `key<code>`.
+pub fn Combo.format(c: Combo) -> str {
+    let out = ""
+    for i in 0..5 {
+        if c.mods.bits & mod_name(i).bit != 0 {
+            if !out.is_empty() { out.push("+") }
+            out.push(mod_name(i).name)
+        }
+    }
+    if c.key is .Some(code) {
+        if !out.is_empty() { out.push("+") }
+        out.push(key_name(code))
+    }
+    out
+}
+
+/// The menu form: `⌃⌥⇧⌘` then the key's glyph.
+pub fn Combo.symbols(c: Combo) -> str {
+    let out = ""
+    for i in 0..5 {
+        if c.mods.bits & mod_name(i).bit != 0 { out.push(mod_name(i).symbol) }
+    }
+    if c.key is .Some(code) { out.push(key_symbol(code)) }
+    out
+}

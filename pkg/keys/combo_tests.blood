@@ -1,0 +1,47 @@
+namespace keys
+
+priv fn round_trip(text: str) -> str {
+    match Combo.parse(text) {
+        .Some(c) => c.format(),
+        .None => "invalid",
+    }
+}
+
+test "shortcut strings round-trip" {
+    for text in ["alt+tab", "cmd+`", "shift", "ctrl+alt+right", "escape", "alt", "ctrl+alt+shift+cmd+fn+f12", "-", "=", "\\", "'"] {
+        assert round_trip(text) == text.clone()
+    }
+}
+
+test "aliases and order normalise" {
+    assert round_trip("cmd+grave") == "cmd+`"
+    assert round_trip("command+shift+esc") == "shift+cmd+escape"
+    assert round_trip("option+enter") == "alt+return"
+}
+
+test "empty, unknown and two-key strings are not combos" {
+    assert Combo.parse("").is_none()
+    assert Combo.parse("alt+nope").is_none()
+    assert Combo.parse("a+b").is_none()
+    assert Combo.parse("alt++tab").is_none()
+}
+
+test "symbol form" {
+    assert (Combo.parse("alt+tab") ?? Combo {}).symbols() == "⌥⇥"
+    assert (Combo.parse("cmd+shift+ctrl+left") ?? Combo {}).symbols() == "⌃⇧⌘←"
+    assert (Combo.parse("w") ?? Combo {}).symbols() == "W"
+}
+
+test "every table entry has a unique code and name that parse back" {
+    let codes: Set<u16> = []
+    for i in 0..KEY_COUNT {
+        let k = KeyInfo.at(i)
+        assert codes.insert(k.code)
+        assert key_code(k.name) == .Some(k.code)
+    }
+    assert codes.len() == KEY_COUNT
+}
+
+test "event flags keep only the five modifiers" {
+    assert Mods.from_event_flags(0x10000 | 0x200000 | 0x80000 | 0x100) == Mods.of(ALT)
+}

@@ -1,0 +1,190 @@
+/// Every macOS virtual key code (`kVK_*`, US ANSI names; JIS and ISO extras included). Codes name
+/// physical keys, so a letter here is the key at its US position whatever the layout.
+namespace keys
+
+pub const KEY_H: u16 = 0x04
+pub const KEY_V: u16 = 0x09
+pub const KEY_RETURN: u16 = 0x24
+pub const KEY_L: u16 = 0x25
+pub const KEY_J: u16 = 0x26
+pub const KEY_K: u16 = 0x28
+pub const KEY_TAB: u16 = 0x30
+pub const KEY_SPACE: u16 = 0x31
+pub const KEY_GRAVE: u16 = 0x32
+pub const KEY_DELETE: u16 = 0x33
+pub const KEY_ESCAPE: u16 = 0x35
+pub const KEY_LEFT: u16 = 0x7B
+pub const KEY_RIGHT: u16 = 0x7C
+pub const KEY_DOWN: u16 = 0x7D
+pub const KEY_UP: u16 = 0x7E
+
+/// A key code with the name shortcut strings use and the glyph menus show.
+pub struct KeyInfo { pub code: u16, pub name: str, pub symbol: str }
+
+pub const KEY_COUNT: u64 = 120
+
+/// The table, by ascending code; `i < KEY_COUNT`.
+pub fn KeyInfo.at(i: u64) -> KeyInfo {
+    match i {
+        0 => KeyInfo { code: 0x00, name: "a", symbol: "A" },
+        1 => KeyInfo { code: 0x01, name: "s", symbol: "S" },
+        2 => KeyInfo { code: 0x02, name: "d", symbol: "D" },
+        3 => KeyInfo { code: 0x03, name: "f", symbol: "F" },
+        4 => KeyInfo { code: 0x04, name: "h", symbol: "H" },
+        5 => KeyInfo { code: 0x05, name: "g", symbol: "G" },
+        6 => KeyInfo { code: 0x06, name: "z", symbol: "Z" },
+        7 => KeyInfo { code: 0x07, name: "x", symbol: "X" },
+        8 => KeyInfo { code: 0x08, name: "c", symbol: "C" },
+        9 => KeyInfo { code: 0x09, name: "v", symbol: "V" },
+        10 => KeyInfo { code: 0x0A, name: "section", symbol: "§" },
+        11 => KeyInfo { code: 0x0B, name: "b", symbol: "B" },
+        12 => KeyInfo { code: 0x0C, name: "q", symbol: "Q" },
+        13 => KeyInfo { code: 0x0D, name: "w", symbol: "W" },
+        14 => KeyInfo { code: 0x0E, name: "e", symbol: "E" },
+        15 => KeyInfo { code: 0x0F, name: "r", symbol: "R" },
+        16 => KeyInfo { code: 0x10, name: "y", symbol: "Y" },
+        17 => KeyInfo { code: 0x11, name: "t", symbol: "T" },
+        18 => KeyInfo { code: 0x12, name: "1", symbol: "1" },
+        19 => KeyInfo { code: 0x13, name: "2", symbol: "2" },
+        20 => KeyInfo { code: 0x14, name: "3", symbol: "3" },
+        21 => KeyInfo { code: 0x15, name: "4", symbol: "4" },
+        22 => KeyInfo { code: 0x16, name: "6", symbol: "6" },
+        23 => KeyInfo { code: 0x17, name: "5", symbol: "5" },
+        24 => KeyInfo { code: 0x18, name: "=", symbol: "=" },
+        25 => KeyInfo { code: 0x19, name: "9", symbol: "9" },
+        26 => KeyInfo { code: 0x1A, name: "7", symbol: "7" },
+        27 => KeyInfo { code: 0x1B, name: "-", symbol: "-" },
+        28 => KeyInfo { code: 0x1C, name: "8", symbol: "8" },
+        29 => KeyInfo { code: 0x1D, name: "0", symbol: "0" },
+        30 => KeyInfo { code: 0x1E, name: "]", symbol: "]" },
+        31 => KeyInfo { code: 0x1F, name: "o", symbol: "O" },
+        32 => KeyInfo { code: 0x20, name: "u", symbol: "U" },
+        33 => KeyInfo { code: 0x21, name: "[", symbol: "[" },
+        34 => KeyInfo { code: 0x22, name: "i", symbol: "I" },
+        35 => KeyInfo { code: 0x23, name: "p", symbol: "P" },
+        36 => KeyInfo { code: 0x24, name: "return", symbol: "↩" },
+        37 => KeyInfo { code: 0x25, name: "l", symbol: "L" },
+        38 => KeyInfo { code: 0x26, name: "j", symbol: "J" },
+        39 => KeyInfo { code: 0x27, name: "'", symbol: "'" },
+        40 => KeyInfo { code: 0x28, name: "k", symbol: "K" },
+        41 => KeyInfo { code: 0x29, name: ";", symbol: ";" },
+        42 => KeyInfo { code: 0x2A, name: "\\", symbol: "\\" },
+        43 => KeyInfo { code: 0x2B, name: ",", symbol: "," },
+        44 => KeyInfo { code: 0x2C, name: "/", symbol: "/" },
+        45 => KeyInfo { code: 0x2D, name: "n", symbol: "N" },
+        46 => KeyInfo { code: 0x2E, name: "m", symbol: "M" },
+        47 => KeyInfo { code: 0x2F, name: ".", symbol: "." },
+        48 => KeyInfo { code: 0x30, name: "tab", symbol: "⇥" },
+        49 => KeyInfo { code: 0x31, name: "space", symbol: "␣" },
+        50 => KeyInfo { code: 0x32, name: "`", symbol: "`" },
+        51 => KeyInfo { code: 0x33, name: "delete", symbol: "⌫" },
+        52 => KeyInfo { code: 0x35, name: "escape", symbol: "⎋" },
+        53 => KeyInfo { code: 0x36, name: "rightcmd", symbol: "right⌘" },
+        54 => KeyInfo { code: 0x37, name: "leftcmd", symbol: "⌘" },
+        55 => KeyInfo { code: 0x38, name: "leftshift", symbol: "⇧" },
+        56 => KeyInfo { code: 0x39, name: "capslock", symbol: "⇪" },
+        57 => KeyInfo { code: 0x3A, name: "leftalt", symbol: "⌥" },
+        58 => KeyInfo { code: 0x3B, name: "leftctrl", symbol: "⌃" },
+        59 => KeyInfo { code: 0x3C, name: "rightshift", symbol: "right⇧" },
+        60 => KeyInfo { code: 0x3D, name: "rightalt", symbol: "right⌥" },
+        61 => KeyInfo { code: 0x3E, name: "rightctrl", symbol: "right⌃" },
+        62 => KeyInfo { code: 0x3F, name: "function", symbol: "fn" },
+        63 => KeyInfo { code: 0x40, name: "f17", symbol: "F17" },
+        64 => KeyInfo { code: 0x41, name: "keypad.", symbol: "." },
+        65 => KeyInfo { code: 0x43, name: "keypad*", symbol: "*" },
+        66 => KeyInfo { code: 0x45, name: "keypadplus", symbol: "+" },
+        67 => KeyInfo { code: 0x47, name: "keypadclear", symbol: "⌧" },
+        68 => KeyInfo { code: 0x48, name: "volumeup", symbol: "volume up" },
+        69 => KeyInfo { code: 0x49, name: "volumedown", symbol: "volume down" },
+        70 => KeyInfo { code: 0x4A, name: "mute", symbol: "mute" },
+        71 => KeyInfo { code: 0x4B, name: "keypad/", symbol: "/" },
+        72 => KeyInfo { code: 0x4C, name: "keypadenter", symbol: "⌅" },
+        73 => KeyInfo { code: 0x4E, name: "keypad-", symbol: "-" },
+        74 => KeyInfo { code: 0x4F, name: "f18", symbol: "F18" },
+        75 => KeyInfo { code: 0x50, name: "f19", symbol: "F19" },
+        76 => KeyInfo { code: 0x51, name: "keypad=", symbol: "=" },
+        77 => KeyInfo { code: 0x52, name: "keypad0", symbol: "0" },
+        78 => KeyInfo { code: 0x53, name: "keypad1", symbol: "1" },
+        79 => KeyInfo { code: 0x54, name: "keypad2", symbol: "2" },
+        80 => KeyInfo { code: 0x55, name: "keypad3", symbol: "3" },
+        81 => KeyInfo { code: 0x56, name: "keypad4", symbol: "4" },
+        82 => KeyInfo { code: 0x57, name: "keypad5", symbol: "5" },
+        83 => KeyInfo { code: 0x58, name: "keypad6", symbol: "6" },
+        84 => KeyInfo { code: 0x59, name: "keypad7", symbol: "7" },
+        85 => KeyInfo { code: 0x5A, name: "f20", symbol: "F20" },
+        86 => KeyInfo { code: 0x5B, name: "keypad8", symbol: "8" },
+        87 => KeyInfo { code: 0x5C, name: "keypad9", symbol: "9" },
+        88 => KeyInfo { code: 0x5D, name: "yen", symbol: "¥" },
+        89 => KeyInfo { code: 0x5E, name: "underscore", symbol: "_" },
+        90 => KeyInfo { code: 0x5F, name: "keypad,", symbol: "," },
+        91 => KeyInfo { code: 0x60, name: "f5", symbol: "F5" },
+        92 => KeyInfo { code: 0x61, name: "f6", symbol: "F6" },
+        93 => KeyInfo { code: 0x62, name: "f7", symbol: "F7" },
+        94 => KeyInfo { code: 0x63, name: "f3", symbol: "F3" },
+        95 => KeyInfo { code: 0x64, name: "f8", symbol: "F8" },
+        96 => KeyInfo { code: 0x65, name: "f9", symbol: "F9" },
+        97 => KeyInfo { code: 0x66, name: "eisu", symbol: "英数" },
+        98 => KeyInfo { code: 0x67, name: "f11", symbol: "F11" },
+        99 => KeyInfo { code: 0x68, name: "kana", symbol: "かな" },
+        100 => KeyInfo { code: 0x69, name: "f13", symbol: "F13" },
+        101 => KeyInfo { code: 0x6A, name: "f16", symbol: "F16" },
+        102 => KeyInfo { code: 0x6B, name: "f14", symbol: "F14" },
+        103 => KeyInfo { code: 0x6D, name: "f10", symbol: "F10" },
+        104 => KeyInfo { code: 0x6E, name: "contextmenu", symbol: "▤" },
+        105 => KeyInfo { code: 0x6F, name: "f12", symbol: "F12" },
+        106 => KeyInfo { code: 0x71, name: "f15", symbol: "F15" },
+        107 => KeyInfo { code: 0x72, name: "help", symbol: "?⃝" },
+        108 => KeyInfo { code: 0x73, name: "home", symbol: "↖" },
+        109 => KeyInfo { code: 0x74, name: "pageup", symbol: "⇞" },
+        110 => KeyInfo { code: 0x75, name: "forwarddelete", symbol: "⌦" },
+        111 => KeyInfo { code: 0x76, name: "f4", symbol: "F4" },
+        112 => KeyInfo { code: 0x77, name: "end", symbol: "↘" },
+        113 => KeyInfo { code: 0x78, name: "f2", symbol: "F2" },
+        114 => KeyInfo { code: 0x79, name: "pagedown", symbol: "⇟" },
+        115 => KeyInfo { code: 0x7A, name: "f1", symbol: "F1" },
+        116 => KeyInfo { code: 0x7B, name: "left", symbol: "←" },
+        117 => KeyInfo { code: 0x7C, name: "right", symbol: "→" },
+        118 => KeyInfo { code: 0x7D, name: "down", symbol: "↓" },
+        _ => KeyInfo { code: 0x7E, name: "up", symbol: "↑" },
+    }
+}
+
+/// Also accepts `esc`, `enter`, `backspace`, `grave`, `backtick`, `plus` and `minus`.
+pub fn key_code(name: str) -> Option<u16> {
+    let canonical = match name {
+        "esc" => "escape",
+        "enter" => "return",
+        "backspace" => "delete",
+        "grave" | "backtick" => "`",
+        "plus" => "=",
+        "minus" => "-",
+        _ => name,
+    }
+    for i in 0..KEY_COUNT {
+        let k = KeyInfo.at(i)
+        if k.name == canonical { return .Some(k.code) }
+    }
+    .None
+}
+
+priv fn key_row(code: u16) -> Option<KeyInfo> {
+    for i in 0..KEY_COUNT {
+        let k = KeyInfo.at(i)
+        if k.code == code { return .Some(k) }
+    }
+    .None
+}
+
+pub fn key_name(code: u16) -> str {
+    match key_row(code) {
+        .Some(k) => k.name.clone(),
+        .None => "key$code",
+    }
+}
+
+pub fn key_symbol(code: u16) -> str {
+    match key_row(code) {
+        .Some(k) => k.symbol.clone(),
+        .None => "key$code",
+    }
+}
