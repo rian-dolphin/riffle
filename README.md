@@ -4,7 +4,8 @@ A window switcher for macOS, written in [Blood](https://github.com/anomalyco/blo
 [AltTab](https://github.com/lwouis/alt-tab-macos), not a line-by-line port.
 
 Hold a key, tap another, and pick any window from a panel of live thumbnails. It works, but it is young: nobody
-has used it every day yet. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) says how it is built.
+has used it every day yet. [docs/parity.md](docs/parity.md) compares it with AltTab feature by feature, and
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) says how it is built.
 
 ## What it does
 
