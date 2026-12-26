@@ -205,15 +205,22 @@ priv fn listen(move l: Listener) -> bool needs { mac.Sys } {
             let held = Shared.with_mutex(board) { mut b => swallowed_keys(b) }
             for code in held { if !mac.key_held(code) { up.push(code) } }
         }
-        let (verdict, queued) = Shared.with_mutex(board) { mut b =>
+        let now = mac.now()
+        let (verdict, queued, give_back) = Shared.with_mutex(board) { mut b =>
+            let stuck = notice_stuck(mut b, now)
+            let quiet = b.orders.is_empty()
             for code in up { b.machine.lost_key_up(code) }
             let v = if i is .Interrupted {
                 b.pressed = 0
-                on_input(mut b, .Flags { code: 0, flags, at: mac.now() })
+                on_input(mut b, .Flags { code: 0, flags, at: now })
             } else { on_input(mut b, i) }
-            (v, !b.orders.is_empty())
+            // An event can carry any time.
+            if quiet { b.waiting_since = now }
+            (v, !b.orders.is_empty(), stuck && b.took_command_tab)
         }
         if queued { bell.ring() }
+        // `take_command_tab` has it off again once the main thread is back.
+        if give_back { mac.set_system_command_tab(true) }
         verdict
     }
     Shared.release_mutex(move board)
@@ -270,7 +277,11 @@ priv fn wants_command_tab(b: keys.Bindings) -> bool {
 /// Has the system's Command-Tab off exactly while ours works: password fields hide the keys from us.
 priv fn Daemon.take_command_tab(mut d: Daemon) needs { mac.Sys, std.sys.Process, std.sys.Stdio } {
     let wanted = d.tap is .Some(_) && wants_command_tab(d.bindings) && !mac.secure_input()
-    if wanted == (d.command_tab is .Some(_)) { return }
+    if wanted == (d.command_tab is .Some(_)) {
+        // The tap switched it on while this thread was stuck.
+        if wanted && mac.system_command_tab() { mac.set_system_command_tab(false) }
+        return
+    }
     if wanted {
         let taken = mac.CommandTab.take() catch {
             std.sys.IoError { kind, .. } => return std.sys.Stdio.eprintln("alttab: can't take Command-Tab: $kind")
@@ -279,6 +290,8 @@ priv fn Daemon.take_command_tab(mut d: Daemon) needs { mac.Sys, std.sys.Process,
     } else if move std.mem.replace(mut d.command_tab, .None) is .Some(c) {
         mac.CommandTab.give_back(move c)
     }
+    let taken = d.command_tab is .Some(_)
+    Shared.with_mutex(d.board) { mut b => b.took_command_tab = taken }
 }
 
 priv fn Daemon.show_permissions(mut d: Daemon) needs { World } {

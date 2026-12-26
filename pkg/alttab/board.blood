@@ -31,15 +31,38 @@ priv struct Board {
     /// Mouse buttons whose press was swallowed and which are still down.
     pressed: u64 = 0
     orders: Vec<Order> = []
+    /// When the oldest of `orders` was queued.
+    waiting_since: u64 = 0
+    /// The main thread is stuck, so nothing is ours: see `notice_stuck`.
+    stuck: bool = false
+    /// The system's Command-Tab is off, and has to come back if the main thread is stuck.
+    took_command_tab: bool = false
+}
+
+/// Orders are normally taken within milliseconds; the longest stall seen, text input starting, took 0.5 s.
+priv const STUCK_NS: u64 = 3_000_000_000
+
+/// Lets go of the keyboard when orders have waited so long that the main thread must hang, until it takes them.
+/// Call with every event, before `on_input`. Answers whether it just happened.
+priv fn notice_stuck(mut b: Board, now: u64) -> bool {
+    let was = b.stuck
+    b.stuck = !b.orders.is_empty() && now > b.waiting_since && now - b.waiting_since >= STUCK_NS
+    if !b.stuck || was { return false }
+    if b.machine.session() is .Some(_) {
+        b.orders.push(Order { what: .Key(.Cancel), at: now, serial: b.serial })
+        close_session(mut b, b.serial)
+    }
+    true
 }
 
 priv fn board_facts(b: Board, at: u64) -> keys.Facts {
-    keys.Facts { now_ms: at / MS, search: b.search, ignored: b.ignored, field: b.field, composing: b.composing }
+    keys.Facts { now_ms: at / MS, search: b.search, ignored: b.ignored || b.stuck, field: b.field, composing: b.composing }
 }
 
 /// Queues the commands and keeps `search` in step with them: the next key may come before the main thread
 /// has seen this one.
 priv fn obey(mut b: Board, r: keys.Reaction, at: u64) {
+    if b.orders.is_empty() { b.waiting_since = at }
     for c in [r.first, r.second] {
         let .Some(command) = c else { continue }
         match command {

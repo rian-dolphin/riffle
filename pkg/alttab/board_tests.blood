@@ -79,3 +79,19 @@ test "new settings drop an opening the main thread hasn't seen, whose shortcut m
     // The key is still down, and its release still ours.
     assert on_input(mut b, key(50, false, ALT_FLAG, '`')) is .Swallow
 }
+
+test "a stuck main thread loses the keyboard after three seconds, and finds the session cancelled" {
+    let b = open_board()
+    b.waiting_since = 1
+    assert !notice_stuck(mut b, STUCK_NS) && on_input(mut b, key(0, true, 0, 'a')) is .Swallow
+    assert notice_stuck(mut b, STUCK_NS + 1) && !notice_stuck(mut b, STUCK_NS + 2)
+    assert b.orders[b.orders.len() - 1].what == .Key(.Cancel) && b.orders[b.orders.len() - 1].serial == b.serial
+    let n = b.orders.len()
+    // The release of a key that was swallowed still is; everything new passes and queues nothing.
+    assert on_input(mut b, key(0, false, 0, 'a')) is .Swallow
+    for i in 0..100u16 { assert on_input(mut b, key(TAB, i % 2 == 0, ALT_FLAG, 9)) is .Pass }
+    assert on_input(mut b, .Button { down: true, x: 5.0, y: 5.0, at: 1 }) is .Pass
+    assert b.orders.len() == n
+    b.orders = []
+    assert !notice_stuck(mut b, STUCK_NS + 3) && on_input(mut b, key(TAB, true, ALT_FLAG, 9)) is .Swallow
+}
