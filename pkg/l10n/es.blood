@@ -145,6 +145,7 @@ priv fn spanish(k: Key) -> str {
         .TryAgain => "Volver a intentar"
         .SwitcherSearchPlaceholder => "Buscar"
         .SwitcherSearchHint => "Pulsa {keys}"
+        .NoWindow => "Sin ventana"
         .AppIsHidden => "App oculta"
         .AppHasNoWindow => "La app se está ejecutando pero no tiene ventanas abiertas"
         .WindowIsFullscreen => "Ventana en pantalla completa"

@@ -145,6 +145,7 @@ priv fn german(k: Key) -> str {
         .TryAgain => "Erneut versuchen"
         .SwitcherSearchPlaceholder => "Suche"
         .SwitcherSearchHint => "Drücken Sie {keys}"
+        .NoWindow => "Kein Fenster"
         .AppIsHidden => "App ausgeblendet"
         .AppHasNoWindow => "App läuft, hat aber kein geöffnetes Fenster"
         .WindowIsFullscreen => "Fenster im Vollbild"

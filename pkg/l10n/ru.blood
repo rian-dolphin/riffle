@@ -145,6 +145,7 @@ priv fn russian(k: Key) -> str {
         .TryAgain => "Повторить попытку"
         .SwitcherSearchPlaceholder => "Поиск"
         .SwitcherSearchHint => "Нажмите {keys}"
+        .NoWindow => "Без окна"
         .AppIsHidden => "Приложение скрыто"
         .AppHasNoWindow => "Приложение запущено, но не имеет открытых окон"
         .WindowIsFullscreen => "Окно в полноэкранном режиме"

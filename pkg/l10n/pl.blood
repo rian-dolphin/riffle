@@ -145,6 +145,7 @@ priv fn polish(k: Key) -> str {
         .TryAgain => "Spróbuj ponownie"
         .SwitcherSearchPlaceholder => "Wyszukiwanie"
         .SwitcherSearchHint => "Naciśnij {keys}"
+        .NoWindow => "Brak okna"
         .AppIsHidden => "Aplikacja ukryta"
         .AppHasNoWindow => "Aplikacja działa, ale nie ma otwartego okna"
         .WindowIsFullscreen => "Okno na pełnym ekranie"

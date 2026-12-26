@@ -145,6 +145,7 @@ priv fn indonesian(k: Key) -> str {
         .TryAgain => "Coba lagi"
         .SwitcherSearchPlaceholder => "Cari"
         .SwitcherSearchHint => "Tekan {keys}"
+        .NoWindow => "Tanpa Jendela"
         .AppIsHidden => "Aplikasi disembunyikan"
         .AppHasNoWindow => "Aplikasi berjalan tetapi tidak memiliki jendela terbuka"
         .WindowIsFullscreen => "Jendela dalam layar penuh"

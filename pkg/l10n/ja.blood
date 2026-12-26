@@ -145,6 +145,7 @@ priv fn japanese(k: Key) -> str {
         .TryAgain => "再試行"
         .SwitcherSearchPlaceholder => "検索"
         .SwitcherSearchHint => "{keys}を押す"
+        .NoWindow => "ウインドウなし"
         .AppIsHidden => "App は非表示"
         .AppHasNoWindow => "App は実行中ですが開いているウインドウはありません"
         .WindowIsFullscreen => "フルスクリーンのウインドウ"

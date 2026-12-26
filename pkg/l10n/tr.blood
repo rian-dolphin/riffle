@@ -145,6 +145,7 @@ priv fn turkish(k: Key) -> str {
         .TryAgain => "Yeniden dene"
         .SwitcherSearchPlaceholder => "Ara"
         .SwitcherSearchHint => "{keys} tuşuna basın"
+        .NoWindow => "Pencere Yok"
         .AppIsHidden => "Uygulama gizli"
         .AppHasNoWindow => "Uygulama çalışıyor ancak açık penceresi yok"
         .WindowIsFullscreen => "Pencere tam ekran"

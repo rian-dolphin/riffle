@@ -145,6 +145,7 @@ priv fn hebrew(k: Key) -> str {
         .TryAgain => "ניסיון נוסף"
         .SwitcherSearchPlaceholder => "חיפוש"
         .SwitcherSearchHint => "לחצו על {keys}"
+        .NoWindow => "אין חלון"
         .AppIsHidden => "יישום מוסתר"
         .AppHasNoWindow => "יישום פועל אך אין לו חלון פתוח"
         .WindowIsFullscreen => "חלון במסך מלא"

@@ -145,6 +145,7 @@ priv fn italian(k: Key) -> str {
         .TryAgain => "Riprova"
         .SwitcherSearchPlaceholder => "Cerca"
         .SwitcherSearchHint => "Premi {keys}"
+        .NoWindow => "Nessuna finestra"
         .AppIsHidden => "App nascosta"
         .AppHasNoWindow => "App in esecuzione ma senza finestre aperte"
         .WindowIsFullscreen => "Finestra a tutto schermo"

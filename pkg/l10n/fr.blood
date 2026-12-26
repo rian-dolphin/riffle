@@ -145,6 +145,7 @@ priv fn french(k: Key) -> str {
         .TryAgain => "Réessayer"
         .SwitcherSearchPlaceholder => "Recherche"
         .SwitcherSearchHint => "Appuyez sur {keys}"
+        .NoWindow => "Aucune fenêtre"
         .AppIsHidden => "App masquée"
         .AppHasNoWindow => "App en cours d'exécution sans fenêtre ouverte"
         .WindowIsFullscreen => "Fenêtre en plein écran"

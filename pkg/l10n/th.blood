@@ -145,6 +145,7 @@ priv fn thai(k: Key) -> str {
         .TryAgain => "ลองอีกครั้ง"
         .SwitcherSearchPlaceholder => "ค้นหา"
         .SwitcherSearchHint => "กด {keys}"
+        .NoWindow => "ไม่มีหน้าต่าง"
         .AppIsHidden => "แอปถูกซ่อน"
         .AppHasNoWindow => "แอปกำลังทำงานแต่ไม่มีหน้าต่างที่เปิดอยู่"
         .WindowIsFullscreen => "หน้าต่างเต็มหน้าจอ"

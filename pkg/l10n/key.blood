@@ -44,6 +44,7 @@ pub enum Key {
     ImportFromAltTab
     ImportFromAltTabHelp
     ImportAction
+    NothingToImport
     ImportConfirm
     ResetSettings
     ResetAction
@@ -244,11 +245,13 @@ pub enum Key {
     StartupFailed
     InputFailed
     TryAgain
+    PermissionsWhere
     // Switcher
     SwitcherSearchPlaceholder
     SwitcherSearchHint
     SwitcherNoWindows
     SwitcherNoMatches
+    NoWindow
     // Switcher accessibility labels
     SwitcherLabel
     AppIsHidden

@@ -44,6 +44,7 @@ priv fn english(k: Key) -> str {
         .ImportFromAltTab => "Import from AltTab"
         .ImportFromAltTabHelp => "Replaces these settings with the ones AltTab saved on this Mac."
         .ImportAction => "Import"
+        .NothingToImport => "AltTab has no saved settings on this Mac."
         .ImportConfirm => "Replace all current settings with AltTab’s?"
         .ResetSettings => "Reset all settings"
         .ResetAction => "Reset…"
@@ -244,11 +245,13 @@ priv fn english(k: Key) -> str {
         .StartupFailed => "AltTab couldn’t start."
         .InputFailed => "AltTab couldn’t access the keyboard or mouse. You can try again or quit AltTab."
         .TryAgain => "Try again"
+        .PermissionsWhere => "Turn these on in System Settings > Privacy & Security."
         // Switcher
         .SwitcherSearchPlaceholder => "Search"
         .SwitcherSearchHint => "Press {keys}"
         .SwitcherNoWindows => "No open windows"
         .SwitcherNoMatches => "No matches"
+        .NoWindow => "No Window"
         // Switcher accessibility labels
         .SwitcherLabel => "Window switcher"
         .AppIsHidden => "App is hidden"

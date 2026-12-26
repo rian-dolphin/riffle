@@ -145,6 +145,7 @@ priv fn arabic(k: Key) -> str {
         .TryAgain => "المحاولة مرة أخرى"
         .SwitcherSearchPlaceholder => "البحث"
         .SwitcherSearchHint => "اضغط على {keys}"
+        .NoWindow => "لا توجد نافذة"
         .AppIsHidden => "التطبيق مخفي"
         .AppHasNoWindow => "التطبيق قيد التشغيل ولكن ليس لديه نافذة مفتوحة"
         .WindowIsFullscreen => "النافذة بملء الشاشة"

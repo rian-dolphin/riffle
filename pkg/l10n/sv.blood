@@ -145,6 +145,7 @@ priv fn swedish(k: Key) -> str {
         .TryAgain => "Försök igen"
         .SwitcherSearchPlaceholder => "Sök"
         .SwitcherSearchHint => "Tryck på {keys}"
+        .NoWindow => "Inget fönster"
         .AppIsHidden => "App är dold"
         .AppHasNoWindow => "App körs men har inget öppet fönster"
         .WindowIsFullscreen => "Fönster i helskärm"

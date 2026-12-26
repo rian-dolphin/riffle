@@ -145,6 +145,7 @@ priv fn chinese_hong_kong(k: Key) -> str {
         .TryAgain => "重試"
         .SwitcherSearchPlaceholder => "搜尋"
         .SwitcherSearchHint => "按 {keys}"
+        .NoWindow => "沒有視窗"
         .AppIsHidden => "App 已隱藏"
         .AppHasNoWindow => "App 正在執行但沒有開啟視窗"
         .WindowIsFullscreen => "視窗全螢幕"

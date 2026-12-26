@@ -145,6 +145,7 @@ priv fn chinese_simplified(k: Key) -> str {
         .TryAgain => "重试"
         .SwitcherSearchPlaceholder => "搜索"
         .SwitcherSearchHint => "按 {keys}"
+        .NoWindow => "无窗口"
         .AppIsHidden => "应用已隐藏"
         .AppHasNoWindow => "应用正在运行但没有打开的窗口"
         .WindowIsFullscreen => "窗口已全屏"

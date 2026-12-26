@@ -145,6 +145,7 @@ priv fn portuguese_brazil(k: Key) -> str {
         .TryAgain => "Tentar novamente"
         .SwitcherSearchPlaceholder => "Buscar"
         .SwitcherSearchHint => "Pressione {keys}"
+        .NoWindow => "Sem janela"
         .AppIsHidden => "App oculto"
         .AppHasNoWindow => "App em execução, mas sem janelas abertas"
         .WindowIsFullscreen => "Janela em tela cheia"

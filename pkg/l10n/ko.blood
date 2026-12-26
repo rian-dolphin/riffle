@@ -145,6 +145,7 @@ priv fn korean(k: Key) -> str {
         .TryAgain => "다시 시도"
         .SwitcherSearchPlaceholder => "검색"
         .SwitcherSearchHint => "{keys} 누르기"
+        .NoWindow => "윈도우 없음"
         .AppIsHidden => "앱 숨김"
         .AppHasNoWindow => "앱이 실행 중이지만 열린 윈도우가 없음"
         .WindowIsFullscreen => "윈도우 전체 화면"

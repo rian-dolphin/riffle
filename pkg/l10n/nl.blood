@@ -145,6 +145,7 @@ priv fn dutch(k: Key) -> str {
         .TryAgain => "Opnieuw proberen"
         .SwitcherSearchPlaceholder => "Zoeken"
         .SwitcherSearchHint => "Druk op {keys}"
+        .NoWindow => "Geen venster"
         .AppIsHidden => "App is verborgen"
         .AppHasNoWindow => "App is actief maar heeft geen open venster"
         .WindowIsFullscreen => "Venster in volledig scherm"

@@ -145,6 +145,7 @@ priv fn vietnamese(k: Key) -> str {
         .TryAgain => "Thử lại"
         .SwitcherSearchPlaceholder => "Tìm kiếm"
         .SwitcherSearchHint => "Nhấn {keys}"
+        .NoWindow => "Không có cửa sổ"
         .AppIsHidden => "Ứng dụng đang ẩn"
         .AppHasNoWindow => "Ứng dụng đang chạy nhưng không có cửa sổ mở"
         .WindowIsFullscreen => "Cửa sổ ở chế độ toàn màn hình"
