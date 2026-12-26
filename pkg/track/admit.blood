@@ -1,0 +1,51 @@
+/// Which processes and surfaces are switch destinations.
+namespace track
+
+priv const MIN_WIDTH: f64 = 100.0
+priv const MIN_HEIGHT: f64 = 50.0
+
+/// XPC helpers own no window worth listing, until the user has been in one. Two apps are XPC processes:
+/// Passwords, and the Android emulator, which has no bundle id. `WindowManager` draws the wallpaper, the
+/// Stage Manager strip and the Mission Control overlays.
+priv fn admits_app(p: Proc) -> bool {
+    let f = p.facts
+    if f.pid <= 0 || f.bundle_id == "com.apple.WindowManager" { return false }
+    !f.xpc || p.visited || f.bundle_id == "com.apple.Passwords" || (f.bundle_id.is_empty() && is_emulator(f.executable))
+}
+
+priv fn is_emulator(path: str) -> bool {
+    let from: u64 = 0
+    for i in 0..path.len() {
+        if path.byte(i) == '/' { from = i + 1 }
+    }
+    path[from..].starts_with("qemu-system")
+}
+
+priv fn is_substantial(r: Surface) -> bool { r.frame.w >= MIN_WIDTH && r.frame.h >= MIN_HEIGHT }
+
+/// Whether to track the surface at all. An attached surface stands for its parent. Below level 0 is the
+/// desktop's layer, where an app that draws its own desktop can even call it its main window (#6125).
+/// Above it, menus and tooltips come and go by the dozen; only a big one could be a presentation.
+priv fn is_trackable(r: Surface) -> bool {
+    r.id.raw != 0 && r.parent.raw == 0 && r.level >= 0 && (r.level == 0 || r.fullscreen || is_substantial(r))
+}
+
+/// `is_key`: its app names it as the key window. That fills in for a silent accessibility tree, but doesn't
+/// overrule what the tree says: apps focus their own HUDs and floating panels too.
+priv fn is_destination(w: Win, is_key: bool) -> bool {
+    if !w.seen || !has_size(w) { return false }
+    let d = w.says
+    // Above level 0 a subrole is no evidence: ChatGPT's dictation strip is a titled `AXDialog`.
+    if w.row.level != 0 && !w.row.fullscreen && !d.main { return false }
+    if !w.described { return is_key }
+    match d.subrole {
+        .Floating | .SystemDialog => return false,
+        // Emacs gives its frames the role of a text field; the subrole decides.
+        .Standard => return true,
+        .Dialog => if !d.title.is_empty() || (d.main && d.role == .Window) { return true },
+        .Unread | .Other => {},
+    }
+    if is_key && d.role != .Other { return true }
+    // Steam, Wine and other toolkits publish a bare `AXWindow` with no usable subrole.
+    d.role == .Window && (d.main || (!d.title.is_empty() && is_substantial(w.row)))
+}

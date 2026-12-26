@@ -1,0 +1,238 @@
+/// The tracked facts and the rows derived from them.
+namespace track
+
+/// What the switcher does with a window. Recomputed by `settle` from the facts, never carried forward.
+@derive(Copy, Eq)
+priv enum Fate {
+    /// Not a switch destination: a panel, a HUD, or a surface nobody has described yet.
+    Unlisted
+    Shown
+    /// A background tab of `Win.host`.
+    Tab
+    /// Listed by the OS, but the user can't see or reach it.
+    Phantom
+}
+
+priv struct Win {
+    /// `row.pid` is `0` until the first row arrives for a window an event named first.
+    row: Surface
+    /// A row has arrived, so `row` is more than an id.
+    seen: bool = false
+    described: bool = false
+    /// Its `title` is kept on one line.
+    says: Description
+    titled_at: u64 = 0
+
+    /// When an event last changed `row`, `0` once a later reading has confirmed it.
+    changed: u64 = 0
+    /// When the query behind `row` was sent.
+    as_of: u64 = 0
+    /// Ordered out while a Space holding it is on screen, and nothing explains it.
+    absent: bool = false
+    /// Its accessibility element died.
+    ended: bool = false
+
+    /// The Space it last joined or left, for `succeed`. The time is `0` once used.
+    joined: u64 = 0
+    joined_at: u64 = 0
+    left: u64 = 0
+    left_at: u64 = 0
+    /// Tab windows seen taking each other's place, or read under one `AXTabGroup`. `0` for none.
+    group: u64 = 0
+    /// The `AXTabGroup` it was last read under.
+    token: u64 = 0
+    /// The window that took its place and may not be drawable yet.
+    heir: model.WindowId = model.WindowId { raw: 0 }
+
+    /// Larger was focused later, `0` never.
+    focus: u64 = 0
+    /// Front-to-back position in the last full reading: orders the windows never focused.
+    depth: u64 = std.u64.MAX
+    /// Reads spent on a missing description, and on alpha 0.
+    asked: u64 = 0
+    faded: u64 = 0
+
+    fate: Fate = .Unlisted
+    host: model.WindowId = model.WindowId { raw: 0 }
+}
+
+priv struct Proc {
+    facts: AppFacts
+    badge: str = ""
+    seen_at: u64 = 0
+    /// Its key window as the app last named it, and when.
+    key: model.WindowId = model.WindowId { raw: 0 }
+    key_at: u64 = 0
+    /// The user has been in it: what admits an XPC process.
+    visited: bool = false
+    /// The newest focus among windows it no longer has, for its windowless row.
+    focus: u64 = 0
+    asked_at: u64 = 0
+    failures: u64 = 0
+    focus_failures: u64 = 0
+    /// Missing background tabs at the last search, so a fruitless search isn't repeated.
+    searched: u64 = 0
+}
+
+/// The last move to the front. Taken back if the same app names another window before `until`.
+@derive(Copy)
+priv struct Visit { pid: i32 = 0, id: model.WindowId = model.WindowId { raw: 0 }, before: u64 = 0, until: u64 = 0 }
+
+@derive(Copy)
+priv struct Gone { id: model.WindowId, at: u64 }
+
+pub struct State {
+    /// This process: its panels are never destinations.
+    priv own: i32
+    priv procs: Vec<Proc> = []
+    priv wins: Vec<Win> = []
+    priv visible: Vec<u64> = []
+    priv front: i32 = 0
+    priv front_since: u64 = 0
+    /// The newest focus time, always even. `succeed` puts the tab that was replaced just behind it.
+    priv tick: u64 = 0
+    priv visit: Visit = Visit {}
+    /// Destroyed windows, so an answer sent before can't bring them back.
+    priv gone: Vec<Gone> = []
+    /// The last `Event.SpaceChanged`, `0` for none.
+    priv space_changed: u64 = 0
+    priv groups: u64 = 0
+}
+
+/// `own` is this process: its surfaces are ignored.
+pub fn State.new(own: i32) -> State { State { own } }
+
+priv fn proc_at(s: State, pid: i32) -> Option<u64> {
+    for i in 0..s.procs.len() {
+        if s.procs[i].facts.pid == pid { return .Some(i) }
+    }
+    .None
+}
+
+priv fn win_at(s: State, id: model.WindowId) -> Option<u64> {
+    for i in 0..s.wins.len() {
+        if s.wins[i].row.id == id { return .Some(i) }
+    }
+    .None
+}
+
+priv fn blank(id: model.WindowId, pid: i32) -> Win {
+    Win { row: Surface { id, pid, ordered_in: false }, says: Description { id, role: .Unread, subrole: .Unread, tabs: .Unread } }
+}
+
+priv fn is_hidden(s: State, pid: i32) -> bool {
+    if proc_at(s, pid) is .Some(p) { s.procs[p].facts.hidden } else { false }
+}
+
+/// Off screen because the user put it away. The WindowServer keeps the minimized bit until the restore
+/// animation ends, 0.6 s after the window is back, so an ordered-in window is never minimized.
+priv fn is_stowed(w: Win, hidden: bool) -> bool {
+    !w.row.ordered_in && (w.row.minimized || hidden)
+}
+
+/// The user can reach it by switching: on screen, or waiting on another Space.
+priv fn is_live(w: Win) -> bool {
+    w.row.ordered_in || (!w.row.spaces.is_empty() && !w.absent)
+}
+
+priv fn has_size(w: Win) -> bool { w.row.frame.w > 0.0 && w.row.frame.h > 0.0 }
+
+/// Every id a `Scope.All` reading must ask for by name.
+pub fn State.ids(s: State) -> Vec<model.WindowId> {
+    [w.row.id for w in s.wins]
+}
+
+/// The process in front, `0` before anyone said.
+pub fn State.front(s: State) -> i32 { s.front }
+
+/// The apps that can own a row, in the order they were first seen.
+pub fn State.apps(s: State) -> Vec<model.App> {
+    [
+        model.App {
+            pid: p.facts.pid,
+            bundle_id: p.facts.bundle_id.clone(),
+            name: p.facts.name.clone(),
+            hidden: p.facts.hidden,
+            kind: p.facts.kind,
+            badge: p.badge.clone(),
+        }
+        for p in s.procs if admits_app(p)
+    ]
+}
+
+@derive(Copy)
+priv struct Rank { focus: u64, depth: u64, raw: u32, at: u64, windowless: bool }
+
+/// Every switch destination, most recently focused first, with nothing filtered out: background tabs,
+/// phantoms and windowless apps are flagged for the caller to judge.
+pub fn State.windows(s: State) -> Vec<model.Window> {
+    let ranks: Vec<Rank> = Vec.with_capacity(s.wins.len() + s.procs.len())
+    for i in 0..s.wins.len() {
+        let w = s.wins[i]
+        if w.fate != .Unlisted {
+            ranks.push(Rank { focus: w.focus, depth: w.depth, raw: w.row.id.raw, at: i, windowless: false })
+        }
+    }
+    for i in 0..s.procs.len() {
+        let p = s.procs[i]
+        if p.facts.kind != .Regular || !admits_app(p) { continue }
+        let focus = p.focus
+        let bare = true
+        for w in s.wins {
+            if w.row.pid != p.facts.pid { continue }
+            if w.fate == .Shown || w.fate == .Tab { bare = false }
+            focus = std.num.max(focus, w.focus)
+        }
+        if bare { ranks.push(Rank { focus, depth: std.u64.MAX, raw: 0, at: i, windowless: true }) }
+    }
+    ranks.sort_by { a, b =>
+        if a.focus != b.focus { return b.focus.cmp(a.focus) }
+        if a.windowless != b.windowless { return a.windowless.cmp(b.windowless) }
+        if a.depth != b.depth { return a.depth.cmp(b.depth) }
+        if a.raw != b.raw { return b.raw.cmp(a.raw) }
+        a.at.cmp(b.at)
+    }
+    let out: Vec<model.Window> = Vec.with_capacity(ranks.len())
+    for rank in ranks {
+        out.push(if rank.windowless { windowless_row(s.procs[rank.at], out.len()) } else { window_row(s, s.wins[rank.at], out.len()) })
+    }
+    out
+}
+
+priv fn windowless_row(p: Proc, focus_order: u64) -> model.Window {
+    model.Window {
+        id: model.WindowId { raw: 0 },
+        pid: p.facts.pid,
+        title: p.facts.name.clone(),
+        windowless: true,
+        focus_order,
+    }
+}
+
+priv fn window_row(s: State, w: Win, focus_order: u64) -> model.Window {
+    // A background tab is where its window is.
+    let place: Option<u64> = if w.fate == .Tab { win_at(s, w.host) } else { .None }
+    let at = if place is .Some(h) { s.wins[h].row } else { w.row }
+    model.Window {
+        id: w.row.id,
+        pid: w.row.pid,
+        title: title_of(s, w),
+        frame: w.row.frame,
+        minimized: at.minimized,
+        fullscreen: at.fullscreen,
+        tabbed: w.fate == .Tab,
+        phantom: w.fate == .Phantom,
+        on_all_spaces: at.spaces.len() > 1,
+        spaces: at.spaces.clone(),
+        focus_order,
+        // The WindowServer hands ids out in order for the whole login session.
+        created_order: w.row.id.raw.to_u64(),
+    }
+}
+
+/// The app's title for it, else the WindowServer's, else the app's name.
+priv fn title_of(s: State, w: Win) -> str {
+    if !w.says.title.is_empty() { return w.says.title.clone() }
+    if !w.row.title.is_empty() { return single_line(w.row.title) }
+    if proc_at(s, w.row.pid) is .Some(p) { s.procs[p].facts.name.clone() } else { "" }
+}

@@ -1,0 +1,214 @@
+/// Native tabs. Every tab of a window is a window of its own, and only the selected one is on a Space.
+/// So whatever tab evidence says, a live window is always shown: evidence only decides whether a window
+/// off every Space is a background tab or a phantom, both hidden by default. Minimized windows and
+/// windows of hidden apps are the exception. There the whole group is off, and only a selected tab's tab
+/// bar can hide the others.
+namespace track
+
+/// Recompute `fate` and `host` for every window of `pid`.
+priv fn settle(mut s: State, pid: i32) {
+    let app = proc_at(s, pid)
+    let admitted = if app is .Some(p) { admits_app(s.procs[p]) } else { false }
+    let hidden = if app is .Some(p) { s.procs[p].facts.hidden } else { false }
+    let key = if app is .Some(p) { s.procs[p].key } else { model.WindowId { raw: 0 } }
+    let mine: Vec<u64> = []
+    for i in 0..s.wins.len() {
+        if s.wins[i].row.pid != pid { continue }
+        s.wins[i].host = model.WindowId { raw: 0 }
+        s.wins[i].fate = .Unlisted
+        let id = s.wins[i].row.id
+        if !admitted || !is_destination(s.wins[i], id == key && toolbar_owner(s, i) is .None) { continue }
+        s.wins[i].fate = .Shown
+        mine.push(i)
+        // A bar read while it was selected says nothing once it isn't.
+        if !is_live(s.wins[i]) && !is_stowed(s.wins[i], hidden) { s.wins[i].says.tabs = .Unread }
+    }
+    // The order windows were found in must not decide which one claims a tab.
+    mine.sort_by { a, b => s.wins[a].row.id.raw.cmp(s.wins[b].row.id.raw) }
+    part(mut s, mine)
+    for i in mine {
+        if is_live(s.wins[i]) || is_stowed(s.wins[i], hidden) { continue }
+        if host_by_group(s, mine, i) is .Some(h) {
+            s.wins[i].host = s.wins[h].row.id
+            s.wins[i].fate = .Tab
+        }
+    }
+    for h in mine { claim(mut s, mine, h, hidden) }
+    for i in mine {
+        let w = s.wins[i]
+        if w.ended && !w.row.ordered_in && !hidden {
+            s.wins[i].fate = .Phantom
+        } else if w.row.alpha == 0.0 && w.fate == .Shown {
+            s.wins[i].fate = .Phantom
+        } else if w.fate == .Shown && w.changed == 0 && !is_live(w) && !is_stowed(w, hidden) && !is_held(s, w) {
+            // `changed`: it left its Space a moment ago, perhaps to minimize or to move to another one.
+            s.wins[i].fate = .Phantom
+        }
+    }
+}
+
+/// Two live windows are two windows. The later arrival is the tab that was dragged out.
+priv fn part(mut s: State, mine: Vec<u64>) {
+    for i in mine {
+        for j in mine {
+            let a = s.wins[i]
+            let b = s.wins[j]
+            if i == j || a.group == 0 || a.group != b.group || !is_live(a) || !is_live(b) { continue }
+            let late = if (a.joined_at, a.row.id.raw) > (b.joined_at, b.row.id.raw) { i } else { j }
+            s.wins[late].group = 0
+            s.wins[late].token = 0
+        }
+    }
+}
+
+priv fn host_by_group(s: State, mine: Vec<u64>, i: u64) -> Option<u64> {
+    let group = s.wins[i].group
+    if group == 0 { return .None }
+    for h in mine {
+        if s.wins[h].group == group && is_live(s.wins[h]) { return .Some(h) }
+    }
+    .None
+}
+
+/// Give window `h` the background tabs its tab bar accounts for.
+///
+/// A background tab keeps the frame it had when it was last selected, so an equal frame names its window.
+/// Merge All Windows is the exception: the absorbed windows keep their own cascaded frames, and there only
+/// an exact count will do. When more windows fit than the bar has tabs, titles decide, and if they can't,
+/// nothing is claimed: hiding a real window is worse than showing a tab.
+priv fn claim(mut s: State, mine: Vec<u64>, h: u64, hidden: bool) {
+    let host = s.wins[h]
+    if host.fate != .Shown { return }
+    let stowed = is_stowed(host, hidden)
+    if !stowed && !is_live(host) { return }
+    let room = tab_count(host)
+    if room < 2 { return }
+    room -= 1
+    for w in s.wins {
+        if w.host == host.row.id { room = room.saturating_sub(1) }
+    }
+    if room == 0 { return }
+    let same_frame: Vec<u64> = []
+    let same_size: Vec<u64> = []
+    let rival = false
+    for i in mine {
+        let w = s.wins[i]
+        if i == h || w.fate != .Shown || !fits(w.row.frame, host.row.frame) { continue }
+        if tab_count(w) >= 2 {
+            rival = true
+            continue
+        }
+        if is_live(w) || is_stowed(w, hidden) != stowed || (!stowed && is_held(s, w)) { continue }
+        if w.row.minimized != host.row.minimized { continue }
+        same_size.push(i)
+        if same_origin(w.row.frame, host.row.frame) { same_frame.push(i) }
+    }
+    if same_frame.len() > room { same_frame = named(s, same_frame, h) }
+    let tabs = if !same_frame.is_empty() && same_frame.len() <= room {
+        move same_frame
+    } else if !rival && same_size.len() == room {
+        move same_size
+    } else {
+        return
+    }
+    if s.wins[h].group == 0 { s.wins[h].group = new_group(mut s) }
+    for i in tabs {
+        s.wins[i].fate = .Tab
+        s.wins[i].host = s.wins[h].row.id
+        s.wins[i].group = s.wins[h].group
+    }
+}
+
+/// Those of `among` whose title is on `h`'s tab bar.
+priv fn named(s: State, among: Vec<u64>, h: u64) -> Vec<u64> {
+    let .Bar { titles, .. } = s.wins[h].says.tabs else { return [] }
+    [i for i in among if titles.contains(s.wins[i].says.title)]
+}
+
+priv fn tab_count(w: Win) -> u64 {
+    match w.says.tabs {
+        .Bar { titles, .. } => titles.len(),
+        .Unread | .NoBar => 0,
+    }
+}
+
+priv fn fits(a: model.Rect, b: model.Rect) -> bool { near(a.w, b.w) && near(a.h, b.h) }
+
+/// Exact, to the point: macOS cascades new windows 29 points apart, so any tolerance finds a neighbour.
+priv fn same_origin(a: model.Rect, b: model.Rect) -> bool { near(a.x, b.x) && near(a.y, b.y) }
+
+priv fn near(a: f64, b: f64) -> bool { a - b < 0.5 && b - a < 0.5 }
+
+priv fn new_group(mut s: State) -> u64 {
+    s.groups += 1
+    s.groups
+}
+
+/// It left its Space for a tab that can't be drawn yet. A new tab is 0x0 for about 640 ms, and its window
+/// would have no row until then.
+priv fn is_held(s: State, w: Win) -> bool {
+    if w.heir.raw == 0 || is_live(w) { return false }
+    let .Some(h) = win_at(s, w.heir) else { return false }
+    !s.wins[h].described || !has_size(s.wins[h])
+}
+
+/// A fullscreen window's toolbar is a separate surface that accessibility doesn't list, and a click on it
+/// makes it the key window. Returns the window it belongs to.
+priv fn toolbar_owner(s: State, i: u64) -> Option<u64> {
+    let bar = s.wins[i]
+    if bar.described || !bar.row.ordered_in { return .None }
+    for h in 0..s.wins.len() {
+        let w = s.wins[h]
+        if h == i || w.row.pid != bar.row.pid || !w.described || !w.row.fullscreen || !w.row.ordered_in { continue }
+        let same = fits(w.row.frame, bar.row.frame) && same_origin(w.row.frame, bar.row.frame)
+        if !same && w.row.frame.overlap(bar.row.frame) > 0.0 { return .Some(h) }
+    }
+    .None
+}
+
+/// Two windows of one app trading places on a Space is a tab switch, and tells us which tab replaced
+/// which. The two notifications arrive in either order.
+priv const HANDOVER_MS: u64 = 500
+
+/// Pair window `i`, which just joined or left a Space, with the window that made the opposite move.
+priv fn hand_over(mut s: State, i: u64, now: u64) {
+    let w = s.wins[i]
+    // The whole Space is moving: every window joins and leaves at once.
+    if w.row.pid == 0 || in_transition(s, now) { return }
+    for j in 0..s.wins.len() {
+        let o = s.wins[j]
+        if j == i || o.row.pid != w.row.pid { continue }
+        if traded(w, o, now) { return succeed(mut s, i, j) }
+        if traded(o, w, now) { return succeed(mut s, j, i) }
+    }
+}
+
+priv fn traded(old: Win, next: Win, now: u64) -> bool {
+    old.left_at != 0 && next.joined_at != 0 && old.left == next.joined
+        && now <= old.left_at + HANDOVER_MS && now <= next.joined_at + HANDOVER_MS
+        && old.row.spaces.is_empty() && !next.row.spaces.is_empty()
+}
+
+priv fn succeed(mut s: State, old: u64, next: u64) {
+    let group = s.wins[old].group
+    if group == 0 { group = s.wins[next].group }
+    if group == 0 { group = new_group(mut s) }
+    s.wins[old].group = group
+    s.wins[next].group = group
+    let focus = s.wins[old].focus
+    if focus >= s.wins[next].focus {
+        s.wins[next].focus = focus
+        s.wins[next].depth = s.wins[old].depth
+        s.wins[old].focus = focus.saturating_sub(1)
+    }
+    s.wins[old].heir = s.wins[next].row.id
+    s.wins[old].left_at = 0
+    s.wins[next].joined_at = 0
+}
+
+priv fn in_transition(s: State, now: u64) -> bool {
+    s.space_changed != 0 && now < s.space_changed + TRANSITION_MS
+}
+
+/// How long after a Space change the order-in notices of its windows can still be on their way.
+priv const TRANSITION_MS: u64 = 500

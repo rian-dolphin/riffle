@@ -1,0 +1,358 @@
+/// A pretend Mac for the tests: real windows with real tabs, the events macOS sends when the user does
+/// something, and truthful answers to the reducer's queries. The switcher's rows can then be compared
+/// with what is actually on the desk.
+namespace track
+
+priv const SAFARI: i32 = 10
+priv const FINDER: i32 = 20
+priv const TERMINAL: i32 = 30
+
+priv fn wid(raw: u32) -> model.WindowId { model.WindowId { raw } }
+
+pub struct Tab { id: u32, title: str, frame: model.Rect, drawn: bool = true }
+
+pub struct Real {
+    pid: i32
+    tabs: Vec<Tab>
+    active: u64 = 0
+    space: u64 = 1
+    minimized: bool = false
+    fullscreen: bool = false
+    /// Ordered out by its app while it still holds its Space.
+    withdrawn: bool = false
+    level: i32 = 0
+    subrole: Subrole = .Standard
+}
+
+pub struct Due { effect: Effect, at: u64 }
+
+pub struct Desk {
+    s: State
+    now: u64 = 10_000
+    due: Vec<Due> = []
+    apps: Vec<AppFacts> = []
+    /// Front to back.
+    wins: Vec<Real> = []
+    space: u64 = 1
+    front: i32 = 0
+    next_id: u32 = 100
+    /// Process whose accessibility tree doesn't answer.
+    hung: i32 = 0
+}
+
+pub fn Desk.new() -> Desk {
+    let d = Desk { s: State.new(1) }
+    d.apps.push(AppFacts { pid: SAFARI, name: "Safari", bundle_id: "com.apple.Safari" })
+    d.apps.push(AppFacts { pid: FINDER, name: "Finder", bundle_id: "com.apple.finder" })
+    d.apps.push(AppFacts { pid: TERMINAL, name: "Terminal", bundle_id: "com.apple.Terminal" })
+    d
+}
+
+/// Start tracking whatever is on the desk.
+pub fn Desk.boot(mut d: Desk) {
+    d.tell(.Refresh)
+    d.rest(3000)
+}
+
+/// Put a window on the desk without telling anyone. Returns its id.
+pub fn Desk.place(mut d: Desk, pid: i32, title: str, x: f64) -> u32 {
+    let id = d.next_id
+    d.next_id += 1
+    let frame = model.Rect { x, y: 50.0, w: 800.0, h: 600.0 }
+    let _ = try d.wins.insert(0, Real { pid, tabs: [Tab { id, title: title.clone(), frame }], space: d.space })
+    id
+}
+
+/// Add a background tab to the window with tab `id`, without telling anyone.
+pub fn Desk.place_tab(mut d: Desk, id: u32, title: str) -> u32 {
+    let w = d.real(id)
+    let tab = d.next_id
+    d.next_id += 1
+    let frame = d.wins[w].tabs[d.wins[w].active].frame
+    d.wins[w].tabs.push(Tab { id: tab, title: title.clone(), frame })
+    tab
+}
+
+pub fn Desk.real(d: Desk, id: u32) -> u64 {
+    for i in 0..d.wins.len() {
+        for t in d.wins[i].tabs {
+            if t.id == id { return i }
+        }
+    }
+    d.wins.len()
+}
+
+pub fn Desk.key(d: Desk, pid: i32) -> u32 {
+    for w in d.wins {
+        if w.pid == pid && !w.minimized && !w.withdrawn { return w.tabs[w.active].id }
+    }
+    0
+}
+
+pub fn Desk.tell(mut d: Desk, move e: Event) {
+    d.now += 1
+    let fx = reduce(mut d.s, move e, d.now)
+    for effect in move fx {
+        let after = match effect {
+            .Snapshot { after } => after,
+            .ReadSurfaces { after, .. } => after,
+            .ReadProcess { .. } => 0,
+            .ReadApp { after, .. } => after,
+            .ReadFocus { after, .. } => after,
+        }
+        d.due.retain { x => !x.effect.same_slot(effect) }
+        d.due.push(Due { effect: move effect, at: d.now + after })
+    }
+}
+
+/// Let `ms` pass, answering queries as they come due.
+pub fn Desk.rest(mut d: Desk, ms: u64) {
+    let end = d.now + ms
+    while true {
+        let best: Option<u64> = .None
+        for i in 0..d.due.len() {
+            if d.due[i].at > end { continue }
+            if best is .Some(b) && d.due[b].at <= d.due[i].at { continue }
+            best = .Some(i)
+        }
+        let .Some(i) = best else { break }
+        let at = d.due[i].at
+        let effect = d.due[i].effect.clone()
+        let _ = try d.due.remove(i)
+        d.now = std.num.max(d.now, at)
+        d.answer(effect)
+    }
+    d.now = std.num.max(d.now, end)
+}
+
+pub fn Desk.answer(mut d: Desk, effect: Effect) {
+    let issued = d.now
+    match effect {
+        .Snapshot { .. } => {
+            d.tell(.Apps { issued, front: d.front, apps: d.apps.clone() })
+            let ids = d.s.ids()
+            let rows = [r.clone() for r in d.rows(true) if !r.spaces.is_empty() || r.minimized || ids.contains(r.id)]
+            d.tell(.Surfaces { issued, scope: .All, visible: [d.space], rows: move rows })
+        },
+        .ReadSurfaces { ids, .. } => {
+            let rows = [r.clone() for r in d.rows(true) if ids.contains(r.id)]
+            d.tell(.Surfaces { issued, scope: .Ids(ids.clone()), visible: [d.space], rows: move rows })
+        },
+        .ReadProcess { pid } => {
+            let facts = [a.clone() for a in d.apps if a.pid == pid]
+            for f in move facts { d.tell(.AppSeen(move f)) }
+        },
+        .ReadApp { pid, tabs, .. } => {
+            if pid == d.hung { return d.tell(.AppUnanswered(pid)) }
+            d.tell(.Described { pid, issued, windows: d.describe(pid, tabs > 0) })
+        },
+        .ReadFocus { pid, .. } => {
+            if pid == d.hung { return d.tell(.FocusUnanswered(pid)) }
+            d.tell(.FocusRead { pid, id: wid(d.key(pid)), issued })
+        },
+    }
+}
+
+pub fn Desk.is_hidden(d: Desk, pid: i32) -> bool {
+    for a in d.apps {
+        if a.pid == pid { return a.hidden }
+    }
+    false
+}
+
+/// What the WindowServer would report, front to back.
+pub fn Desk.rows(d: Desk, background: bool) -> Vec<Surface> {
+    let out: Vec<Surface> = []
+    for w in d.wins {
+        let away = w.minimized || d.is_hidden(w.pid)
+        for i in 0..w.tabs.len() {
+            let t = w.tabs[i]
+            let front = i == w.active
+            if !front && !background { continue }
+            out.push(Surface {
+                id: wid(t.id),
+                pid: w.pid,
+                frame: if t.drawn { t.frame } else { model.Rect {} },
+                level: w.level,
+                ordered_in: front && !away && !w.withdrawn && w.space == d.space,
+                minimized: w.minimized,
+                fullscreen: front && w.fullscreen,
+                spaces: if front && !away { [w.space] } else { [] },
+            })
+        }
+    }
+    out
+}
+
+/// What accessibility would report. `all` finds background tabs too, as the remote-token search does.
+pub fn Desk.describe(d: Desk, pid: i32, all: bool) -> Vec<Description> {
+    let out: Vec<Description> = []
+    for w in d.wins {
+        if w.pid != pid { continue }
+        for i in 0..w.tabs.len() {
+            let front = i == w.active
+            if !front && !all { continue }
+            let t = w.tabs[i]
+            // A fullscreen window's tab bar sits where no walk down from the window finds it.
+            let bar: Tabs = if front && w.tabs.len() > 1 && !w.fullscreen {
+                .Bar { group: w.tabs[0].id.to_u64(), titles: [x.title.clone() for x in w.tabs] }
+            } else if front && !w.fullscreen { .NoBar } else { .Unread }
+            out.push(Description { id: wid(t.id), title: t.title.clone(), subrole: w.subrole, tabs: move bar })
+        }
+    }
+    out
+}
+
+/// The tab ids of the windows the switcher should show, in id order.
+pub fn Desk.truth(d: Desk) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for w in d.wins {
+        let away = w.minimized || d.is_hidden(w.pid)
+        if (!w.withdrawn || away || w.space != d.space) && w.level == 0 && w.subrole == .Standard {
+            out.push(w.tabs[w.active].id)
+        }
+    }
+    out.sort()
+    out
+}
+
+/// Ids of the rows shown by default, most recently focused first.
+priv fn shown(s: State) -> Vec<u32> {
+    [w.id.raw for w in s.windows() if !w.tabbed && !w.phantom && !w.windowless]
+}
+
+pub fn Desk.shown(d: Desk) -> Vec<u32> { shown(d.s) }
+
+pub fn Desk.shown_sorted(d: Desk) -> Vec<u32> {
+    let out = shown(d.s)
+    out.sort()
+    out
+}
+
+priv fn find(s: State, id: u32) -> Option<model.Window> {
+    for w in s.windows() {
+        if w.id.raw == id { return .Some(w.clone()) }
+    }
+    .None
+}
+
+priv fn is_tab(d: Desk, id: u32) -> bool {
+    if find(d.s, id) is .Some(w) { w.tabbed } else { false }
+}
+
+// ---- What the user does ----
+
+/// Click a window: its app comes to the front and names it.
+pub fn Desk.focus(mut d: Desk, id: u32) {
+    let i = d.real(id)
+    let w = d.wins[i].clone()
+    let _ = try d.wins.remove(i)
+    let pid = w.pid
+    let _ = try d.wins.insert(0, move w)
+    if d.front != pid {
+        d.front = pid
+        d.tell(.Activated(pid))
+    }
+    d.tell(.Focused { pid, id: wid(id) })
+    d.rest(400)
+}
+
+pub fn Desk.open(mut d: Desk, pid: i32, title: str, x: f64) -> u32 {
+    let id = d.place(pid, title, x)
+    d.tell(.Created(wid(id)))
+    d.tell(.Joined { id: wid(id), space: d.space })
+    d.tell(.OrderedIn(wid(id)))
+    if d.front == pid { d.tell(.Focused { pid, id: wid(id) }) }
+    d.rest(400)
+    id
+}
+
+/// Cmd+T. The new tab has no size yet: call `draw` for that.
+pub fn Desk.open_tab(mut d: Desk, id: u32, title: str) -> u32 {
+    let w = d.real(id)
+    let old = d.wins[w].tabs[d.wins[w].active].id
+    let tab = d.place_tab(id, title)
+    let last = d.wins[w].tabs.len() - 1
+    d.wins[w].tabs[last].drawn = false
+    d.wins[w].active = last
+    d.tell(.Created(wid(tab)))
+    d.trade(old, tab, d.wins[w].space)
+    tab
+}
+
+pub fn Desk.trade(mut d: Desk, old: u32, next: u32, space: u64) {
+    d.tell(.Joined { id: wid(next), space })
+    d.tell(.OrderedIn(wid(next)))
+    d.tell(.OrderedOut(wid(old)))
+    d.tell(.Left { id: wid(old), space })
+}
+
+pub fn Desk.draw(mut d: Desk, id: u32) {
+    let w = d.real(id)
+    for t in mut d.wins[w].tabs { t.drawn = true }
+    d.tell(.Reshaped(wid(id)))
+    d.rest(400)
+}
+
+pub fn Desk.switch_tab(mut d: Desk, id: u32) {
+    let w = d.real(id)
+    let old = d.wins[w].tabs[d.wins[w].active].id
+    let frame = d.wins[w].tabs[d.wins[w].active].frame
+    for i in 0..d.wins[w].tabs.len() {
+        if d.wins[w].tabs[i].id == id { d.wins[w].active = i }
+    }
+    d.wins[w].tabs[d.wins[w].active].frame = frame
+    d.trade(old, id, d.wins[w].space)
+    if !d.wins[w].fullscreen { d.tell(.Focused { pid: d.wins[w].pid, id: wid(id) }) }
+}
+
+pub fn Desk.close(mut d: Desk, id: u32) {
+    let _ = try d.wins.remove(d.real(id))
+    d.tell(.Destroyed(wid(id)))
+    d.rest(400)
+}
+
+pub fn Desk.minimize(mut d: Desk, id: u32, on: bool) {
+    let w = d.real(id)
+    d.wins[w].minimized = on
+    let space = d.wins[w].space
+    if on {
+        d.tell(.OrderedOut(wid(id)))
+        d.tell(.Left { id: wid(id), space })
+    } else {
+        d.tell(.OrderedIn(wid(id)))
+        d.tell(.Joined { id: wid(id), space })
+    }
+}
+
+pub fn Desk.hide(mut d: Desk, pid: i32, on: bool) {
+    let facts: Vec<AppFacts> = []
+    for a in mut d.apps {
+        if a.pid == pid {
+            a.hidden = on
+            facts.push(a.clone())
+        }
+    }
+    let moves: Vec<(u32, u64)> = [(w.tabs[w.active].id, w.space) for w in d.wins if w.pid == pid && !w.minimized]
+    for m in moves {
+        if on {
+            d.tell(.OrderedOut(wid(m.0)))
+            d.tell(.Left { id: wid(m.0), space: m.1 })
+        } else {
+            d.tell(.Joined { id: wid(m.0), space: m.1 })
+            d.tell(.OrderedIn(wid(m.0)))
+        }
+    }
+    for f in move facts { d.tell(.AppSeen(move f)) }
+}
+
+pub fn Desk.show_space(mut d: Desk, space: u64) {
+    let old = d.space
+    d.space = space
+    d.tell(.SpaceChanged)
+    let moves: Vec<(u32, u64)> = [(w.tabs[w.active].id, w.space) for w in d.wins if !w.minimized]
+    for m in moves {
+        if m.1 == space { d.tell(.OrderedIn(wid(m.0))) }
+        if m.1 == old && old != space { d.tell(.OrderedOut(wid(m.0))) }
+    }
+}

@@ -1,0 +1,562 @@
+/// AltTab's real-world scenarios, as what the user did and what the switcher must then show.
+namespace track
+
+test "startup lists what is open, front to back" {
+    let d = Desk.new()
+    let c = d.place(SAFARI, "c", 90.0)
+    let b = d.place(FINDER, "b", 50.0)
+    let a = d.place(SAFARI, "a", 10.0)
+    d.front = SAFARI
+    d.boot()
+    assert d.shown() == [a, b, c]
+    let rows = d.s.windows()
+    assert rows.len() == 4 && rows[3].windowless && rows[3].title == "Terminal"
+    assert [w.focus_order for w in rows] == [0, 1, 2, 3]
+}
+
+test "focus moves a window to the front, whatever app it is in" {
+    let d = Desk.new()
+    let a = d.place(SAFARI, "a", 10.0)
+    let b = d.place(FINDER, "b", 50.0)
+    let c = d.place(SAFARI, "c", 90.0)
+    d.front = SAFARI
+    d.boot()
+    d.focus(a)
+    d.focus(b)
+    assert d.shown() == [b, a, c]
+}
+
+test "a window ordered in or created behind the user doesn't take the front" {
+    let d = Desk.new()
+    let a = d.place(SAFARI, "a", 10.0)
+    let b = d.place(FINDER, "b", 50.0)
+    d.boot()
+    d.focus(b)
+    d.focus(a)
+    d.tell(.OrderedIn(wid(b)))
+    let late = d.open(FINDER, "late", 200.0)
+    assert d.shown() == [a, b, late]
+}
+
+test "activating an app whose key window is old news waits for the app to say (#6055)" {
+    let d = Desk.new()
+    let b = d.place(FINDER, "b", 50.0)
+    let a2 = d.place(SAFARI, "a2", 90.0)
+    let a1 = d.place(SAFARI, "a1", 10.0)
+    d.boot()
+    d.focus(a2)
+    d.focus(a1)
+    d.focus(b)
+    // The user picks a2. Safari still calls a1 its key window when the read lands.
+    d.front = SAFARI
+    d.tell(.Activated(SAFARI))
+    assert d.shown() == [b, a1, a2]
+    d.rest(20)
+    assert d.shown() == [a1, b, a2]
+    d.rest(500)
+    d.focus(a2)
+    assert d.shown() == [a2, b, a1]
+}
+
+test "an app raising all its windows visits only the last (#5974)" {
+    let d = Desk.new()
+    let c = d.place(SAFARI, "c", 90.0)
+    let b = d.place(FINDER, "b", 50.0)
+    let a2 = d.place(SAFARI, "a2", 30.0)
+    let a1 = d.place(SAFARI, "a1", 10.0)
+    d.boot()
+    d.focus(c)
+    d.focus(a2)
+    d.focus(b)
+    d.focus(a1)
+    for id in [a2, c, a1] {
+        d.rest(29)
+        d.tell(.Focused { pid: SAFARI, id: wid(id) })
+    }
+    assert d.shown() == [a1, b, a2, c]
+}
+
+test "an answer from an app in the background moves nothing, and counts once it comes forward" {
+    let d = Desk.new()
+    let a = d.place(SAFARI, "a", 10.0)
+    let b1 = d.place(FINDER, "b1", 50.0)
+    let b2 = d.place(FINDER, "b2", 80.0)
+    d.boot()
+    d.focus(b1)
+    d.focus(a)
+    d.tell(.Focused { pid: FINDER, id: wid(b2) })
+    assert d.shown() == [a, b1, b2]
+    d.tell(.Activated(FINDER))
+    assert d.shown() == [b2, a, b1]
+}
+
+test "closing the focused window promotes the same app's next window (#5346)" {
+    let d = Desk.new()
+    let a1 = d.place(SAFARI, "a1", 10.0)
+    let b = d.place(FINDER, "b", 50.0)
+    let a2 = d.place(SAFARI, "a2", 90.0)
+    d.boot()
+    d.focus(a1)
+    d.focus(b)
+    d.focus(a2)
+    d.close(a2)
+    assert d.shown() == [a1, b]
+}
+
+test "minimizing the focused window does too, and closing another window moves nothing" {
+    let d = Desk.new()
+    let a1 = d.place(SAFARI, "a1", 10.0)
+    let b = d.place(FINDER, "b", 50.0)
+    let a2 = d.place(SAFARI, "a2", 90.0)
+    d.boot()
+    d.focus(a1)
+    d.focus(b)
+    d.focus(a2)
+    d.minimize(a2, true)
+    d.rest(400)
+    assert d.shown() == [a1, a2, b]
+    d.close(a2)
+    assert d.shown() == [a1, b]
+}
+
+test "a windowless app keeps the place of its last window (#6154)" {
+    let d = Desk.new()
+    let a = d.place(SAFARI, "a", 10.0)
+    let b = d.place(FINDER, "b", 50.0)
+    let c = d.place(TERMINAL, "c", 90.0)
+    d.boot()
+    d.focus(c)
+    d.focus(b)
+    d.focus(a)
+    d.close(b)
+    let rows = d.s.windows()
+    assert [w.pid for w in rows] == [SAFARI, FINDER, TERMINAL]
+    assert rows[1].windowless
+    d.front = FINDER
+    d.tell(.Activated(FINDER))
+    assert d.s.windows()[0].pid == FINDER && d.s.windows()[1].id.raw == a
+}
+
+test "an accessory app gets no windowless row" {
+    let d = Desk.new()
+    d.apps.push(AppFacts { pid: 40, name: "Raycast", kind: .Accessory })
+    d.boot()
+    assert [w.pid for w in d.s.windows()].contains(FINDER)
+    assert ![w.pid for w in d.s.windows()].contains(40)
+}
+
+test "tabs open before launch show one row, and are found by search" {
+    let d = Desk.new()
+    let front = d.place(FINDER, "Downloads", 10.0)
+    let t1 = d.place_tab(front, "lwouis")
+    let t2 = d.place_tab(front, "lwouis")
+    d.boot()
+    d.rest(3000)
+    d.tell(.Refresh)
+    d.rest(3000)
+    assert d.shown() == [front]
+    assert is_tab(d, t1) && is_tab(d, t2)
+    assert find(d.s, t1) is .Some(w) && w.spaces == [1]
+}
+
+test "a new tab leaves its window one row while it has no size" {
+    let d = Desk.new()
+    let other = d.place(SAFARI, "page", 70.0)
+    let old = d.place(TERMINAL, "~", 10.0)
+    d.front = TERMINAL
+    d.boot()
+    let tab = d.open_tab(old, "~")
+    assert d.shown() == [old, other]
+    d.rest(640)
+    assert d.shown() == [old, other]
+    d.tell(.Focused { pid: TERMINAL, id: wid(tab) })
+    d.draw(tab)
+    assert d.shown() == [tab, other]
+    assert is_tab(d, old)
+}
+
+test "switching tabs keeps one row at the front, whichever notice lands first" {
+    for leave_first in [false, true] {
+        let d = Desk.new()
+        let other = d.place(FINDER, "Movies", 70.0)
+        let a = d.place(FINDER, "lwouis", 10.0)
+        d.front = FINDER
+        d.boot()
+        let b = d.open_tab(a, "lwouis")
+        d.draw(b)
+        d.focus(other)
+        d.focus(b)
+        let w = d.real(a)
+        d.wins[w].active = 0
+        if leave_first {
+            d.tell(.Left { id: wid(b), space: 1 })
+            d.tell(.Joined { id: wid(a), space: 1 })
+        } else {
+            d.tell(.Joined { id: wid(a), space: 1 })
+            d.tell(.Left { id: wid(b), space: 1 })
+        }
+        assert d.shown() == [a, other]
+        assert is_tab(d, b)
+        d.rest(1000)
+        assert d.shown() == [a, other] && is_tab(d, b)
+    }
+}
+
+test "a tab switch in fullscreen, where no focus notice comes, still fronts the new tab" {
+    let d = Desk.new()
+    let other = d.place(SAFARI, "page", 70.0)
+    let a = d.place(FINDER, "lwouis", 0.0)
+    let b = d.place_tab(a, "lwouis")
+    let w = d.real(a)
+    d.wins[w].fullscreen = true
+    d.boot()
+    d.focus(other)
+    d.focus(a)
+    d.switch_tab(b)
+    d.rest(1000)
+    assert d.shown() == [b, other]
+}
+
+test "separate windows of one app at one frame are never merged (#5830)" {
+    let d = Desk.new()
+    let ids = [d.place(TERMINAL, "Terminal", 10.0) for _ in 0..4]
+    d.boot()
+    assert d.shown_sorted() == ids
+    // One of them reads as being on no Space for a moment.
+    d.tell(.Left { id: wid(ids[1]), space: 1 })
+    assert d.shown_sorted() == ids
+    d.rest(1000)
+    assert d.shown_sorted() == ids
+}
+
+test "a second window stays listed while the first one switches tabs beside it" {
+    let d = Desk.new()
+    let a = d.place(FINDER, "lwouis", 80.0)
+    let a2 = d.place_tab(a, "lwouis")
+    let _ = d.place_tab(a, "lwouis")
+    let b = d.place(FINDER, "lwouis", 600.0)
+    let b2 = d.place_tab(b, "lwouis")
+    let _ = d.place_tab(b, "lwouis")
+    d.boot()
+    d.focus(b)
+    d.focus(a)
+    d.switch_tab(a2)
+    assert d.shown() == [a2, b]
+    d.rest(1000)
+    assert d.shown() == [a2, b]
+    d.focus(b)
+    d.switch_tab(b2)
+    d.rest(1000)
+    assert d.shown() == [b2, a2]
+}
+
+test "dragging a tab out makes a second window" {
+    let d = Desk.new()
+    let a = d.place(TERMINAL, "~", 683.0)
+    d.front = TERMINAL
+    d.boot()
+    let b = d.open_tab(a, "~")
+    d.draw(b)
+    d.switch_tab(a)
+    d.rest(1000)
+    assert d.shown() == [a] && is_tab(d, b)
+    let tab = d.wins[0].tabs[1].clone()
+    let _ = try d.wins[0].tabs.remove(1)
+    tab.frame = model.Rect { x: 14.0, y: 130.0, w: 800.0, h: 580.0 }
+    let _ = try d.wins.insert(0, Real { pid: TERMINAL, tabs: [move tab] })
+    d.tell(.Joined { id: wid(b), space: 1 })
+    assert d.shown_sorted() == [a, b]
+    d.tell(.OrderedIn(wid(b)))
+    d.tell(.Focused { pid: TERMINAL, id: wid(b) })
+    d.rest(1000)
+    assert d.shown() == [b, a]
+}
+
+test "Merge All Windows leaves one row, though the tabs keep their cascaded frames" {
+    let d = Desk.new()
+    let ids: Vec<u32> = []
+    for i in 0..3 { ids.push(d.place(TERMINAL, "~", 855.0 + 29.0 * i.to_f64())) }
+    d.front = TERMINAL
+    d.boot()
+    assert d.shown().len() == 3
+    let merged = d.next_id
+    d.next_id += 1
+    let tabs: Vec<Tab> = [Tab { id: merged, title: "~", frame: model.Rect { x: 942.0, y: 50.0, w: 800.0, h: 600.0 } }]
+    for w in d.wins { tabs.push(w.tabs[0].clone()) }
+    d.wins = [Real { pid: TERMINAL, tabs: move tabs }]
+    d.tell(.Created(wid(merged)))
+    d.tell(.Joined { id: wid(merged), space: 1 })
+    d.tell(.OrderedIn(wid(merged)))
+    for id in ids {
+        d.tell(.OrderedOut(wid(id)))
+        d.tell(.Left { id: wid(id), space: 1 })
+    }
+    d.tell(.Focused { pid: TERMINAL, id: wid(merged) })
+    d.rest(2000)
+    assert d.shown() == [merged]
+    for id in ids { assert is_tab(d, id) }
+    // A minimized group hides its tabs by tab bar alone.
+    d.minimize(merged, true)
+    d.rest(1000)
+    assert d.shown() == [merged]
+    d.minimize(merged, false)
+    assert d.shown() == [merged]
+    assert find(d.s, ids[0]) is .Some(w) && !w.minimized && w.tabbed
+}
+
+test "minimizing and hiding a tabbed window keep it one row" {
+    let d = Desk.new()
+    let a = d.place(FINDER, "one", 10.0)
+    let b = d.place_tab(a, "two")
+    d.boot()
+    d.tell(.Refresh)
+    d.rest(1000)
+    assert is_tab(d, b)
+    d.minimize(a, true)
+    d.rest(1000)
+    assert d.shown() == [a] && is_tab(d, b)
+    d.minimize(a, false)
+    d.rest(1000)
+    d.hide(FINDER, true)
+    d.rest(1000)
+    assert d.shown() == [a] && is_tab(d, b)
+    d.hide(FINDER, false)
+    d.rest(1000)
+    assert d.shown() == [a]
+}
+
+test "two fullscreen windows with tabs are two rows, on their own Spaces" {
+    let d = Desk.new()
+    let a = d.place(FINDER, "lwouis", 0.0)
+    let _ = d.place_tab(a, "lwouis")
+    d.space = 2
+    let b = d.place(FINDER, "lwouis", 0.0)
+    let _ = d.place_tab(b, "lwouis")
+    for w in mut d.wins { w.fullscreen = true }
+    d.boot()
+    assert d.shown_sorted() == [a, b]
+    d.show_space(1)
+    assert d.shown_sorted() == [a, b]
+    d.rest(1000)
+    assert d.shown_sorted() == [a, b]
+}
+
+test "a fullscreen newcomer hides none of its app's other windows (#5954)" {
+    let d = Desk.new()
+    let ids = [d.place(SAFARI, "page", 10.0) for _ in 0..4]
+    d.boot()
+    let w = d.real(ids[0])
+    d.wins[w].fullscreen = true
+    d.wins[w].space = 9
+    d.tell(.Left { id: wid(ids[0]), space: 1 })
+    d.tell(.Joined { id: wid(ids[0]), space: 9 })
+    assert d.shown_sorted() == ids
+    d.show_space(9)
+    assert d.shown_sorted() == ids
+    d.rest(1000)
+    assert d.shown_sorted() == ids
+}
+
+test "a window moved to another Space follows its notices" {
+    let d = Desk.new()
+    let a = d.place(TERMINAL, "~", 10.0)
+    d.boot()
+    d.wins[0].space = 5
+    d.tell(.Left { id: wid(a), space: 1 })
+    d.tell(.Joined { id: wid(a), space: 5 })
+    assert find(d.s, a) is .Some(w) && w.spaces == [5] && !w.phantom
+}
+
+test "a Space switch hides nothing, even when the switcher opens in the middle of it" {
+    let d = Desk.new()
+    let a = d.place(SAFARI, "a", 10.0)
+    d.space = 2
+    let b = d.place(FINDER, "b", 50.0)
+    d.boot()
+    d.space = 1
+    d.tell(.SpaceChanged)
+    d.tell(.Refresh)
+    // The windows of Space 1 are not on screen yet.
+    d.wins[1].withdrawn = true
+    d.rest(5)
+    assert d.shown_sorted() == [a, b]
+    d.wins[1].withdrawn = false
+    d.rest(1000)
+    assert d.shown_sorted() == [a, b]
+}
+
+test "restoring from the Dock clears the minimized flag at once and moves nothing" {
+    let d = Desk.new()
+    let a = d.place(SAFARI, "a", 10.0)
+    let b = d.place(SAFARI, "b", 50.0)
+    d.boot()
+    d.focus(a)
+    d.focus(b)
+    d.minimize(a, true)
+    d.rest(1000)
+    assert find(d.s, a) is .Some(w) && w.minimized
+    d.tell(.OrderedIn(wid(a)))
+    assert find(d.s, a) is .Some(w) && !w.minimized
+    // The WindowServer still says minimized for 0.6 s.
+    let row = Surface { id: wid(a), pid: SAFARI, frame: model.Rect { w: 800.0, h: 600.0 }, minimized: true, spaces: [1] }
+    d.tell(.Surfaces { issued: d.now + 1, scope: .Ids([wid(a)]), visible: [1], rows: [move row] })
+    assert find(d.s, a) is .Some(w) && !w.minimized
+    assert d.shown() == [b, a]
+}
+
+test "a window its app withdrew is a phantom, and its app counts as windowless (#5714)" {
+    let d = Desk.new()
+    let a = d.place(SAFARI, "Slack", 10.0)
+    d.boot()
+    d.wins[0].withdrawn = true
+    d.tell(.OrderedOut(wid(a)))
+    assert d.shown() == [a]
+    d.rest(1000)
+    assert find(d.s, a) is .Some(w) && w.phantom
+    assert [w.pid for w in d.s.windows() if w.windowless].contains(SAFARI)
+    // Reopened from the Dock (#5849).
+    d.wins[0].withdrawn = false
+    d.tell(.OrderedIn(wid(a)))
+    assert find(d.s, a) is .Some(w) && !w.phantom
+    assert ![w.pid for w in d.s.windows() if w.windowless].contains(SAFARI)
+}
+
+test "a withdrawn window on another Space is only waiting there" {
+    let d = Desk.new()
+    let a = d.place(SAFARI, "a", 10.0)
+    d.space = 2
+    d.boot()
+    assert d.shown() == [a]
+}
+
+test "a transparent window is a phantom, and is read again in case it was fading" {
+    let s = State.new(1)
+    let _ = reduce(mut s, .AppSeen(AppFacts { pid: SAFARI, name: "Outlook" }), 1)
+    let row = Surface { id: wid(7), pid: SAFARI, frame: model.Rect { w: 300.0, h: 200.0 }, alpha: 0.0, spaces: [1] }
+    let reads: u64 = 0
+    for i in 0..6 {
+        let at: u64 = 10 + i
+        let fx = reduce(mut s, .Surfaces { issued: at, scope: .All, visible: [1], rows: [row.clone()] }, at)
+        for e in fx {
+            if e is .ReadSurfaces { after, .. } && after == FADE_MS { reads += 1 }
+        }
+    }
+    let _ = reduce(mut s, .Described { pid: SAFARI, issued: 20, windows: [Description { id: wid(7), title: "Reminder" }] }, 21)
+    assert reads == MAX_FADES
+    assert find(s, 7) is .Some(w) && w.phantom
+}
+
+test "a closed window whose surface lingers is dropped, a hidden app's dead element isn't (#6020)" {
+    let d = Desk.new()
+    d.space = 2
+    let a = d.place(FINDER, "a", 10.0)
+    d.space = 1
+    let b = d.place(SAFARI, "WeChat", 10.0)
+    d.boot()
+    d.hung = FINDER
+    d.tell(.ElementEnded(wid(a)))
+    d.rest(1000)
+    assert find(d.s, a) is .Some(w) && w.phantom
+    d.hide(SAFARI, true)
+    d.hung = SAFARI
+    d.tell(.ElementEnded(wid(b)))
+    d.rest(1000)
+    assert d.shown().contains(b)
+}
+
+test "a window created at 0x0 is listed once it has a size" {
+    let d = Desk.new()
+    d.boot()
+    let id = d.place(SAFARI, "new", 10.0)
+    d.wins[0].tabs[0].drawn = false
+    d.tell(.Created(wid(id)))
+    d.tell(.Joined { id: wid(id), space: 1 })
+    d.rest(1000)
+    assert d.shown().is_empty()
+    d.draw(id)
+    assert d.shown() == [id]
+}
+
+test "a window its app is slow to describe is asked about again" {
+    let d = Desk.new()
+    d.front = FINDER
+    d.boot()
+    d.hung = SAFARI
+    let id = d.open(SAFARI, "slow", 10.0)
+    assert d.shown().is_empty()
+    d.rest(500)
+    d.hung = 0
+    d.rest(4000)
+    assert d.shown() == [id]
+}
+
+test "popups cost nothing while they move" {
+    let d = Desk.new()
+    d.boot()
+    let id = d.place(SAFARI, "", 10.0)
+    d.wins[0].subrole = .Other
+    d.tell(.Created(wid(id)))
+    d.tell(.OrderedIn(wid(id)))
+    d.rest(20_000)
+    assert d.shown().is_empty()
+    let asked: u64 = 0
+    for i in 0..60 {
+        d.wins[0].tabs[0].frame.x += 5.0
+        d.tell(.Reshaped(wid(id)))
+        for x in d.due {
+            if x.effect is .ReadApp { .. } { asked += 1 }
+        }
+        d.rest(if i % 20 == 19 { 200 } else { 16 })
+    }
+    assert asked == 0
+}
+
+test "an app that quits takes its windows with it, and a late answer can't bring them back" {
+    let d = Desk.new()
+    let a = d.place(SAFARI, "a", 10.0)
+    let b = d.place(FINDER, "b", 50.0)
+    d.boot()
+    let issued = d.now
+    let rows = d.rows(true)
+    d.tell(.AppGone(SAFARI))
+    d.tell(.Surfaces { issued, scope: .All, visible: [1], rows: move rows })
+    assert d.shown() == [b]
+    assert win_at(d.s, wid(a)) is .None
+}
+
+test "an answer sent before an event doesn't undo it" {
+    let d = Desk.new()
+    let a = d.place(SAFARI, "a", 10.0)
+    d.boot()
+    let issued = d.now
+    let rows = d.rows(true)
+    let b = d.place(FINDER, "b", 50.0)
+    d.tell(.Created(wid(b)))
+    d.tell(.OrderedIn(wid(b)))
+    d.close(a)
+    d.tell(.Surfaces { issued, scope: .All, visible: [1], rows: move rows })
+    d.rest(1000)
+    assert d.shown() == [b]
+}
+
+test "titles fall back to the WindowServer's, then the app's name" {
+    let d = Desk.new()
+    let a = d.place(SAFARI, "", 10.0)
+    d.boot()
+    assert find(d.s, a) is .Some(w) && w.title == "Safari"
+    d.tell(.Renamed { id: wid(a), title: "line\n  two" })
+    assert find(d.s, a) is .Some(w) && w.title == "line two"
+}
+
+test "focus on a sheet is focus on its window" {
+    let d = Desk.new()
+    let b = d.place(FINDER, "b", 50.0)
+    let a = d.place(SAFARI, "a", 10.0)
+    d.boot()
+    d.focus(b)
+    d.tell(.Activated(SAFARI))
+    d.tell(.Focused { pid: SAFARI, id: wid(900) })
+    let sheet = Surface { id: wid(900), pid: SAFARI, parent: wid(a), frame: model.Rect { w: 400.0, h: 300.0 }, spaces: [1] }
+    d.tell(.Surfaces { issued: d.now + 1, scope: .Ids([wid(900)]), visible: [1], rows: [move sheet] })
+    assert d.shown() == [a, b]
+}

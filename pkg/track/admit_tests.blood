@@ -1,0 +1,84 @@
+namespace track
+
+priv const BIG: model.Rect = model.Rect { w: 800.0, h: 600.0 }
+
+priv fn verdict(row: Surface, says: Option<Description>, is_key: bool) -> bool {
+    let w = blank(row.id, row.pid)
+    w.row = row.clone()
+    w.seen = true
+    if says is .Some(d) {
+        w.says = d.clone()
+        w.described = true
+    }
+    is_trackable(row) && is_destination(w, is_key)
+}
+
+priv fn surface(level: i32) -> Surface { Surface { id: wid(5), pid: 10, frame: BIG, level } }
+
+test "ordinary windows and titled dialogs are destinations" {
+    let d = Description { id: wid(5), title: "Doc" }
+    assert verdict(surface(0), .Some(d.clone()), false)
+    assert verdict(surface(0), .Some(Description { subrole: .Dialog, ..d.clone() }), false)
+    assert !verdict(surface(0), .Some(Description { subrole: .Dialog, title: "", ..d.clone() }), false)
+    assert !verdict(surface(0), .None, false)
+    // Emacs.
+    assert verdict(surface(0), .Some(Description { role: .Other, ..d.clone() }), true)
+}
+
+test "being the key window fills a silence but overrules nothing" {
+    let d = Description { id: wid(5), title: "", subrole: .Other }
+    assert verdict(surface(0), .None, true)
+    assert verdict(surface(0), .Some(d.clone()), true)
+    assert !verdict(surface(0), .Some(Description { role: .Other, ..d.clone() }), true)
+    assert !verdict(surface(0), .Some(Description { subrole: .Floating, main: true, ..d.clone() }), true)
+    assert !verdict(surface(0), .Some(Description { subrole: .SystemDialog, ..d.clone() }), true)
+}
+
+test "above the normal level only a main or fullscreen window counts (#5565)" {
+    let d = Description { id: wid(5), title: "Dictation", subrole: .Dialog }
+    assert !verdict(surface(3), .Some(d.clone()), true)
+    assert !verdict(surface(3), .None, true)
+    assert verdict(surface(3), .Some(Description { main: true, ..d.clone() }), false)
+    assert verdict(Surface { fullscreen: true, ..surface(3) }, .Some(d.clone()), false)
+}
+
+test "nothing below the normal level counts, even the main window (#6125)" {
+    let d = Description { id: wid(5), title: "Desktop", main: true }
+    assert !verdict(surface(-20), .Some(d.clone()), true)
+}
+
+test "a bare window root needs a title and some size" {
+    let d = Description { id: wid(5), title: "Steam", subrole: .Other }
+    let small = Surface { frame: model.Rect { w: 90.0, h: 40.0 }, ..surface(0) }
+    assert verdict(surface(0), .Some(d.clone()), false)
+    assert !verdict(surface(0), .Some(Description { title: "", ..d.clone() }), false)
+    assert !verdict(small, .Some(d.clone()), false)
+    assert verdict(small, .Some(Description { main: true, ..d.clone() }), false)
+}
+
+test "a sheet is not a destination" {
+    assert !verdict(Surface { parent: wid(4), ..surface(0) }, .Some(Description { id: wid(5), title: "Save" }), true)
+}
+
+test "XPC processes count once visited, and the window manager never" {
+    let p = Proc { facts: AppFacts { pid: 9, bundle_id: "com.x", xpc: true } }
+    assert !admits_app(p)
+    p.visited = true
+    assert admits_app(p)
+    assert admits_app(Proc { facts: AppFacts { pid: 9, bundle_id: "com.apple.Passwords", xpc: true } })
+    assert admits_app(Proc { facts: AppFacts { pid: 9, xpc: true, executable: "/sdk/emulator/qemu/qemu-system-aarch64" } })
+    assert !admits_app(Proc { visited: true, facts: AppFacts { pid: 9, bundle_id: "com.apple.WindowManager" } })
+}
+
+test "a fullscreen window's toolbar stands for the window (#6094)" {
+    let s = State.new(1)
+    let _ = reduce(mut s, .AppSeen(AppFacts { pid: 10, name: "Chrome" }), 1)
+    let page = Surface { id: wid(5), pid: 10, frame: model.Rect { y: 122.0, w: 2560.0, h: 1318.0 }, fullscreen: true, spaces: [2] }
+    let bar = Surface { id: wid(6), pid: 10, frame: model.Rect { w: 2560.0, h: 158.0 }, spaces: [2] }
+    let _ = reduce(mut s, .Surfaces { issued: 2, scope: .All, visible: [2], rows: [move bar, move page] }, 2)
+    let _ = reduce(mut s, .Described { pid: 10, issued: 3, windows: [Description { id: wid(5), title: "Page" }] }, 3)
+    let _ = reduce(mut s, .Activated(10), 4)
+    let _ = reduce(mut s, .Focused { pid: 10, id: wid(6) }, 5)
+    assert shown(s) == [5]
+    assert s.wins[win_at(s, wid(5)) ?? 9].focus == s.tick
+}

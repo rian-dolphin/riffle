@@ -1,0 +1,555 @@
+namespace track
+
+/// A new surface settles: many are resized and described within milliseconds.
+priv const SETTLE_MS: u64 = 50
+/// While a window is dragged, one read when it stops is enough.
+priv const RESHAPE_MS: u64 = 100
+/// The minimized bit is set about 35 ms after the order-out.
+priv const ORDER_MS: u64 = 50
+/// The end of the Space animation's window storm.
+priv const SPACE_MS: u64 = 250
+/// An app raising all its windows names each in turn, 29 to 150 ms apart (#5974). Only the last was a visit.
+priv const VISIT_MS: u64 = 250
+/// A read sent right after an activation can beat the app to its own key window change and name the
+/// window being left. The app's notification follows, late if the app is busy.
+priv const READ_VISIT_MS: u64 = 1000
+priv const FADE_MS: u64 = 300
+priv const MAX_FADES: u64 = 3
+priv const MAX_ASKS: u64 = 4
+/// How many apps `Refresh` re-reads for a change nobody announced, longest unread first.
+priv const BACKSTOP_APPS: u64 = 5
+priv const FOCUS_RETRY_MS: [u64; 4] = [200, 1000, 2000, 5000]
+priv const FOCUS_GIVE_UP_MS: u64 = 60_000
+priv const MAX_GONE: u64 = 64
+
+/// Apply one event. The effects are the queries that would make the state fresher; losing one costs
+/// nothing that the next `Refresh` doesn't repair.
+pub fn reduce(mut s: State, move event: Event, now: u64) -> Vec<Effect> {
+    let fx: Vec<Effect> = []
+    match move event {
+        .Refresh => refresh(mut s, now, mut fx),
+        .Apps { issued, front, apps } => read_apps(mut s, issued, front, move apps, now, mut fx),
+        .AppSeen(facts) => see_app(mut s, move facts, now, mut fx),
+        .AppGone(pid) => drop_app(mut s, pid, now),
+        .Badge { pid, text } => {
+            if proc_at(s, pid) is .Some(p) { s.procs[p].badge = move text }
+        },
+        .Activated(pid) => activate(mut s, pid, now, mut fx),
+        .Surfaces { issued, scope, visible, rows } => {
+            read_surfaces(mut s, issued, scope, move visible, move rows, now, mut fx)
+        },
+        .Created(id) => {
+            let _ = touch(mut s, id, now, mut fx)
+        },
+        .Destroyed(id) => {
+            if win_at(s, id) is .Some(i) {
+                let pid = s.wins[i].row.pid
+                vacate(mut s, i, now)
+                remove(mut s, i)
+                settle(mut s, pid)
+                if has_windows(s, pid) { read_app(mut s, pid, SETTLE_MS, now, mut fx) }
+            }
+            bury(mut s, id, now)
+        },
+        .Reshaped(id) => {
+            if win_at(s, id) is .Some(i) { fx.push(reread(s, i, RESHAPE_MS)) }
+        },
+        .OrderedIn(id) => order_in(mut s, id, now, mut fx),
+        .OrderedOut(id) => {
+            if win_at(s, id) is .Some(i) {
+                s.wins[i].row.ordered_in = false
+                s.wins[i].changed = now
+                settle(mut s, s.wins[i].row.pid)
+                fx.push(reread(s, i, ORDER_MS))
+            }
+        },
+        .Joined { id, space } => join(mut s, id, space, now, mut fx),
+        .Left { id, space } => leave(mut s, id, space, now, mut fx),
+        .SpaceChanged => {
+            s.space_changed = now
+            fx.push(.Snapshot { after: SPACE_MS })
+        },
+        .Focused { pid, id } => {
+            name_key(mut s, pid, id, now, now, VISIT_MS, mut fx)
+        },
+        .FocusRead { pid, id, issued } => {
+            if proc_at(s, pid) is .Some(p) { s.procs[p].focus_failures = 0 }
+            if id.raw != 0 { name_key(mut s, pid, id, issued, now, READ_VISIT_MS, mut fx) }
+        },
+        .FocusUnanswered(pid) => retry_focus(mut s, pid, now, mut fx),
+        .Described { pid, issued, windows } => describe(mut s, pid, issued, move windows, now, mut fx),
+        .AppUnanswered(pid) => {
+            if proc_at(s, pid) is .Some(p) {
+                let n = s.procs[p].failures
+                s.procs[p].failures = n + 1
+                if n < MAX_ASKS { read_app(mut s, pid, 1000 << n, now, mut fx) }
+            }
+        },
+        .Renamed { id, title } => {
+            if win_at(s, id) is .Some(i) {
+                s.wins[i].says.title = single_line(title)
+                s.wins[i].titled_at = now
+                settle(mut s, s.wins[i].row.pid)
+            }
+        },
+        .ElementEnded(id) => {
+            if win_at(s, id) is .Some(i) {
+                let pid = s.wins[i].row.pid
+                s.wins[i].ended = true
+                settle(mut s, pid)
+                fx.push(reread(s, i, ORDER_MS))
+                read_app(mut s, pid, SETTLE_MS, now, mut fx)
+            }
+        },
+    }
+    fx
+}
+
+// ---- Queries ----
+
+priv fn refresh(mut s: State, now: u64, mut fx: Vec<Effect>) {
+    fx.push(.Snapshot { after: 0 })
+    let due: Vec<u64> = []
+    let rest: Vec<u64> = []
+    for p in 0..s.procs.len() {
+        let pid = s.procs[p].facts.pid
+        if !has_windows(s, pid) { continue }
+        s.procs[p].failures = 0
+        if wanted(s, pid).is_empty() { rest.push(p) } else { due.push(p) }
+    }
+    rest.sort_by { a, b => s.procs[a].asked_at.cmp(s.procs[b].asked_at) }
+    for i in 0..std.num.min(rest.len(), BACKSTOP_APPS) { due.push(rest[i]) }
+    for p in due { read_app(mut s, s.procs[p].facts.pid, 0, now, mut fx) }
+}
+
+priv fn has_windows(s: State, pid: i32) -> bool {
+    for w in s.wins {
+        if w.row.pid == pid { return true }
+    }
+    false
+}
+
+/// Surfaces of `pid` that could be windows and that accessibility hasn't described. Above level 0 only
+/// the key window is worth the question.
+priv fn wanted(s: State, pid: i32) -> Vec<model.WindowId> {
+    let key = if proc_at(s, pid) is .Some(p) { s.procs[p].key } else { model.WindowId { raw: 0 } }
+    [
+        w.row.id
+        for w in s.wins
+        if w.row.pid == pid && w.seen && !w.described && (w.row.level == 0 || w.row.fullscreen || w.row.id == key)
+    ]
+}
+
+/// Background tabs that a tab bar lists and nobody has found the window of.
+priv fn missing_tabs(s: State, pid: i32) -> u64 {
+    let missing: u64 = 0
+    for h in s.wins {
+        if h.row.pid != pid || h.fate != .Shown { continue }
+        let tabs = tab_count(h)
+        let found: u64 = 1
+        for w in s.wins {
+            if w.host == h.row.id { found += 1 }
+        }
+        missing += tabs.saturating_sub(found)
+    }
+    missing
+}
+
+priv fn read_app(mut s: State, pid: i32, after: u64, now: u64, mut fx: Vec<Effect>) {
+    let .Some(p) = proc_at(s, pid) else { return }
+    let missing = missing_tabs(s, pid)
+    let tabs: u64 = if missing == s.procs[p].searched { 0 } else { missing }
+    s.procs[p].searched = missing
+    s.procs[p].asked_at = now
+    fx.push(.ReadApp { pid, want: wanted(s, pid), tabs, after })
+}
+
+/// Read a window again along with the rest of its app: tabs change together.
+priv fn reread(s: State, i: u64, after: u64) -> Effect {
+    let pid = s.wins[i].row.pid
+    if pid == 0 { return .ReadSurfaces { pid, ids: [s.wins[i].row.id], after } }
+    .ReadSurfaces { pid, ids: [w.row.id for w in s.wins if w.row.pid == pid], after }
+}
+
+// ---- Processes ----
+
+priv fn read_apps(mut s: State, issued: u64, front: i32, move apps: Vec<AppFacts>, now: u64, mut fx: Vec<Effect>) {
+    let dead = [
+        p.facts.pid
+        for p in s.procs
+        if p.seen_at < issued && apps.find_index({ a => a.pid == p.facts.pid }) is .None
+    ]
+    for pid in dead { drop_app(mut s, pid, now) }
+    for facts in move apps { see_app(mut s, move facts, now, mut fx) }
+    if front != s.front && s.front_since < issued { activate(mut s, front, now, mut fx) }
+}
+
+priv fn see_app(mut s: State, move facts: AppFacts, now: u64, mut fx: Vec<Effect>) {
+    let pid = facts.pid
+    if pid <= 0 || pid == s.own { return }
+    let moved = true
+    if proc_at(s, pid) is .Some(p) {
+        moved = s.procs[p].facts.hidden != facts.hidden
+        s.procs[p].facts = move facts
+        s.procs[p].seen_at = now
+    } else {
+        s.procs.push(Proc { facts: move facts, seen_at: now })
+        // Its windows were waiting for it.
+        if has_windows(s, pid) { read_app(mut s, pid, 0, now, mut fx) }
+    }
+    if !moved { return }
+    settle(mut s, pid)
+    for i in 0..s.wins.len() {
+        if s.wins[i].row.pid == pid { return fx.push(reread(s, i, ORDER_MS)) }
+    }
+}
+
+priv fn drop_app(mut s: State, pid: i32, now: u64) {
+    let ids = [w.row.id for w in s.wins if w.row.pid == pid]
+    for id in ids { bury(mut s, id, now) }
+    s.wins.retain { w => w.row.pid != pid }
+    s.procs.retain { p => p.facts.pid != pid }
+    if s.front == pid { s.front = 0 }
+}
+
+// ---- Surfaces ----
+
+priv fn read_surfaces(
+    mut s: State,
+    issued: u64,
+    scope: Scope,
+    move visible: Vec<u64>,
+    move rows: Vec<Surface>,
+    now: u64,
+    mut fx: Vec<Effect>,
+) {
+    if s.space_changed <= issued { s.visible = move visible }
+    let touched: Vec<i32> = []
+    let lost: Vec<model.WindowId> = []
+    for w in s.wins {
+        let asked = match scope {
+            .All => true,
+            .Ids(ids) => ids.contains(w.row.id),
+        }
+        let id = w.row.id
+        if asked && w.changed < issued && w.as_of <= issued && rows.find_index({ r => r.id == id }) is .None { lost.push(id) }
+    }
+    for id in lost {
+        let .Some(i) = win_at(s, id) else { continue }
+        note(mut touched, s.wins[i].row.pid)
+        vacate(mut s, i, now)
+        remove(mut s, i)
+    }
+    let ask: Vec<i32> = []
+    let depth: u64 = 0
+    for row in move rows {
+        depth += 1
+        let pid = row.pid
+        if pid == s.own || is_gone(s, row.id, issued) { continue }
+        note(mut touched, pid)
+        if take_row(mut s, move row, issued, if scope is .All { .Some(depth) } else { .None }, now, mut fx) { note(mut ask, pid) }
+    }
+    for pid in touched { settle(mut s, pid) }
+    for pid in ask { read_app(mut s, pid, SETTLE_MS, now, mut fx) }
+}
+
+priv fn note(mut pids: Vec<i32>, pid: i32) {
+    if !pids.contains(pid) { pids.push(pid) }
+}
+
+/// Apply one row. Returns whether the app should be asked what the surface is.
+priv fn take_row(mut s: State, move row: Surface, issued: u64, depth: Option<u64>, now: u64, mut fx: Vec<Effect>) -> bool {
+    let id = row.id
+    let pid = row.pid
+    let known = win_at(s, id)
+    if !is_trackable(row) {
+        if known is .Some(i) { discard(mut s, i, row.parent, now, mut fx) }
+        return false
+    }
+    let i = known ?? s.wins.len()
+    if i == s.wins.len() {
+        s.wins.push(blank(id, pid))
+        if proc_at(s, pid) is .None { fx.push(.ReadProcess { pid }) }
+    }
+    if depth is .Some(d) { s.wins[i].depth = d }
+    let old = s.wins[i]
+    // The events said more since; they asked for another read.
+    if old.seen && ((old.changed != 0 && old.changed >= issued) || old.as_of > issued) { return false }
+    let first = !old.seen
+    let stirred = first || old.row.level != row.level || !fits(old.row.frame, row.frame) || (!old.row.ordered_in && row.ordered_in)
+    let minimizing = row.minimized && !row.ordered_in && !old.row.minimized && !first
+    // A Space read mid-animation lists windows that haven't been ordered in yet.
+    let absent = if in_transition(s, issued) { old.absent } else { true }
+    absent = absent && !row.ordered_in && row.spaces.find_index({ x => s.visible.contains(x) }) is .Some(_)
+    if minimizing { vacate(mut s, i, now) }
+    row.minimized = row.minimized && !row.ordered_in
+    let faded = row.ordered_in && row.alpha == 0.0
+    s.wins[i].row = move row
+    s.wins[i].seen = true
+    s.wins[i].changed = 0
+    s.wins[i].as_of = issued
+    s.wins[i].absent = absent
+    if is_live(s.wins[i]) { s.wins[i].heir = model.WindowId { raw: 0 } }
+    if s.wins[i].row.ordered_in { s.wins[i].ended = false }
+    if first { hand_over(mut s, i, now) }
+    // On screen at alpha 0 is a window mid-fade, and nothing reports the end of a fade. Outlook's
+    // invisible reminders stay that way.
+    if !faded {
+        s.wins[i].faded = 0
+    } else if s.wins[i].faded < MAX_FADES {
+        s.wins[i].faded += 1
+        fx.push(reread(s, i, FADE_MS))
+    }
+    if !stirred || (s.wins[i].row.level != 0 && !s.wins[i].row.fullscreen) { return false }
+    s.wins[i].asked = 0
+    // A described destination has nothing left to learn from its size.
+    first || !s.wins[i].described || s.wins[i].fate == .Unlisted
+}
+
+/// Stop tracking a surface that turned out to be a menu, a tooltip or a sheet. Focus on a sheet is focus
+/// on the window it is attached to.
+priv fn discard(mut s: State, i: u64, parent: model.WindowId, now: u64, mut fx: Vec<Effect>) {
+    let id = s.wins[i].row.id
+    let pid = s.wins[i].row.pid
+    let _ = try s.wins.swap_remove(i)
+    if parent.raw == 0 { return }
+    let .Some(p) = proc_at(s, pid) else { return }
+    if s.procs[p].key == id { name_key(mut s, pid, parent, s.procs[p].key_at, now, VISIT_MS, mut fx) }
+}
+
+priv fn remove(mut s: State, i: u64) {
+    let pid = s.wins[i].row.pid
+    let focus = s.wins[i].focus
+    let _ = try s.wins.swap_remove(i)
+    if proc_at(s, pid) is .Some(p) { s.procs[p].focus = std.num.max(s.procs[p].focus, focus) }
+}
+
+priv fn bury(mut s: State, id: model.WindowId, now: u64) {
+    if s.gone.len() == MAX_GONE { let _ = s.gone.try_remove(0) }
+    s.gone.push(Gone { id, at: now })
+}
+
+priv fn is_gone(s: State, id: model.WindowId, issued: u64) -> bool {
+    for g in s.gone {
+        if g.id == id && issued <= g.at { return true }
+    }
+    false
+}
+
+/// Find the window an event is about, starting to track it if it's new.
+priv fn touch(mut s: State, id: model.WindowId, now: u64, mut fx: Vec<Effect>) -> u64 {
+    if win_at(s, id) is .Some(i) { return i }
+    let i = s.wins.len()
+    s.wins.push(Win { changed: now, ..blank(id, 0) })
+    fx.push(reread(s, i, 0))
+    i
+}
+
+priv fn order_in(mut s: State, id: model.WindowId, now: u64, mut fx: Vec<Effect>) {
+    let i = touch(mut s, id, now, mut fx)
+    // Being ordered in is the only prompt sign of a restore. Its background tabs come back with it.
+    if s.wins[i].row.minimized {
+        for w in mut s.wins {
+            if w.host == id { w.row.minimized = false }
+        }
+    }
+    s.wins[i].row.ordered_in = true
+    s.wins[i].row.minimized = false
+    s.wins[i].absent = false
+    s.wins[i].ended = false
+    s.wins[i].heir = model.WindowId { raw: 0 }
+    s.wins[i].changed = now
+    settle(mut s, s.wins[i].row.pid)
+    fx.push(reread(s, i, ORDER_MS))
+}
+
+priv fn join(mut s: State, id: model.WindowId, space: u64, now: u64, mut fx: Vec<Effect>) {
+    let i = touch(mut s, id, now, mut fx)
+    if !s.wins[i].row.spaces.contains(space) { s.wins[i].row.spaces.push(space) }
+    s.wins[i].absent = false
+    s.wins[i].heir = model.WindowId { raw: 0 }
+    s.wins[i].changed = now
+    s.wins[i].joined = space
+    s.wins[i].joined_at = now
+    after_move(mut s, i, now, mut fx)
+}
+
+priv fn leave(mut s: State, id: model.WindowId, space: u64, now: u64, mut fx: Vec<Effect>) {
+    let .Some(i) = win_at(s, id) else { return }
+    s.wins[i].row.spaces.retain { x => x != space }
+    s.wins[i].changed = now
+    if s.wins[i].row.spaces.is_empty() {
+        s.wins[i].row.ordered_in = false
+        s.wins[i].left = space
+        s.wins[i].left_at = now
+    }
+    after_move(mut s, i, now, mut fx)
+}
+
+/// The selected tab may have changed, and with it which window has the tab bar.
+priv fn after_move(mut s: State, i: u64, now: u64, mut fx: Vec<Effect>) {
+    hand_over(mut s, i, now)
+    let pid = s.wins[i].row.pid
+    settle(mut s, pid)
+    fx.push(reread(s, i, ORDER_MS))
+    if pid != 0 && !in_transition(s, now) { read_app(mut s, pid, RESHAPE_MS, now, mut fx) }
+}
+
+// ---- Accessibility ----
+
+priv fn describe(mut s: State, pid: i32, issued: u64, move windows: Vec<Description>, now: u64, mut fx: Vec<Effect>) {
+    let .Some(p) = proc_at(s, pid) else { return }
+    s.procs[p].failures = 0
+    let found: Vec<model.WindowId> = []
+    for d in move windows {
+        let id = d.id
+        if id.raw == 0 || is_gone(s, id, issued) { continue }
+        let i = win_at(s, id) ?? s.wins.len()
+        if i == s.wins.len() {
+            s.wins.push(blank(id, pid))
+            found.push(id)
+        }
+        s.wins[i].described = true
+        s.wins[i].ended = false
+        d.title = if s.wins[i].titled_at > issued { s.wins[i].says.title.clone() } else { single_line(d.title) }
+        if d.tabs == .Unread { d.tabs = s.wins[i].says.tabs.clone() }
+        if d.tabs is .Bar { group, .. } { share_bar(mut s, i, group) }
+        s.wins[i].says = move d
+    }
+    settle(mut s, pid)
+    if !found.is_empty() { fx.push(.ReadSurfaces { pid, ids: move found, after: 0 }) }
+    // A window can be on screen before its app can describe it.
+    let again: u64 = std.u64.MAX
+    let want = wanted(s, pid)
+    for w in mut s.wins {
+        if w.row.pid != pid || w.asked >= MAX_ASKS || !want.contains(w.row.id) { continue }
+        again = std.num.min(again, 500 << w.asked)
+        w.asked += 1
+    }
+    if again != std.u64.MAX {
+        read_app(mut s, pid, again, now, mut fx)
+    } else if missing_tabs(s, pid) != s.procs[p].searched {
+        read_app(mut s, pid, 0, now, mut fx)
+    }
+}
+
+/// Windows read under the same tab bar are tabs of one window.
+priv fn share_bar(mut s: State, i: u64, token: u64) {
+    let pid = s.wins[i].row.pid
+    let group = s.wins[i].group
+    if group == 0 { group = new_group(mut s) }
+    s.wins[i].group = group
+    s.wins[i].token = token
+    for w in mut s.wins {
+        if w.row.pid == pid && w.token == token { w.group = group }
+    }
+}
+
+// ---- Focus ----
+//
+// Only two things say where the user is: which process is in front, and which window that process calls its
+// key window. The WindowServer's own order says neither, so no surface event moves the focus order.
+
+priv fn activate(mut s: State, pid: i32, now: u64, mut fx: Vec<Effect>) {
+    let returned = pid != s.front
+    let before = s.front_since
+    if returned {
+        s.front = pid
+        s.front_since = now
+        if proc_at(s, pid) is .Some(p) { s.procs[p].focus_failures = 0 }
+    }
+    if pid <= 0 || pid == s.own { return }
+    let .Some(p) = proc_at(s, pid) else { return fx.push(.ReadProcess { pid }) }
+    // The app can name its window just before the activation arrives. A name from an earlier visit is
+    // the window being left, when the user picked another one.
+    if returned && s.procs[p].key_at != 0 && s.procs[p].key_at >= before { return visit_key(mut s, pid, now, VISIT_MS) }
+    if !returned && s.procs[p].key_at >= s.front_since { return }
+    let only: Option<u64> = .None
+    let shown: u64 = 0
+    for i in 0..s.wins.len() {
+        if s.wins[i].row.pid == pid && s.wins[i].fate == .Shown {
+            shown += 1
+            only = .Some(i)
+        }
+    }
+    if shown == 0 {
+        s.tick += 2
+        s.procs[p].focus = s.tick
+    } else if shown == 1 && only is .Some(i) {
+        visit(mut s, i, now, READ_VISIT_MS)
+    }
+    fx.push(.ReadFocus { pid, after: 0 })
+}
+
+/// `pid` says its key window is `id`, as of `at`.
+priv fn name_key(mut s: State, pid: i32, id: model.WindowId, at: u64, now: u64, span: u64, mut fx: Vec<Effect>) {
+    if id.raw == 0 || pid == s.own || is_gone(s, id, at) { return }
+    let .Some(p) = proc_at(s, pid) else { return fx.push(.ReadProcess { pid }) }
+    if at < s.procs[p].key_at { return }
+    s.procs[p].key = id
+    s.procs[p].key_at = at
+    if win_at(s, id) is .None {
+        s.wins.push(Win { changed: now, ..blank(id, pid) })
+        fx.push(.ReadSurfaces { pid, ids: [w.row.id for w in s.wins if w.row.pid == pid], after: 0 })
+    }
+    settle(mut s, pid)
+    if at >= s.front_since { visit_key(mut s, pid, now, span) }
+    if win_at(s, id) is .Some(i) && s.wins[i].seen && !s.wins[i].described { read_app(mut s, pid, SETTLE_MS, now, mut fx) }
+}
+
+/// Move the front app's key window to the front of the order.
+priv fn visit_key(mut s: State, pid: i32, now: u64, span: u64) {
+    if s.front != pid { return }
+    let .Some(p) = proc_at(s, pid) else { return }
+    let .Some(i) = win_at(s, s.procs[p].key) else { return }
+    if !s.procs[p].visited {
+        s.procs[p].visited = true
+        settle(mut s, pid)
+    }
+    visit(mut s, toolbar_owner(s, i) ?? i, now, span)
+}
+
+priv fn visit(mut s: State, i: u64, now: u64, span: u64) {
+    if s.wins[i].focus == s.tick && s.tick != 0 { return }
+    let id = s.wins[i].row.id
+    let pid = s.wins[i].row.pid
+    // An unlisted window may be a HUD, which is no reason to forget the window it opened over.
+    if s.visit.pid == pid && now <= s.visit.until && s.wins[i].fate != .Unlisted {
+        if win_at(s, s.visit.id) is .Some(j) { s.wins[j].focus = s.visit.before }
+    }
+    s.visit = Visit { pid, id, before: s.wins[i].focus, until: now + span }
+    s.tick += 2
+    s.wins[i].focus = s.tick
+}
+
+/// Window `i` is closing or minimizing. macOS never moves to another app because of that, and an app that
+/// already has its next window focused announces nothing (#5346). So the app's next window takes the front.
+priv fn vacate(mut s: State, i: u64, now: u64) {
+    let pid = s.wins[i].row.pid
+    if s.front != pid || s.wins[i].fate != .Shown || s.wins[i].focus == 0 { return }
+    let next: Option<u64> = .None
+    for j in 0..s.wins.len() {
+        let w = s.wins[j]
+        if w.fate != .Shown || j == i { continue }
+        if w.focus > s.wins[i].focus { return }
+        if w.row.pid != pid || !is_live(w) { continue }
+        let better = if next is .Some(n) { ahead(w, s.wins[n]) } else { true }
+        if better { next = .Some(j) }
+    }
+    if next is .Some(j) {
+        s.visit = Visit {}
+        visit(mut s, j, now, VISIT_MS)
+    }
+}
+
+priv fn ahead(a: Win, b: Win) -> bool {
+    if a.focus != b.focus { a.focus > b.focus } else { a.depth < b.depth }
+}
+
+priv fn retry_focus(mut s: State, pid: i32, now: u64, mut fx: Vec<Effect>) {
+    let .Some(p) = proc_at(s, pid) else { return }
+    if s.front != pid || s.procs[p].key_at >= s.front_since || now > s.front_since + FOCUS_GIVE_UP_MS { return }
+    let n = s.procs[p].focus_failures
+    s.procs[p].focus_failures = n + 1
+    fx.push(.ReadFocus { pid, after: FOCUS_RETRY_MS[std.num.min(n, FOCUS_RETRY_MS.len() - 1)] })
+}
