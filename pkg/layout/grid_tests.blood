@@ -139,3 +139,17 @@ test "F: each candidate is measured once, in order, up to the chosen one" {
     let picked = first_that_fits(cands, { i => seen.push(i); i == 1 })
     assert seen == [0, 1] && picked == .Some(1)
 }
+
+// Ported from AltTab's PanelGeometryTests: the panel is centred in the visible frame, rounded down.
+
+test "a panel is centred in the visible frame, on any screen" {
+    let visible = model.Rect { x: 0.0, y: 20.0, w: 1000.0, h: 700.0 }
+    assert center_in(visible, 220.0, 100.0) == Point { x: 390.0, y: 320.0 }
+    let secondary = model.Rect { x: -1000.0, y: 110.0, w: 1000.0, h: 700.0 }
+    assert center_in(secondary, 220.0, 100.0) == Point { x: -610.0, y: 410.0 }
+}
+
+test "odd visible sizes round the origin down, not to a half point" {
+    let visible = model.Rect { x: 0.0, y: 0.0, w: 1001.0, h: 701.0 }
+    assert center_in(visible, 220.0, 100.0) == Point { x: 390.0, y: 300.0 }
+}

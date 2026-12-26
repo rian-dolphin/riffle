@@ -64,3 +64,22 @@ test "a portrait screen takes the portrait formula, clamped" {
 test "an unknown physical width gets the 90% default" {
     assert comfortable_width(0.0) == 0.9
 }
+
+test "the sizes of each style at large, against AltTab's values" {
+    let screen = model.Rect { w: 1440.0, h: 900.0 }
+    let display = Display { screen: model.Screen { uuid: "t", frame: screen, visible: screen }, physical_width_mm: 0.0 }
+    let titles = sizes(.Titles, .Auto, display)
+    assert titles.icon == 30.0 && titles.font == 16.0 && titles.window_padding == 18.0 && titles.edge_inset == 7.0
+    assert titles.min_tile_share == 0.6 && titles.max_tile_share == 0.9 && titles.rows == 1.0
+    assert titles.hide_thumbnails
+    let icons = sizes(.AppIcons, .Large, display)
+    assert icons.icon == 150.0 && icons.window_padding == 28.0 && icons.label_edge == 10.0
+    assert icons.window_radius == 23.0 && icons.cell_radius == 10.0
+    let icons_lg = sizes(.AppIcons, .Large, Display { screen: display.screen.clone(), liquid_glass: true })
+    assert icons_lg.window_radius == 75.0 && icons_lg.cell_radius == 45.0 && icons_lg.edge_inset == 6.0
+    let thumbs = sizes(.Thumbnails, .Small, display)
+    assert thumbs.icon == 16.0 && thumbs.font == 13.0 && thumbs.rows == 5.0 && thumbs.window_radius == 23.0
+    assert !thumbs.hide_thumbnails
+    let thumbs_lg = sizes(.Thumbnails, .Medium, Display { screen: display.screen.clone(), liquid_glass: true })
+    assert thumbs_lg.window_padding == 28.0 && thumbs_lg.window_radius == 43.0 && thumbs_lg.cell_radius == 18.0
+}
