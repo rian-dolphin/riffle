@@ -76,8 +76,8 @@ pub fn App.show_permissions(mut a: App, granted: Granted) needs { Native } {
     pooled() {
         let h = 74.0 + ROW * 2.0 + 20.0
         let view = Kit.autorelease(Kit.init_view(Kit.alloc(class(c"NSView")), Box4 { x: 0.0, y: 0.0, w: WIDTH, h }))
-        put_text(view, l10n.text(a.lang, .PermissionsTitle), 17.0, 0.3, false, Box4 { x: 24.0, y: h - 40.0, w: WIDTH - 48.0, h: 24.0 })
-        put_text(view, l10n.text(a.lang, .PermissionsGuide), 12.0, 0.0, true, Box4 { x: 24.0, y: h - 62.0, w: WIDTH - 48.0, h: 18.0 })
+        put_text(view, a.lang, l10n.text(a.lang, .PermissionsTitle), 17.0, 0.3, false, Box4 { x: 24.0, y: h - 40.0, w: WIDTH - 48.0, h: 24.0 })
+        put_text(view, a.lang, l10n.text(a.lang, .PermissionsWhere), 12.0, 0.0, true, Box4 { x: 24.0, y: h - 62.0, w: WIDTH - 48.0, h: 18.0 })
         permission_row(view, a.target, h - 74.0 - ROW, a.lang, "accessibility", .Accessibility, .AccessibilityWhy, granted.accessibility, TAG_ACCESSIBILITY)
         permission_row(view, a.target, h - 74.0 - ROW * 2.0, a.lang, "rectangle.dashed.badge.record", .ScreenRecording, .ScreenRecordingWhy, granted.screen_recording, TAG_RECORDING)
 
@@ -109,12 +109,16 @@ pub fn App.hide_permissions(a: App) needs { Native } {
     }
 }
 
-priv fn put_text(view: Obj, text: str, size: f64, weight: f64, faint: bool, at: Box4) needs { Kit } {
+/// `r` in the permissions window, or its mirror image for a right-to-left language.
+priv fn sided(lang: l10n.Lang, r: Box4) -> Box4 { if lang.rtl() { Box4 { x: WIDTH - r.x - r.w, ..r } } else { r } }
+
+priv fn put_text(view: Obj, lang: l10n.Lang, text: str, size: f64, weight: f64, faint: bool, at: Box4) needs { Kit } {
     let l = Kit.new_paragraph(class(c"NSTextField"), ns(text))
     Kit.set_font(l, font(size, weight))
     let colors = class(c"NSColor")
     Kit.set_text_color(l, if faint { Kit.secondary_color(colors) } else { Kit.label_color(colors) })
-    Kit.set_frame(l, at)
+    if lang.rtl() { Kit.align_text(l, 2) }
+    Kit.set_frame(l, sided(lang, at))
     Kit.add_subview(view, l)
 }
 
@@ -122,17 +126,17 @@ priv fn permission_row(view: Obj, target: Obj, y: f64, lang: l10n.Lang, symbol: 
     if symbol_image(symbol, 24.0, 0.0) is .Some(i) {
         let v = Kit.new_image_view(class(c"NSImageView"), i)
         Kit.set_tint(v, Kit.accent(class(c"NSColor")))
-        Kit.set_frame(v, Box4 { x: 22.0, y: y + 26.0, w: 36.0, h: 36.0 })
+        Kit.set_frame(v, sided(lang, Box4 { x: 22.0, y: y + 26.0, w: 36.0, h: 36.0 }))
         Kit.add_subview(view, v)
     }
-    put_text(view, l10n.text(lang, name), 13.0, 0.3, false, Box4 { x: 70.0, y: y + 52.0, w: 230.0, h: 18.0 })
-    put_text(view, l10n.text(lang, why), 11.0, 0.0, true, Box4 { x: 70.0, y: y + 4.0, w: 290.0, h: 46.0 })
+    put_text(view, lang, l10n.text(lang, name), 13.0, 0.3, false, Box4 { x: 70.0, y: y + 52.0, w: 230.0, h: 18.0 })
+    put_text(view, lang, l10n.text(lang, why), 11.0, 0.0, true, Box4 { x: 70.0, y: y + 4.0, w: 290.0, h: 46.0 })
     if granted {
-        put_text(view, "${l10n.text(lang, .PermissionAllowed)} ✓", 12.0, 0.23, true, Box4 { x: WIDTH - 190.0, y: y + 34.0, w: 170.0, h: 18.0 })
+        put_text(view, lang, "${l10n.text(lang, .PermissionAllowed)} ✓", 12.0, 0.23, true, Box4 { x: WIDTH - 190.0, y: y + 34.0, w: 170.0, h: 18.0 })
     } else {
         let b = Kit.new_button(class(c"NSButton"), ns(l10n.text(lang, .GrantPermission)), target, Kit.selector(c"pick:"))
         Kit.set_tag(b, tag)
-        Kit.set_frame(b, Box4 { x: WIDTH - 190.0, y: y + 28.0, w: 170.0, h: 30.0 })
+        Kit.set_frame(b, sided(lang, Box4 { x: WIDTH - 190.0, y: y + 28.0, w: 170.0, h: 30.0 }))
         Kit.add_subview(view, b)
     }
 }

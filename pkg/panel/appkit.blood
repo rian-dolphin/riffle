@@ -165,6 +165,8 @@ pub shareable extern service Kit {
     @objc("setPlaceholderString:") priv fn set_placeholder(f: Obj, s: Obj)
     @objc("setControlSize:") priv fn set_control_size(f: Obj, s: u64)
     @objc("setFont:") priv fn set_font(v: Obj, f: Obj)
+    /// `NSTextAlignment` with Apple silicon's values: 0 left, 1 center, 2 right.
+    @objc("setAlignment:") priv fn align_text(v: Obj, a: i64)
     @objc("setTextColor:") priv fn set_text_color(v: Obj, c: Obj)
     @objc("setTarget:") priv fn set_target(v: Obj, t: Obj)
     @objc("setAction:") priv fn set_action(v: Obj, sel: Sel)
