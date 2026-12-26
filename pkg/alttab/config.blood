@@ -75,7 +75,9 @@ priv fn changed_config(mut f: ConfigFile) -> Option<prefs.Prefs> needs { std.sys
         std.sys.Stdio.eprintln("${f.path}:${w.line}: ${w.message}")
         if w.message.starts_with("syntax error") { broken = true }
     }
-    if broken { .None } else { .Some(p) }
+    if broken { return .None }
+    for (at, why) in keys.unreadable(p) { std.sys.Stdio.eprintln("${f.path}: $at: $why") }
+    .Some(p)
 }
 
 /// The file's text for an edit: `""` when there is no file, `.None` when it can't be read, and so mustn't be

@@ -26,6 +26,10 @@ priv struct Board {
     composing: bool = false
     /// The app in front keeps the shortcuts for itself: an exception, or our settings recording one.
     ignored: bool = false
+    /// A signal asks us to end; the main thread has heard; it is done.
+    quit: bool = false
+    leaving: bool = false
+    left: bool = false
     /// Main should look at once at what it otherwise looks at every second.
     look: bool = false
     /// Where the panel is, while it is on screen.

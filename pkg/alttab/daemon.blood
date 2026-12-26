@@ -51,9 +51,13 @@ priv linear struct Daemon {
     hotkeys: Vec<mac.HotKey> = []
     /// macOS gave us all of them.
     hotkeys_work: bool = false
+    /// A test has macOS refuse the event tap.
+    tap_refused: bool = false
+    /// As last looked, for the trace.
+    field_has_keys: bool = false
     /// The settings window is recording a shortcut.
     recording: bool = false
-    /// Apps already asked to quit: the second time they are made to.
+    /// Apps already asked to quit. A second time, one that hangs is made to.
     quit_asked: Set<i32> = Set.new()
 }
 
@@ -102,15 +106,20 @@ priv fn daemon(paths: Paths) -> u8 needs { World, std.sys.Signals, std.sys.Stdio
         state: track.State.new(mac.own_pid()), own_exe: mac.exe_path(), can_control: may_control(paths), can_record: may_record(paths),
         ends_at: if std.sys.Env.var(SECONDS_VAR) is .Some(n) { mac.now() + (std.num.parse_u64(n) ?? 0) * 1_000_000_000 } else { std.u64.MAX },
     }
+    let queue = mac.SignalQueue.open([1, 2, 15])
+    let guard = watch_signals(queue, d.board.share(), d.hub.bell())
+    // Without a thread to hear them, they end us the usual way.
+    let ignored: Option<std.sys.SignalWatcher> = .None
+    if guard is .Some(_) {
+        match move try std.sys.Signals.open([.Int, .Term, .Hup]) {
+            .Ok(w) => if move std.mem.replace(mut ignored, .Some(w)) is .Some(old) { old.close() ?? () }
+            .Err(_) => {}
+        }
+    }
+    let board = d.board.share()
     d.apply_prefs()
     d.start()
     if !d.can_control || (first_run && !d.can_record) { d.show_permissions() }
-    // Killed in the middle of a capture, an app has macOS ask the user about Screen Recording again: it finds
-    // nobody at the other end. So a signal ends us like Quit does.
-    let signals: Option<std.sys.SignalWatcher> = match move try std.sys.Signals.open([.Int, .Term, .Hup]) {
-        .Ok(w) => .Some(w)
-        .Err(_) => .None
-    }
 
     while !d.quitting {
         d.hub.wait(d.patience())
@@ -123,9 +132,10 @@ priv fn daemon(paths: Paths) -> u8 needs { World, std.sys.Signals, std.sys.Stdio
         }
         d.on_time()
         d.refresh()
-        if signals is .Some(w) && (std.sys.Signals.wait(w, .Some(0)) ?? .None) is .Some(_) { d.quitting = true }
+        let told = Shared.with_mutex(board) { mut b => b.quit }
+        if told { d.quitting = true }
     }
-    if move signals is .Some(w) { w.close() ?? () }
+    Shared.with_mutex(board) { mut b => b.leaving = true }
 
     stopper.stop()
     mailbox.close()
@@ -137,7 +147,57 @@ priv fn daemon(paths: Paths) -> u8 needs { World, std.sys.Signals, std.sys.Stdio
         }
     }
     d.close()
+    Shared.with_mutex(board) { mut b => b.left = true }
+    Shared.release_mutex(move board)
+    if move guard is .Some(t) {
+        // It may still wait for a signal.
+        mac.signal_self()
+        std.sys.Thread.join(move t)
+    }
+    queue.close()
+    if move ignored is .Some(w) { w.close() ?? () }
     0
+}
+
+/// How long the main thread may take to hear of a signal, and then to finish.
+priv const HEAR_NS: u64 = 1_500_000_000
+priv const FINISH_NS: u64 = 10_000_000_000
+
+priv linear struct Guard { queue: mac.SignalQueue, board: Shared<Mutex<Board>>, bell: mac.Bell }
+
+/// Killed in the middle of a capture, an app has macOS ask the user about Screen Recording again: it finds nobody
+/// at the other end. So a signal ends us like Quit does. On a thread of its own, for when the main one hangs.
+priv fn watch_signals(queue: mac.SignalQueue, move board: Shared<Mutex<Board>>, bell: mac.Bell) -> Option<std.sys.Thread<()>> needs { mac.Sys, std.sys.Threads } {
+    match move std.sys.Thread.spawn(move Guard { queue, board, bell }, std.sys.Thread.Options { name: .Some("alttab.signals") }, { move g => stand_guard(move g) }) {
+        .Ok(t) => .Some(t)
+        .Err(e) => {
+            let std.sys.Thread.SpawnError { arg, .. } = e
+            let Guard { board, .. } = arg
+            Shared.release_mutex(move board)
+            .None
+        }
+    }
+}
+
+priv fn stand_guard(move g: Guard) needs { mac.Sys } {
+    let Guard { queue, board, bell } = g
+    while !queue.wait() { mac.sleep_ms(100) }
+    // Rung under the lock: once main is leaving, the bell is soon gone.
+    Shared.with_mutex(board) { mut b =>
+        b.quit = true
+        if !b.leaving { bell.ring() }
+    }
+    let from = mac.now()
+    loop {
+        let (leaving, left, took) = Shared.with_mutex(board) { mut b => (b.leaving, b.left, b.took_command_tab) }
+        if left { break }
+        if mac.now() - from >= (if leaving { FINISH_NS } else { HEAR_NS }) {
+            if took { mac.set_system_command_tab(true) }
+            mac.exit_now(1)
+        }
+        mac.sleep_ms(20)
+    }
+    Shared.release_mutex(move board)
 }
 
 /// The socket's thread.
@@ -195,13 +255,13 @@ priv fn Daemon.start(mut d: Daemon) needs { World, std.sys.Stdio, std.sys.Thread
     d.hub.ask(.ReadBadges)
 }
 
-priv linear struct Listener { board: Shared<Mutex<Board>>, tap: mac.Tap, bell: mac.Bell, gestures: bool }
+priv linear struct Listener { board: Shared<Mutex<Board>>, tap: mac.Tap, bell: mac.Bell, gestures: bool, refused: bool }
 
 priv fn Daemon.start_tap(mut d: Daemon) needs { mac.Sys, std.sys.Threads, std.sys.Stdio } {
     if d.tap is .Some(_) { return }
     let tap = mac.Tap.new()
     let gestures = !(d.bindings.gesture is .Disabled)
-    let start = Listener { board: d.board.share(), tap, bell: d.hub.bell(), gestures }
+    let start = Listener { board: d.board.share(), tap, bell: d.hub.bell(), gestures, refused: d.tap_refused }
     match move std.sys.Thread.spawn(move start, std.sys.Thread.Options { name: .Some("alttab.input") }, { move l => listen(move l) }) {
         .Ok(thread) => {
             if move std.mem.replace(mut d.tap, .Some(Tapping { tap, thread, gestures })) is .Some(old) { old.stop() }
@@ -220,7 +280,11 @@ priv fn Daemon.start_tap(mut d: Daemon) needs { mac.Sys, std.sys.Threads, std.sy
 
 /// The input thread: answers every key at once.
 priv fn listen(move l: Listener) -> bool needs { mac.Sys } {
-    let Listener { board, tap, bell, gestures } = l
+    let Listener { board, tap, bell, gestures, refused } = l
+    if refused {
+        Shared.release_mutex(move board)
+        return false
+    }
     let secure = false
     let ran = tap.run(gestures, 0.0) { i =>
         // Asked before locking: these go to the WindowServer.
@@ -467,6 +531,7 @@ priv fn Daemon.on_time(mut d: Daemon) needs { World, std.sys.Stdio, std.sys.Fs, 
 }
 
 priv fn Daemon.poll(mut d: Daemon) needs { World, std.sys.Stdio, std.sys.Fs, std.sys.Threads, std.sys.Process } {
+    d.play_dead()
     d.check_permissions()
     d.revive_tap()
     d.follow_secure_input()
@@ -477,6 +542,17 @@ priv fn Daemon.poll(mut d: Daemon) needs { World, std.sys.Stdio, std.sys.Fs, std
         d.log("config")
     }
     d.reap()
+}
+
+/// Two things that can't be had on purpose, for tests: files next to a test's config make this thread hang, and
+/// macOS refuse the tap.
+priv fn Daemon.play_dead(mut d: Daemon) needs { mac.Sys, std.sys.Fs } {
+    if !d.paths.is_test { return }
+    let end = mac.now() + 30_000_000_000
+    while denied(d.paths, "stall") && mac.now() < end { mac.sleep_ms(50) }
+    let refused = denied(d.paths, "no-tap")
+    if refused && !d.tap_refused && d.tap is .Some(t) { t.tap.stop() }
+    d.tap_refused = refused
 }
 
 /// Repeats a held key, and notices a hold key whose release never reached the tap.
@@ -560,6 +636,14 @@ priv fn Daemon.on_notice(mut d: Daemon, n: mac.Notice) needs { World, std.sys.St
         .Surfaces { displays, .. } => d.see_displays(displays)
         .Screens => { d.screens = mac.screens() }
         .Woke | .Unlocked => if d.tap is .Some(t) { t.tap.enable() }
+        // Asked to quit twice. One that still answers may be asking about unsaved work: let the user see that.
+        .Probed { pid, hangs } => if d.quit_asked.contains(pid) {
+            d.log("quit again: $pid hangs=$hangs")
+            if hangs { mac.kill_app(pid) } else {
+                d.end_session()
+                d.hub.focus(pid, model.WindowId { raw: 0 }, false)
+            }
+        }
         .HotKey { code, flags, down } => {
             let at = n.at
             Shared.with_mutex(d.board) { mut b => { let _ = on_input(mut b, .Key { down, code, flags, repeat: false, ch: 0, at }) } }
@@ -626,9 +710,13 @@ priv fn Daemon.refresh(mut d: Daemon) needs { World, std.sys.Stdio } {
 }
 
 /// Tells the tap whether typing goes to the field by itself now.
-priv fn Daemon.follow_field(mut d: Daemon) needs { World } {
+priv fn Daemon.follow_field(mut d: Daemon) needs { World, std.sys.Stdio } {
     let has = d.app.has_keyboard()
     let composing = has && d.app.is_composing()
+    if has != d.field_has_keys {
+        d.field_has_keys = has
+        d.log(if has { "the search field has the keyboard" } else { "the search field lost the keyboard" })
+    }
     Shared.with_mutex(d.board) { mut b =>
         // Letters already queued come first.
         b.field = b.search && has && (b.field || b.orders.is_empty())
@@ -741,6 +829,7 @@ priv fn Daemon.edit(mut d: Daemon, c: keys.Command) needs { World, std.sys.Stdio
     d.session = .Some(s)
     if !d.app.is_visible() { return }
     if whole { d.present() } else { d.select(at) }
+    if d.trace && whole { d.log("typing by hand: ${d.app.keyboard_state()}") }
 }
 
 priv fn Daemon.select(mut d: Daemon, at: Option<u64>) needs { World, std.sys.Stdio } {
@@ -876,6 +965,7 @@ priv fn Daemon.end_session(mut d: Daemon) needs { World } {
 /// The bookkeeping after the panel is gone.
 priv fn Daemon.forget_session(mut d: Daemon, serial: u64) needs { World } {
     d.preview = .None
+    d.field_has_keys = false
     d.app.cancel(DRAG_TIMER)
     let held = Shared.with_mutex(d.board) { mut b =>
         close_session(mut b, serial)
@@ -939,8 +1029,7 @@ priv fn Daemon.act(mut d: Daemon, w: model.Window, a: model.App, action: model.W
             if !w.windowless { d.feed(.Chosen(id)) }
         }
         .QuitApp => if a.bundle_id != FINDER || mac.finder_quits() {
-            // An app that is stuck, or was asked and stays.
-            if d.quit_asked.insert(pid) { mac.quit_app(pid) } else { mac.kill_app(pid) }
+            if d.quit_asked.insert(pid) { mac.quit_app(pid) } else { d.hub.ask(.Probe { pid }) }
         }
         .ToggleHideApp => mac.set_app_hidden(pid, !a.hidden)
         _ if w.windowless => {}
@@ -992,6 +1081,7 @@ priv fn Daemon.pick_row(mut d: Daemon, i: u64) needs { World, std.sys.Stdio } {
 }
 
 priv fn Daemon.on_panel(mut d: Daemon, e: panel.Event) needs { World, std.sys.Stdio, std.sys.Process } {
+    if d.trace && e is .Menu(_) { d.log("$e") }
     match e {
         .Hover(tile) => {
             if d.trace && d.session is .Some(s) && tile is .Some(i) && i < s.shown.rows.len() {
@@ -1029,6 +1119,11 @@ priv fn Daemon.on_panel(mut d: Daemon, e: panel.Event) needs { World, std.sys.St
             }
             d.session = .Some(s)
             if on { d.present() }
+        }
+        .Icon => {
+            let from = mac.now()
+            d.app.open_menu()
+            d.log("the menu was open for ${(mac.now() - from) / MS} ms")
         }
         .Menu(.Show) => { let _ = d.open_for(0) }
         .Menu(.Settings) => d.open_settings()
@@ -1086,7 +1181,8 @@ priv fn Daemon.on_request(mut d: Daemon, r: ipc.Request) -> ipc.Reply needs { Wo
         } else if d.open_for(shortcut) { .Done } else {
             .Failed { message: "shortcut ${shortcut + 1} isn't set up" }
         }
-        .Recording { on } => {
+        .Recording { on, pid } => {
+            d.settings_pid = pid
             d.recording = on
             d.dirty = true
             .Done

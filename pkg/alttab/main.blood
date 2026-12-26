@@ -23,10 +23,13 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
         let paths = find_paths()
         match command {
             .Daemon => daemon(paths)
-            .Settings => settings.run(settings.Options { config_path: paths.config.clone(), version: VERSION.clone(), running: settings_apps() }, { => settings.alttab_export() }, { on =>
+            .Settings => {
+                let _ = ipc.ask(paths.socket, .Recording { on: false, pid: mac.own_pid() }, 500) ?? .Done
+                settings.run(settings.Options { config_path: paths.config.clone(), version: VERSION.clone(), running: settings_apps() }, { => settings.alttab_export() }, { on =>
                 // Without a daemon there is nobody to keep the keys from.
-                let _ = ipc.ask(paths.socket, .Recording { on }, 500) ?? .Done
+                let _ = ipc.ask(paths.socket, .Recording { on, pid: mac.own_pid() }, 500) ?? .Done
             })
+            }
             .ImportAltTab => import_alttab(paths.config)
             .Version => say("alttab $VERSION\n")
             .Help => say(ipc.HELP)
