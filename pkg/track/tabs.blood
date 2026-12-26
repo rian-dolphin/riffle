@@ -1,8 +1,7 @@
 /// Native tabs. Every tab of a window is a window of its own, and only the selected one is on a Space.
-/// So whatever tab evidence says, a live window is always shown: evidence only decides whether a window
-/// off every Space is a background tab or a phantom, both hidden by default. Minimized windows and
-/// windows of hidden apps are the exception. There the whole group is off, and only a selected tab's tab
-/// bar can hide the others.
+/// That holds while the window is minimized or its app hidden too. So a live window is always shown, and
+/// guessing wrong about tabs can't hide one: the evidence here only decides whether a window off every
+/// Space is a background tab or a phantom, and which window it is a tab of.
 namespace track
 
 /// Recompute `fate` and `host` for every window of `pid`.
@@ -21,29 +20,27 @@ priv fn settle(mut s: State, pid: i32) {
         s.wins[i].fate = .Shown
         mine.push(i)
         // A bar read while it was selected says nothing once it isn't.
-        if !is_live(s.wins[i]) && !is_stowed(s.wins[i], hidden) { s.wins[i].says.tabs = .Unread }
+        if !is_live(s.wins[i]) { s.wins[i].says.tabs = .Unread }
     }
     // The order windows were found in must not decide which one claims a tab.
     mine.sort_by { a, b => s.wins[a].row.id.raw.cmp(s.wins[b].row.id.raw) }
     part(mut s, mine)
     for i in mine {
-        if is_live(s.wins[i]) || is_stowed(s.wins[i], hidden) { continue }
+        if is_live(s.wins[i]) { continue }
         if host_by_group(s, mine, i) is .Some(h) {
             s.wins[i].host = s.wins[h].row.id
             s.wins[i].fate = .Tab
         }
     }
-    for h in mine { claim(mut s, mine, h, hidden) }
+    for h in mine { claim(mut s, mine, h) }
     for i in mine {
         let w = s.wins[i]
-        if w.ended && !w.row.ordered_in && !hidden {
-            s.wins[i].fate = .Phantom
-        } else if w.row.alpha == 0.0 && w.fate == .Shown {
-            s.wins[i].fate = .Phantom
-        } else if w.fate == .Shown && w.changed == 0 && !is_live(w) && !is_stowed(w, hidden) && !is_held(s, w) {
-            // `changed`: it left its Space a moment ago, perhaps to minimize or to move to another one.
-            s.wins[i].fate = .Phantom
-        }
+        if w.fate != .Shown { continue }
+        // WeChat drops its element when it hides, and the window comes back.
+        let closed = w.ended && !w.row.ordered_in && !w.row.hidden && !hidden
+        // One that just left its Space may be on its way to another: a reading will tell.
+        let lost = w.changed == 0 && !is_live(w) && !is_held(s, w)
+        if closed || lost || w.row.alpha == 0.0 { s.wins[i].fate = .Phantom }
     }
 }
 
@@ -74,13 +71,10 @@ priv fn host_by_group(s: State, mine: Vec<u64>, i: u64) -> Option<u64> {
 ///
 /// A background tab keeps the frame it had when it was last selected, so an equal frame names its window.
 /// Merge All Windows is the exception: the absorbed windows keep their own cascaded frames, and there only
-/// an exact count will do. When more windows fit than the bar has tabs, titles decide, and if they can't,
-/// nothing is claimed: hiding a real window is worse than showing a tab.
-priv fn claim(mut s: State, mine: Vec<u64>, h: u64, hidden: bool) {
+/// an exact count will do. When more windows fit than the bar has tabs, titles decide.
+priv fn claim(mut s: State, mine: Vec<u64>, h: u64) {
     let host = s.wins[h]
-    if host.fate != .Shown { return }
-    let stowed = is_stowed(host, hidden)
-    if !stowed && !is_live(host) { return }
+    if !is_live(host) { return }
     let room = tab_count(host)
     if room < 2 { return }
     room -= 1
@@ -98,8 +92,7 @@ priv fn claim(mut s: State, mine: Vec<u64>, h: u64, hidden: bool) {
             rival = true
             continue
         }
-        if is_live(w) || is_stowed(w, hidden) != stowed || (!stowed && is_held(s, w)) { continue }
-        if w.row.minimized != host.row.minimized { continue }
+        if is_live(w) || is_held(s, w) { continue }
         same_size.push(i)
         if same_origin(w.row.frame, host.row.frame) { same_frame.push(i) }
     }

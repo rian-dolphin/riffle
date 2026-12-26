@@ -18,10 +18,13 @@ pub struct Surface {
     pub ordered_in: bool = true
     /// `tags` bit 60.
     pub minimized: bool = false
+    /// `tags` bit 39: ordered out because its app is hidden.
+    pub hidden: bool = false
     /// `spaceTypeMask & 0x20`.
     pub fullscreen: bool = false
     pub alpha: f64 = 1.0
-    /// Every Space holding it. A background tab is on none.
+    /// Every Space holding it. A window keeps its Space while it is minimized or its app hidden, and so does
+    /// the selected tab of a window. A background tab is on none, always. Measured on macOS 26.
     pub spaces: Vec<u64> = []
     pub title: str = ""
 }

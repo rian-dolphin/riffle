@@ -295,7 +295,6 @@ test "Merge All Windows leaves one row, though the tabs keep their cascaded fram
     d.rest(2000)
     assert d.shown() == [merged]
     for id in ids { assert is_tab(d, id) }
-    // A minimized group hides its tabs by tab bar alone.
     d.minimize(merged, true)
     d.rest(1000)
     assert d.shown() == [merged]

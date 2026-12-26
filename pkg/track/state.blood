@@ -120,17 +120,7 @@ priv fn blank(id: model.WindowId, pid: i32) -> Win {
     Win { row: Surface { id, pid, ordered_in: false }, says: Description { id, role: .Unread, subrole: .Unread, tabs: .Unread } }
 }
 
-priv fn is_hidden(s: State, pid: i32) -> bool {
-    if proc_at(s, pid) is .Some(p) { s.procs[p].facts.hidden } else { false }
-}
-
-/// Off screen because the user put it away. The WindowServer keeps the minimized bit until the restore
-/// animation ends, 0.6 s after the window is back, so an ordered-in window is never minimized.
-priv fn is_stowed(w: Win, hidden: bool) -> bool {
-    !w.row.ordered_in && (w.row.minimized || hidden)
-}
-
-/// The user can reach it by switching: on screen, or waiting on another Space.
+/// The user can reach it by switching: it is on screen, minimized, hidden with its app, or on another Space.
 priv fn is_live(w: Win) -> bool {
     w.row.ordered_in || (!w.row.spaces.is_empty() && !w.absent)
 }

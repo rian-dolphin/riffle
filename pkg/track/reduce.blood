@@ -189,7 +189,7 @@ priv fn see_app(mut s: State, move facts: AppFacts, now: u64, mut fx: Vec<Effect
     if pid <= 0 || pid == s.own { return }
     let moved = true
     if proc_at(s, pid) is .Some(p) {
-        moved = s.procs[p].facts.hidden != facts.hidden
+        moved = s.procs[p].facts != facts
         s.procs[p].facts = move facts
         s.procs[p].seen_at = now
     } else {
@@ -280,7 +280,7 @@ priv fn take_row(mut s: State, move row: Surface, issued: u64, depth: Option<u64
     let minimizing = row.minimized && !row.ordered_in && !old.row.minimized && !first
     // A Space read mid-animation lists windows that haven't been ordered in yet.
     let absent = if in_transition(s, issued) { old.absent } else { true }
-    absent = absent && !row.ordered_in && row.spaces.find_index({ x => s.visible.contains(x) }) is .Some(_)
+    absent = absent && !row.ordered_in && !row.minimized && !row.hidden && row.spaces.find_index({ x => s.visible.contains(x) }) is .Some(_)
     if minimizing { vacate(mut s, i, now) }
     row.minimized = row.minimized && !row.ordered_in
     let faded = row.ordered_in && row.alpha == 0.0
@@ -311,7 +311,7 @@ priv fn take_row(mut s: State, move row: Surface, issued: u64, depth: Option<u64
 priv fn discard(mut s: State, i: u64, parent: model.WindowId, now: u64, mut fx: Vec<Effect>) {
     let id = s.wins[i].row.id
     let pid = s.wins[i].row.pid
-    let _ = try s.wins.swap_remove(i)
+    let _ = s.wins.try_remove(i)
     if parent.raw == 0 { return }
     let .Some(p) = proc_at(s, pid) else { return }
     if s.procs[p].key == id { name_key(mut s, pid, parent, s.procs[p].key_at, now, VISIT_MS, mut fx) }
@@ -320,7 +320,7 @@ priv fn discard(mut s: State, i: u64, parent: model.WindowId, now: u64, mut fx: 
 priv fn remove(mut s: State, i: u64) {
     let pid = s.wins[i].row.pid
     let focus = s.wins[i].focus
-    let _ = try s.wins.swap_remove(i)
+    let _ = s.wins.try_remove(i)
     if proc_at(s, pid) is .Some(p) { s.procs[p].focus = std.num.max(s.procs[p].focus, focus) }
 }
 
@@ -347,14 +347,10 @@ priv fn touch(mut s: State, id: model.WindowId, now: u64, mut fx: Vec<Effect>) -
 
 priv fn order_in(mut s: State, id: model.WindowId, now: u64, mut fx: Vec<Effect>) {
     let i = touch(mut s, id, now, mut fx)
-    // Being ordered in is the only prompt sign of a restore. Its background tabs come back with it.
-    if s.wins[i].row.minimized {
-        for w in mut s.wins {
-            if w.host == id { w.row.minimized = false }
-        }
-    }
     s.wins[i].row.ordered_in = true
+    // The only prompt sign of a restore: every query says minimized until its animation ends, 0.6 s later.
     s.wins[i].row.minimized = false
+    s.wins[i].row.hidden = false
     s.wins[i].absent = false
     s.wins[i].ended = false
     s.wins[i].heir = model.WindowId { raw: 0 }
@@ -532,7 +528,7 @@ priv fn vacate(mut s: State, i: u64, now: u64) {
         let w = s.wins[j]
         if w.fate != .Shown || j == i { continue }
         if w.focus > s.wins[i].focus { return }
-        if w.row.pid != pid || !is_live(w) { continue }
+        if w.row.pid != pid || !is_live(w) || w.row.minimized { continue }
         let better = if next is .Some(n) { ahead(w, s.wins[n]) } else { true }
         if better { next = .Some(j) }
     }

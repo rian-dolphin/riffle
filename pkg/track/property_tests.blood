@@ -1,0 +1,272 @@
+/// What must hold whatever the OS says, in whatever order, with whatever left out.
+namespace track
+
+priv const PIDS: [i32; 4] = [SAFARI, FINDER, TERMINAL, 77]
+priv const TITLES: [str; 4] = ["~", "lwouis", "git", ""]
+
+priv fn any_pid(mut t: std.Tape) -> i32 { PIDS[t.pick(4)] }
+
+priv fn any_id(mut t: std.Tape) -> model.WindowId { wid(100 + t.pick(12).to_u32()) }
+
+/// A window belongs to one process for life, so even false reports agree on which.
+priv fn owner(d: Desk, id: model.WindowId) -> i32 {
+    let i = d.real(id.raw)
+    if i < d.wins.len() { d.wins[i].pid } else { PIDS[(id.raw % 4).to_u64()] }
+}
+
+priv fn any_title(mut t: std.Tape) -> str { TITLES[t.pick(4)].clone() }
+
+priv fn any_frame(mut t: std.Tape) -> model.Rect {
+    if t.pick(8) == 0 { return model.Rect {} }
+    let at = t.pick(3).to_f64() * 29.0
+    model.Rect { x: at, y: at, w: 800.0, h: if t.bool() { 600.0 } else { 580.0 } }
+}
+
+priv fn any_facts(mut t: std.Tape) -> AppFacts {
+    let pid = any_pid(mut t)
+    AppFacts { pid, name: "app $pid", hidden: t.bool(), xpc: t.pick(6) == 0 }
+}
+
+priv fn any_row(d: Desk, mut t: std.Tape) -> Surface {
+    let id = any_id(mut t)
+    Surface {
+        id,
+        pid: owner(d, id),
+        frame: any_frame(mut t),
+        level: if t.pick(6) == 0 { 3 } else { 0 },
+        parent: if t.pick(8) == 0 { any_id(mut t) } else { wid(0) },
+        ordered_in: t.bool(),
+        minimized: t.bool(),
+        hidden: t.pick(4) == 0,
+        fullscreen: t.pick(4) == 0,
+        alpha: if t.pick(8) == 0 { 0.0 } else { 1.0 },
+        spaces: t.vec(2, { t => 1 + t.pick(3) }),
+    }
+}
+
+priv fn any_description(mut t: std.Tape) -> Description {
+    let tabs: Tabs = match t.pick(3) {
+        0 => .Unread,
+        1 => .NoBar,
+        _ => .Bar { group: t.pick(3), titles: t.vec(4, { t => any_title(mut t) }) },
+    }
+    Description {
+        id: any_id(mut t),
+        title: any_title(mut t),
+        subrole: if t.pick(5) == 0 { .Other } else { .Standard },
+        main: t.bool(),
+        tabs: move tabs,
+    }
+}
+
+/// Anything at all, true or not.
+priv fn any_event(d: Desk, mut t: std.Tape, now: u64) -> Event {
+    let issued = now - t.pick(80)
+    let id = any_id(mut t)
+    let pid = owner(d, id)
+    match t.pick(20) {
+        0 => .Refresh,
+        1 => .Apps { issued, front: any_pid(mut t), apps: t.vec(4, { t => any_facts(mut t) }) },
+        2 => .AppSeen(any_facts(mut t)),
+        3 => .AppGone(any_pid(mut t)),
+        4 => .Activated(any_pid(mut t)),
+        5 => .Surfaces { issued, scope: .All, visible: [1 + t.pick(3)], rows: t.vec(8, { t => any_row(d, mut t) }) },
+        6 => .Surfaces {
+            issued,
+            scope: .Ids(t.vec(4, { t => any_id(mut t) })),
+            visible: [1 + t.pick(3)],
+            rows: t.vec(4, { t => any_row(d, mut t) }),
+        },
+        7 => .Created(id),
+        8 => .Destroyed(id),
+        9 => .Reshaped(id),
+        10 => .OrderedIn(id),
+        11 => .OrderedOut(id),
+        12 => .Joined { id, space: 1 + t.pick(3) },
+        13 => .Left { id, space: 1 + t.pick(3) },
+        14 => .SpaceChanged,
+        15 => .Focused { pid, id },
+        16 => .FocusRead { pid, id, issued },
+        17 => .Described {
+            pid,
+            issued,
+            windows: [x.clone() for x in t.vec(5, { t => any_description(mut t) }) if owner(d, x.id) == pid],
+        },
+        18 => .Renamed { id, title: any_title(mut t) },
+        _ => .ElementEnded(id),
+    }
+}
+
+/// A desk of real windows. `odd` adds what a switcher should leave out or may be unsure of.
+priv fn any_desk(mut t: std.Tape, odd: bool) -> Desk {
+    let d = Desk.new()
+    for i in 0..t.pick(7) {
+        d.space = 1 + t.pick(2)
+        let id = d.place(PIDS[t.pick(3)], TITLES[t.pick(3)], if odd { t.pick(3).to_f64() * 29.0 } else { i.to_f64() * 29.0 })
+        for _ in 0..t.pick(3) { let _ = d.place_tab(id, TITLES[t.pick(3)]) }
+        let w = d.real(id)
+        if t.pick(4) == 0 { d.wins[w].minimized = true }
+        if !odd { continue }
+        if t.pick(5) == 0 { d.wins[w].withdrawn = true }
+        if t.pick(5) == 0 { d.wins[w].fullscreen = true }
+        if t.pick(6) == 0 { d.wins[w].level = 3 }
+        if t.pick(6) == 0 { d.wins[w].subrole = .Other }
+        for tab in mut d.wins[w].tabs {
+            if t.pick(4) == 0 { tab.frame.x += 29.0 }
+        }
+    }
+    d.space = 1
+    d.front = PIDS[t.pick(3)]
+    if t.pick(4) == 0 { d.apps[t.pick(3)].hidden = true }
+    d
+}
+
+/// Every query answered at once, truthfully and in full.
+priv fn tell_all(mut s: State, d: Desk, at: u64) {
+    let _ = reduce(mut s, .Apps { issued: at, front: d.front, apps: d.apps.clone() }, at + 1)
+    let _ = reduce(mut s, .Surfaces { issued: at, scope: .All, visible: [d.space], rows: d.rows(true) }, at + 2)
+    for a in d.apps {
+        let _ = reduce(mut s, .Described { pid: a.pid, issued: at, windows: d.describe(a.pid, true) }, at + 3)
+        let _ = reduce(mut s, .FocusRead { pid: a.pid, id: wid(d.key(a.pid)), issued: at }, at + 4)
+    }
+}
+
+/// The rows a user sees by default, without their focus order.
+priv fn seen_rows(s: State) -> Vec<model.Window> {
+    let out = [model.Window { focus_order: 0, ..w.clone() } for w in s.windows() if !w.tabbed && !w.phantom]
+    out.sort_by { a, b => if a.pid != b.pid { a.pid.cmp(b.pid) } else { a.id.raw.cmp(b.id.raw) } }
+    out
+}
+
+priv fn is_sound(s: State) -> bool {
+    let rows = s.windows()
+    let pids = [a.pid for a in s.apps()]
+    let ids: Vec<u32> = []
+    for i in 0..rows.len() {
+        let w = rows[i]
+        if w.focus_order != i || !pids.contains(w.pid) { return false }
+        if w.tabbed && w.phantom { return false }
+        if w.windowless {
+            // Only an app with nothing else to show has one.
+            for o in rows {
+                if o.pid == w.pid && !o.windowless && !o.phantom { return false }
+            }
+            continue
+        }
+        if ids.contains(w.id.raw) { return false }
+        ids.push(w.id.raw)
+    }
+    for w in s.wins {
+        if w.fate != .Tab { continue }
+        // Its window has a row of its own, and is the group's only live one.
+        let .Some(h) = win_at(s, w.host) else { return false }
+        let host = s.wins[h]
+        if host.fate == .Tab || host.fate == .Unlisted || host.row.pid != w.row.pid || !is_live(host) { return false }
+        for o in s.wins {
+            if o.group != 0 && o.group == w.group && o.row.pid == w.row.pid && o.row.id != host.row.id && o.fate != .Unlisted && is_live(o) {
+                return false
+            }
+        }
+    }
+    true
+}
+
+test "any events at all leave the state sound, and a full reading repairs it" {
+    verify.property(seed: 1, trials: 1500) { mut t =>
+        let d = any_desk(mut t, true)
+        let s = State.new(1)
+        let now: u64 = 1000
+        for _ in 0..t.pick(40) {
+            now += t.pick(120)
+            let e = any_event(d, mut t, now)
+            t.show("$now", e)
+            let _ = reduce(mut s, move e, now)
+            if !is_sound(s) { return false }
+        }
+        let fresh = State.new(1)
+        tell_all(mut s, d, now + 2000)
+        tell_all(mut fresh, d, now + 2000)
+        t.show("rows", d.rows(true))
+        t.show("got", seen_rows(s))
+        t.show("want", seen_rows(fresh))
+        is_sound(s) && seen_rows(s) == seen_rows(fresh)
+    }
+}
+
+priv fn active(d: Desk, i: u64) -> u32 { d.wins[i].tabs[d.wins[i].active].id }
+
+/// One thing the user can do now. Returns the window that must then lead the list, or `0` if any may.
+priv fn act(mut d: Desk, mut t: std.Tape) -> u32 {
+    let shown = d.shown()
+    let first: u32 = if shown.is_empty() { 0 } else { shown[0] }
+    let kind = t.pick(12)
+    if kind == 0 || d.wins.is_empty() {
+        let _ = d.open(PIDS[t.pick(3)], TITLES[t.pick(3)], d.next_id.to_f64() * 29.0)
+        return 0
+    }
+    let i = t.pick(d.wins.len())
+    let id = active(d, i)
+    let pid = d.wins[i].pid
+    let here = d.wins[i].space == d.space && !d.wins[i].minimized && !d.is_hidden(pid)
+    match kind {
+        1 => d.close_all(i),
+        2 => if here { d.minimize(id, true) },
+        3 => if d.wins[i].minimized && d.wins[i].space == d.space && !d.is_hidden(pid) { d.minimize(id, false) },
+        4 => d.show_space(1 + t.pick(2)),
+        5 => d.hide(pid, !d.is_hidden(pid)),
+        6 => if here {
+            let tab = d.open_tab(id, TITLES[t.pick(3)])
+            d.rest(t.pick(700))
+            d.draw(tab)
+            if first == id { return tab }
+        },
+        7 | 8 => if here {
+            let tab = d.wins[i].tabs[t.pick(d.wins[i].tabs.len())].id
+            d.switch_tab(tab)
+            if first == id { return tab }
+        },
+        9 => if here {
+            for tab in mut d.wins[i].tabs {
+                if tab.id == id { tab.frame.w += 40.0 }
+            }
+            d.tell(.Reshaped(wid(id)))
+        },
+        _ => if here {
+            d.focus(id)
+            return id
+        },
+    }
+    0
+}
+
+test "however many notices are lost, the next opening shows exactly the real windows" {
+    verify.property(seed: 2, trials: 400) { mut t =>
+        let d = any_desk(mut t, false)
+        d.boot()
+        if d.shown_sorted() != d.truth() { return false }
+        d.loss = t.pick(3) * 25
+        for _ in 0..t.pick(15) {
+            d.luck = t.pick(1000)
+            let _ = act(mut d, mut t)
+            if !is_sound(d.s) { return false }
+            d.rest(t.pick(400))
+        }
+        d.loss = 0
+        d.tell(.Refresh)
+        d.rest(8000)
+        is_sound(d.s) && d.shown_sorted() == d.truth()
+    }
+}
+
+test "with no notice lost, the switcher is right as soon as things settle" {
+    verify.property(seed: 3, trials: 400) { mut t =>
+        let d = any_desk(mut t, false)
+        d.boot()
+        for _ in 0..t.pick(15) {
+            let first = act(mut d, mut t)
+            d.rest(700)
+            if d.shown_sorted() != d.truth() || (first != 0 && d.shown()[0] != first) { return false }
+        }
+        true
+    }
+}

@@ -38,6 +38,9 @@ pub struct Desk {
     next_id: u32 = 100
     /// Process whose accessibility tree doesn't answer.
     hung: i32 = 0
+    /// Percent of notices that never arrive, and what picks them. Answers to queries always do.
+    loss: u64 = 0
+    luck: u64 = 0
 }
 
 pub fn Desk.new() -> Desk {
@@ -91,6 +94,8 @@ pub fn Desk.key(d: Desk, pid: i32) -> u32 {
 
 pub fn Desk.tell(mut d: Desk, move e: Event) {
     d.now += 1
+    d.luck = (d.luck * 7919 + 13) % 1009
+    if !is_answer(e) && d.luck % 100 < d.loss { return }
     let fx = reduce(mut d.s, move e, d.now)
     for effect in move fx {
         let after = match effect {
@@ -103,6 +108,10 @@ pub fn Desk.tell(mut d: Desk, move e: Event) {
         d.due.retain { x => !x.effect.same_slot(effect) }
         d.due.push(Due { effect: move effect, at: d.now + after })
     }
+}
+
+priv fn is_answer(e: Event) -> bool {
+    e is .Refresh | .Apps { .. } | .Surfaces { .. } | .Described { .. } | .FocusRead { .. }
 }
 
 /// Let `ms` pass, answering queries as they come due.
@@ -176,8 +185,9 @@ pub fn Desk.rows(d: Desk, background: bool) -> Vec<Surface> {
                 level: w.level,
                 ordered_in: front && !away && !w.withdrawn && w.space == d.space,
                 minimized: w.minimized,
+                hidden: front && d.is_hidden(w.pid),
                 fullscreen: front && w.fullscreen,
-                spaces: if front && !away { [w.space] } else { [] },
+                spaces: if front { [w.space] } else { [] },
             })
         }
     }
@@ -297,6 +307,7 @@ pub fn Desk.draw(mut d: Desk, id: u32) {
 pub fn Desk.switch_tab(mut d: Desk, id: u32) {
     let w = d.real(id)
     let old = d.wins[w].tabs[d.wins[w].active].id
+    if old == id { return }
     let frame = d.wins[w].tabs[d.wins[w].active].frame
     for i in 0..d.wins[w].tabs.len() {
         if d.wins[w].tabs[i].id == id { d.wins[w].active = i }
@@ -312,17 +323,17 @@ pub fn Desk.close(mut d: Desk, id: u32) {
     d.rest(400)
 }
 
+/// Close window `i` with all its tabs.
+pub fn Desk.close_all(mut d: Desk, i: u64) {
+    let ids = [x.id for x in d.wins[i].tabs]
+    let _ = try d.wins.remove(i)
+    for id in ids { d.tell(.Destroyed(wid(id))) }
+}
+
 pub fn Desk.minimize(mut d: Desk, id: u32, on: bool) {
     let w = d.real(id)
     d.wins[w].minimized = on
-    let space = d.wins[w].space
-    if on {
-        d.tell(.OrderedOut(wid(id)))
-        d.tell(.Left { id: wid(id), space })
-    } else {
-        d.tell(.OrderedIn(wid(id)))
-        d.tell(.Joined { id: wid(id), space })
-    }
+    d.tell(if on { .OrderedOut(wid(id)) } else { .OrderedIn(wid(id)) })
 }
 
 pub fn Desk.hide(mut d: Desk, pid: i32, on: bool) {
@@ -333,16 +344,8 @@ pub fn Desk.hide(mut d: Desk, pid: i32, on: bool) {
             facts.push(a.clone())
         }
     }
-    let moves: Vec<(u32, u64)> = [(w.tabs[w.active].id, w.space) for w in d.wins if w.pid == pid && !w.minimized]
-    for m in moves {
-        if on {
-            d.tell(.OrderedOut(wid(m.0)))
-            d.tell(.Left { id: wid(m.0), space: m.1 })
-        } else {
-            d.tell(.Joined { id: wid(m.0), space: m.1 })
-            d.tell(.OrderedIn(wid(m.0)))
-        }
-    }
+    let ids = [w.tabs[w.active].id for w in d.wins if w.pid == pid && !w.minimized && w.space == d.space]
+    for id in ids { d.tell(if on { .OrderedOut(wid(id)) } else { .OrderedIn(wid(id)) }) }
     for f in move facts { d.tell(.AppSeen(move f)) }
 }
 
