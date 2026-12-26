@@ -68,8 +68,9 @@ priv fn haystack(t: Target, lang: l10n.Lang) -> str {
     }
 }
 
-/// What `query` finds, in page order. An empty query finds nothing.
-pub fn search(query: str, lang: l10n.Lang) -> Vec<Target> {
+/// What `query` finds, in page order. An empty query finds nothing. `excepted` are the bundle ids
+/// with an exception.
+pub fn search(query: str, lang: l10n.Lang, excepted: Vec<str> = []) -> Vec<Target> {
     let out: Vec<Target> = []
     if query.trim().is_empty() { return out }
     let all: Vec<Target> = []
@@ -83,7 +84,8 @@ pub fn search(query: str, lang: l10n.Lang) -> Vec<Target> {
     all.push(.Exceptions)
     all.push(.Backup)
     for t in all {
-        if matches(haystack(t, lang), query) { out.push(t) }
+        let listed = t == .Exceptions && excepted.any({ id => matches(id, query) })
+        if listed || matches(haystack(t, lang), query) { out.push(t) }
     }
     out
 }

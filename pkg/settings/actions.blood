@@ -27,6 +27,35 @@ pub fn importable(text: str) -> bool {
     warnings.is_empty() || p != prefs.Prefs.new()
 }
 
+/// The bundle id of the application the user picks, `.None` when they cancel and `""` when it has
+/// none that can be read.
+priv fn pick_app() -> Option<str> needs { std.sys.Process, ui.desktop.Host } {
+    let options = ui.desktop.OpenFileOptions { allowed_extensions: ["app"] }
+    try {
+        let .Some(paths) = ui.desktop.open_files(options)? else { return .None }
+        if paths.is_empty() { return .None }
+        .Some(bundle_id_of(paths[0]) ?? "")
+    } catch {
+        ui.desktop.Error.Unsupported => .Some("")
+        ui.desktop.Error.InvalidUrl { .. } => .Some("")
+        ui.desktop.Error.InvalidInput { .. } => .Some("")
+        ui.desktop.Error.Failed { .. } => .Some("")
+    }
+}
+
+/// `Info.plist` may be binary, which `plutil` reads.
+fn bundle_id_of(app: str) -> Option<str> needs { std.sys.Process } {
+    let cmd = std.sys.command("/usr/bin/plutil")
+    for a in ["-extract", "CFBundleIdentifier", "raw", "-o", "-"] { cmd.args.push(a.clone()) }
+    cmd.args.push(std.path.join(app, "Contents/Info.plist"))
+    try {
+        .Some(std.sys.Process.run(cmd)?.stdout.trim())
+    } catch {
+        std.sys.IoError { .. } => .None
+        std.sys.Nonzero { .. } => .None
+    }
+}
+
 priv fn write_file(path: str, text: str) -> bool needs { std.sys.Fs } {
     try {
         let dir = parent_of(path)

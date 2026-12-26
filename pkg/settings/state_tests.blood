@@ -52,6 +52,13 @@ test "exceptions can be added, edited, removed and restored" {
     assert s.prefs.exceptions.len() == n + 1
 }
 
+test "an app that has an exception is shown, not added again" {
+    let s = fresh()
+    let n = s.prefs.exceptions.len()
+    update(mut s, .AddException("com.apple.finder"))
+    assert s.exception == 0 && s.prefs.exceptions.len() == n && !s.dirty
+}
+
 test "reloading keeps the selection only where it exists" {
     let s = fresh()
     update(mut s, .SelectShortcut(1))

@@ -24,7 +24,6 @@ pub enum Field {
     HideSpaceNumbers
     HideStatusIcons
     OnRelease
-    ShowSearchHint
     ArrowKeys
     VimKeys
     MouseHover
@@ -60,7 +59,7 @@ pub fn all_fields() -> Vec<Field> {
         .Gesture, .Apps, .Spaces, .Screens, .Minimized, .Hidden, .Fullscreen, .Windowless,
         .Order, .GroupApps, .GroupTabs, .StyleOverride, .SizeOverride, .ThemeOverride,
         .OnReleaseOverride, .PreviewOverride,
-        .OnRelease, .ShowSearchHint, .ArrowKeys, .VimKeys, .MouseHover, .CursorFollow, .Haptic,
+        .OnRelease, .ArrowKeys, .VimKeys, .MouseHover, .CursorFollow, .Haptic,
         .ExceptionHide, .ExceptionIgnore,
     ]
 }
@@ -123,7 +122,6 @@ pub fn info(f: Field) -> Info {
         .HideSpaceNumbers => info_switch(.Appearance, .HideSpaceNumbers)
         .HideStatusIcons => info_switch(.Appearance, .HideStatusIcons, .Some(.HideStatusIconsHelp))
         .OnRelease => info_choice(.Shortcuts, .Menu, .AfterRelease, releases)
-        .ShowSearchHint => info_switch(.Shortcuts, .ShowSearchHint)
         .ArrowKeys => info_switch(.Shortcuts, .ArrowKeys)
         .VimKeys => info_switch(.Shortcuts, .VimKeys)
         .MouseHover => info_switch(.Shortcuts, .MouseHover)
@@ -271,7 +269,6 @@ priv fn controls_access(mut c: prefs.Controls, f: Field, set: Option<u64>) -> u6
     let follow: [prefs.CursorFollowFocus; 3] = [.Never, .Always, .DifferentScreen]
     match f {
         .OnRelease => choice(mut c.on_release, releases, set)
-        .ShowSearchHint => flag(mut c.show_search_hint, set)
         .ArrowKeys => flag(mut c.arrow_keys, set)
         .VimKeys => flag(mut c.vim_keys, set)
         .MouseHover => flag(mut c.mouse_hover, set)
@@ -343,7 +340,7 @@ pub fn access(mut p: prefs.Prefs, f: Field, at: u64, set: Option<u64>) -> u64 {
             exception_access(mut p.exceptions[at], f, set)
         }
         .StartAtLogin | .MenubarShown | .MenubarIcon | .CaptureInBackground | .Language => general_access(mut p.general, f, set)
-        .OnRelease | .ShowSearchHint | .ArrowKeys | .VimKeys | .MouseHover | .CursorFollow | .Haptic =>
+        .OnRelease | .ArrowKeys | .VimKeys | .MouseHover | .CursorFollow | .Haptic =>
             controls_access(mut p.controls, f, set)
         _ => appearance_access(mut p.appearance, f, set)
     }

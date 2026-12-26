@@ -105,6 +105,7 @@ priv fn popup_entries(s: State, kind: MenuKind) -> Vec<(str, bool, Msg)> {
                 let name: str = if app.name.is_empty() { app.bundle_id.clone() } else { app.name.clone() }
                 out.push((name, false, Msg.AddException(app.bundle_id.clone())))
             }
+            out.push((l10n.text(s.lang, .AddAppFromDisk), false, Msg.PickApp))
             out.push((l10n.text(s.lang, .OtherApp), false, Msg.AddException("")))
         }
     }

@@ -41,7 +41,7 @@ pub enum Dialog {
 
 /// Something the window asks the system to open.
 @derive(Copy, Eq, Show)
-pub enum Link { SourceCode, AltTab, Blood, ConfigInEditor, ConfigInFinder }
+pub enum Link { SourceCode, AltTab, Blood, ConfigInEditor, ConfigInFinder, TrackpadSettings }
 
 @derive(Eq, Show)
 pub struct State {
@@ -92,6 +92,8 @@ pub enum Msg {
     ResetControls
     SelectException(u64)
     AddException(str)
+    /// Asks for an application on disk; the host answers with `AddException`.
+    PickApp
     RemoveException(u64)
     RestoreExceptions
     BundleId { at: u64, text: str }
@@ -283,11 +285,21 @@ pub fn update(mut s: State, move msg: Msg) {
             s.popup = .None
         }
         .AddException(bundle_id) => {
+            s.popup = .None
+            // An app that has its exception already is shown, not listed twice.
+            let listed: Option<u64> = .None
+            for i in 0..s.prefs.exceptions.len() {
+                if !bundle_id.is_empty() && s.prefs.exceptions[i].bundle_id == bundle_id { listed = .Some(i) }
+            }
+            if listed is .Some(i) {
+                s.exception = i
+                return
+            }
             s.exception = s.prefs.exceptions.len()
             s.prefs.exceptions.push(prefs.Exception { bundle_id: bundle_id.clone(), hide: .Always })
-            s.popup = .None
             s.dirty = true
         }
+        .PickApp => s.popup = .None
         .RemoveException(i) => {
             if i < s.prefs.exceptions.len() {
                 if (try s.prefs.exceptions.remove(i)).is_err() { return }

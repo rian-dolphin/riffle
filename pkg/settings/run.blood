@@ -22,6 +22,7 @@ priv fn open_target(path: str, link: Link) needs { std.sys.Process } {
         .SourceCode => cmd.args.push("https://github.com/rian-dolphin/alttab-blood")
         .AltTab => cmd.args.push("https://github.com/lwouis/alt-tab-macos")
         .Blood => cmd.args.push("https://github.com/anomalyco/blood")
+        .TrackpadSettings => cmd.args.push("x-apple.systempreferences:com.apple.Trackpad-Settings.extension")
         .ConfigInEditor => {
             cmd.args.push("-t")
             cmd.args.push(path.clone())
@@ -87,6 +88,10 @@ pub fn run(move options: Options, alttab: () -> Option<str>) -> u8 needs { ui.Wi
                         s.layout = keyboard_layout()
                         file.handle(mut s, .Record { slot, at }, alttab)
                         cmds.focus(capture_id())
+                    }
+                    .PickApp => {
+                        file.handle(mut s, .PickApp, alttab)
+                        if pick_app() is .Some(id) { file.handle(mut s, .AddException(id), alttab) }
                     }
                     _ => file.handle(mut s, move msg, alttab)
                 }

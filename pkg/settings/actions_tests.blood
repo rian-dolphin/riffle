@@ -61,3 +61,13 @@ test "a file that is empty or broken can't be imported" {
     assert importable(prefs.to_toml(prefs.Prefs.new()))
     assert importable("[general]\nstart_at_login = false\nunknown = 1\n")
 }
+
+test "an app picked from disk is known by its bundle id" {
+    provide { std.sys.Host, ui.desktop.Host.Memory } {
+        assert pick_app() == .None
+        ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some(["/System/Applications/Calculator.app"]))
+        assert pick_app() == .Some("com.apple.calculator")
+        ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some(["/nowhere.app"]))
+        assert pick_app() == .Some("")
+    }
+}

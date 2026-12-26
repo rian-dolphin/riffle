@@ -103,7 +103,6 @@ pub struct Controls {
     pub quit_app: str = "q"
     pub hide_app: str = "h"
     pub search: str = "s"
-    pub show_search_hint: bool = true
     pub arrow_keys: bool = true
     pub vim_keys: bool = false
     pub mouse_hover: bool = false

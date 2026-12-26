@@ -117,6 +117,12 @@ priv fn shortcut_cards(mut v: ui.View<Msg>, s: State, c: Palette, found: Vec<Cla
     card(mut v, "trigger", c) { mut v =>
         if at == GESTURE {
             setting_row(mut v, s, .Gesture, 0, c)
+            if s.prefs.gesture != .Disabled {
+                divider(mut v, "l1", c)
+                form_row(mut v, "conflicts", l10n.text(s.lang, .GestureConflicts), "", c) { mut v =>
+                    push_button(mut v, "trackpad", l10n.text(s.lang, .OpenTrackpadSettings), c, .Open(.TrackpadSettings))
+                }
+            }
         } else {
             keys_row(mut v, s, .Hold, at, c, found)
             divider(mut v, "l1", c)
@@ -164,7 +170,7 @@ priv fn shortcuts_page(mut v: ui.View<Msg>, s: State, c: Palette) {
         flex(mut v, "lead")
         push_button(mut v, "reset", l10n.text(s.lang, .RestoreKeys), c, .ResetControls)
     }
-    let behaviour: [Field; 7] = [.OnRelease, .ArrowKeys, .VimKeys, .MouseHover, .CursorFollow, .Haptic, .ShowSearchHint]
+    let behaviour: [Field; 6] = [.OnRelease, .ArrowKeys, .VimKeys, .MouseHover, .CursorFollow, .Haptic]
     section_title(mut v, "behaviour-title", l10n.text(s.lang, .BehaviourSection), c)
     setting_card(mut v, "behaviour", s, behaviour, 0, c)
 }
@@ -187,6 +193,14 @@ priv fn exception_summary(e: prefs.Exception, lang: l10n.Lang) -> str {
     }
     if out.is_empty() { out.push(l10n.text(lang, .SummaryNone)) }
     out
+}
+
+/// The name of the running app with exactly this bundle id, else the id itself.
+fn app_name(running: [model.App], bundle_id: str) -> str {
+    for a in running {
+        if a.bundle_id == bundle_id && !a.name.is_empty() { return a.name.clone() }
+    }
+    bundle_id.clone()
 }
 
 priv fn text_field(mut v: ui.View<Msg>, key: str, hint: str, value: str, w: f32, c: Palette, send: |move str| -> Msg) {
@@ -251,7 +265,7 @@ priv fn exceptions_page(mut v: ui.View<Msg>, s: State, c: Palette) {
             v.col_ix(i, ui.Box {}) { mut v =>
                 if i > 0 { divider(mut v, "line", c) }
                 let id = s.prefs.exceptions[i].bundle_id.clone()
-                let name: str = if id.is_empty() { l10n.text(s.lang, .NewException) } else { id }
+                let name: str = if id.is_empty() { l10n.text(s.lang, .NewException) } else { app_name(s.running, id) }
                 let summary = exception_summary(s.prefs.exceptions[i], s.lang)
                 let st = v.style(ui.Style {
                     pad: ui.Insets.xy(12.0, 7.0), radius: 8.0,
@@ -293,7 +307,8 @@ priv fn about_page(mut v: ui.View<Msg>, s: State, c: Palette) {
 }
 
 priv fn results_page(mut v: ui.View<Msg>, s: State, c: Palette) {
-    let hits = search(s.search, s.lang)
+    let excepted: Vec<str> = [e.bundle_id.clone() for e in s.prefs.exceptions]
+    let hits = search(s.search, s.lang, excepted)
     if hits.is_empty() {
         let text = l10n.fill(s.lang, .SearchNoMatch, [("query", s.search.clone())])
         label(mut v, "none", text, c.muted)

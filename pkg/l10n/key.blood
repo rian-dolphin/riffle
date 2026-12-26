@@ -113,7 +113,6 @@ pub enum Key {
     FocusWindow
     DoNothing
     SearchAction
-    ShowSearchHint
     ArrowKeys
     VimKeys
     MouseHover
@@ -190,6 +189,9 @@ pub enum Key {
     RestoreDefaults
     AddApp
     OtherApp
+    AddAppFromDisk
+    GestureConflicts
+    OpenTrackpadSettings
     NoExceptions
     NewException
     BundleId

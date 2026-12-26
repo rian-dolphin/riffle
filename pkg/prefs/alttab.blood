@@ -46,7 +46,6 @@ pub fn from_alttab(plist_xml: str) -> (Prefs, Vec<Warning>) fails { BadExport } 
     import_key(v, "quitAppShortcut", mut c.quit_app, mut w)
     import_key(v, "hideShowAppShortcut", mut c.hide_app, mut w)
     import_key(v, "searchShortcut", mut c.search, mut w)
-    import_bool(v, "showSearchHint", mut c.show_search_hint, mut w)
     import_bool(v, "arrowKeysEnabled", mut c.arrow_keys, mut w)
     import_bool(v, "vimKeysEnabled", mut c.vim_keys, mut w)
     import_bool(v, "mouseHoverEnabled", mut c.mouse_hover, mut w)

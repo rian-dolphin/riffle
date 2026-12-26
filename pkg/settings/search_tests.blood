@@ -10,6 +10,11 @@ test "search finds settings by title, option or page, ignoring case" {
     assert search("zzzz", .English).is_empty()
 }
 
+test "search finds the apps that have an exception" {
+    assert search("teamviewer", .English, ["com.teamviewer.TeamViewer"]).contains(.Exceptions)
+    assert !search("teamviewer", .English).contains(.Exceptions)
+}
+
 test "every target belongs to a page" {
     assert page_of(.Keys(.Hold)) == .Shortcuts
     assert page_of(.Setting(.Style)) == .Appearance

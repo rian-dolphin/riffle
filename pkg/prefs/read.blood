@@ -154,7 +154,8 @@ priv fn read_controls(key: str, v: toml.Value, mut c: Controls) -> str {
         "quit_app" => read_str(v, mut c.quit_app),
         "hide_app" => read_str(v, mut c.hide_app),
         "search" => read_str(v, mut c.search),
-        "show_search_hint" => read_bool(v, mut c.show_search_hint),
+        // Written by earlier builds; there is no hint to show.
+        "show_search_hint" => "",
         "arrow_keys" => read_bool(v, mut c.arrow_keys),
         "vim_keys" => read_bool(v, mut c.vim_keys),
         "mouse_hover" => read_bool(v, mut c.mouse_hover),

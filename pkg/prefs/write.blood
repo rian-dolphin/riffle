@@ -56,7 +56,6 @@ priv fn controls_fields(c: Controls) -> Vec<Field> {
         str_field("quit_app", c.quit_app),
         str_field("hide_app", c.hide_app),
         str_field("search", c.search),
-        bool_field("show_search_hint", c.show_search_hint),
         bool_field("arrow_keys", c.arrow_keys),
         bool_field("vim_keys", c.vim_keys),
         bool_field("mouse_hover", c.mouse_hover),

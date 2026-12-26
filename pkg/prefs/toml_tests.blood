@@ -90,7 +90,6 @@ priv fn draw_prefs(mut t: std.Tape) -> Prefs {
             quit_app: draw_text(mut t),
             hide_app: draw_text(mut t),
             search: draw_text(mut t),
-            show_search_hint: draw_bool(mut t),
             arrow_keys: draw_bool(mut t),
             vim_keys: draw_bool(mut t),
             mouse_hover: draw_bool(mut t),
