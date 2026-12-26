@@ -8,7 +8,7 @@ Package {
     deps: [Dep { name: "model" }]
     ffi: Ffi {
         symbols: [
-            "mac_*", "malloc", "free", "memcpy", "pipe", "read", "write", "fcntl", "close", "getpid", "blood_objc_try",
+            "mac_*", "malloc", "free", "memcpy", "pipe", "read", "write", "fcntl", "close", "getpid", "blood_objc_try", "signal", "_NSGetExecutablePath", "abort", "usleep",
             "CF*", "kCF*", "CG*", "kCG*", "SLS*", "SLPS*", "_SLPS*", "AX*", "_AX*", "kAX*", "NS*", "SM*",
             "TIS*", "kTIS*", "UCKeyTranslate", "LMGetKbdType", "IsSecureEventInputEnabled", "GetProcessForPID",
             "objc_*", "class_*", "object_*", "sel_registerName",
@@ -22,7 +22,7 @@ Package {
             "removeObserver:", "removeObserver:forKeyPath:", "addObserver:selector:name:object:", "addObserver:forKeyPath:options:context:",
             "screens", "deviceDescription", "visibleFrame", "frame", "backingScaleFactor",
             "eventWithCGEvent:", "allTouches", "phase", "type", "identity", "isResting", "normalizedPosition",
-            "mainAppService", "status", "registerAndReturnError:", "unregisterAndReturnError:",
+            "sharedApplication", "finishLaunching", "nextEventMatchingMask:untilDate:inMode:dequeue:", "sendEvent:", "mainAppService", "status", "registerAndReturnError:", "unregisterAndReturnError:",
         ]
         macos: Link {
             frameworks: ["AppKit", "ApplicationServices", "Carbon", "CoreFoundation", "CoreGraphics", "ServiceManagement"]

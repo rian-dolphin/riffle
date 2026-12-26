@@ -1,0 +1,36 @@
+/// Permissions the app can't work without, and starting at login.
+namespace mac
+
+/// Accessibility: window actions, titles and the event tap.
+pub fn can_control() -> bool needs { Sys } { Sys.ax_trusted() != 0 }
+
+/// Shows the system's prompt with its button to System Settings, if not allowed yet. Returns at once.
+pub fn ask_control() needs { Sys } {
+    pooled() {
+        let options = Sys.autorelease(Sys.dict_new(0, [cf("AXTrustedCheckOptionPrompt")], [cf_bool(true)], 1, Sys.dict_key_callbacks(), Sys.dict_value_callbacks()))
+        let _ = Sys.ax_trusted_ask(options)
+    }
+}
+
+/// Screen Recording: thumbnails, and window titles from the WindowServer. A grant only reaches a process
+/// started after it.
+pub fn can_record() -> bool needs { Sys } { Sys.screen_allowed() != 0 }
+
+/// Prompts the first time ever; later calls do nothing visible.
+pub fn ask_record() needs { Sys } { let _ = Sys.screen_ask() }
+
+@derive(Copy, Eq, Show)
+pub enum LoginItem { Off, On, NeedsApproval, NoBundle }
+
+/// Only an app bundle can be a login item; a bare executable answers `NoBundle`.
+pub fn login_item() -> LoginItem needs { Sys } {
+    pooled() { match Sys.service_status(Sys.main_service(Sys.service_class())) { 0 => .Off, 1 => .On, 2 => .NeedsApproval, _ => .NoBundle } }
+}
+
+/// Whether macOS accepted the change.
+pub fn set_login_item(on: bool) -> bool needs { Sys } {
+    pooled() {
+        let s = Sys.main_service(Sys.service_class())
+        (if on { Sys.service_on(s, .None) } else { Sys.service_off(s, .None) }) != 0
+    }
+}

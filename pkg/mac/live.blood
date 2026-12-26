@@ -1,0 +1,162 @@
+/// Live checks that act on windows, so only ever on an app started for the purpose, named by pid.
+///
+/// - `live windows PID`: focuses, minimizes, restores, makes fullscreen, captures and closes its windows.
+/// - `live tap`: posts F19 presses to a tap that swallows them, and prints touches; three seconds.
+/// - `live hotkeys`: takes and gives back the system's Command-Tab. `live hotkeys crash` dies holding it.
+/// - `live facts`: permissions, layout, secure input.
+namespace mac.live
+
+priv const MS: u64 = 1_000_000
+
+priv fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(line) }
+
+pub fn main() needs { std.sys.Stdio, std.sys.Env, std.sys.Threads, std.sys.Process } fails { std.sys.IoError } {
+    let args = std.os.args()
+    let mode = if args.is_empty() { "" } else { args[0] }
+    provide { mac.Sys } {
+        if mode == mac.RESTORE_VERB {
+            mac.restore_command_tab()
+        } else if mode == "windows" && args.len() == 2 {
+            let pid = std.num.parse_i64(args[1]) catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
+            mac.join_app_kit()
+            let hub = mac.Hub.open()
+            windows(mut hub, pid.to_i32())
+            mac.Hub.close(move hub)
+        } else if mode == "tap" {
+            tap()
+        } else if mode == "hotkeys" {
+            hotkeys(args.len() == 2)?
+        } else {
+            say("control ${mac.can_control()} record ${mac.can_record()} secure ${mac.secure_input()} login ${mac.login_item()} command-tab ${mac.system_command_tab()}")
+            let labels = mac.key_labels()
+            say("$labels")
+            say(mac.exe_path())
+        }
+    }
+}
+
+priv fn hotkeys(crash: bool) needs { mac.Sys, std.sys.Stdio, std.sys.Process } fails { std.sys.IoError } {
+    say("before ${mac.system_command_tab()}")
+    let held = mac.CommandTab.take()?
+    say("held ${mac.system_command_tab()}")
+    if crash { mac.crash() }
+    mac.CommandTab.give_back(move held)
+    say("after ${mac.system_command_tab()}")
+}
+
+priv fn tap() needs { mac.Sys, std.sys.Stdio, std.sys.Threads } {
+    let t = mac.Tap.new()
+    let runner = std.sys.Thread.spawn(t, { move t =>
+        let lines: Vec<str> = []
+        let ok = t.run(true, 3.0) { e =>
+            match e {
+                .Key { down, code, repeat, at, .. } => {
+                    if code == 80 {
+                        lines.push("F19 down=$down repeat=$repeat ${(mac.now() - at) / 1000} us after posting")
+                        mac.Verdict.Swallow
+                    } else { mac.Verdict.Pass }
+                }
+                .Touches { touches, .. } => {
+                    if lines.len() < 20 { lines.push("$touches") }
+                    mac.Verdict.Pass
+                }
+                .Flags { .. } => mac.Verdict.Pass
+                .Interrupted => {
+                    lines.push("interrupted")
+                    mac.Verdict.Pass
+                }
+            }
+        }
+        lines.push("tap ran: $ok")
+        lines
+    })
+    mac.pause_ms(500)
+    for _ in 0..3 { mac.press_f19() }
+    match move runner {
+        .Ok(th) => for l in std.sys.Thread.join(move th) { say(l) }
+        .Err(_) => say("no thread")
+    }
+    t.free()
+}
+
+/// Collects notices for `ms`, printing those about `pid` or its windows.
+priv fn settle(mut hub: mac.Hub, ms: u64, what: str, pid: i32, ids: Vec<model.WindowId>) needs { mac.Sys, std.sys.Stdio } {
+    let t0 = mac.now()
+    say("== $what (front ${mac.frontmost()})")
+    while mac.now() < t0 + ms * MS {
+        hub.wait(0.05)
+        mac.pump_app_kit()
+        while hub.next() is .Some(n) {
+            let at = if n.at > t0 { (n.at - t0) / MS } else { 0 }
+            let mine: str = match n.news {
+                .AppActivated { pid: p } => if p == pid { "activated" } else { "" }
+                .AppHidden { pid: p } => if p == pid { "hidden" } else { "" }
+                .AppShown { pid: p } => if p == pid { "shown" } else { "" }
+                .WindowFocused { pid: p, id } => if p == pid { "ax focused ${id.raw}" } else { "" }
+                .WindowMain { pid: p, id } => if p == pid { "ax main ${id.raw}" } else { "" }
+                .WindowTitled { pid: p, id, title } => if p == pid { "ax title ${id.raw} $title" } else { "" }
+                .WindowAppeared { pid: p, id } => if p == pid { "ax appeared ${id.raw}" } else { "" }
+                .WindowGone { pid: p, id } => if p == pid { "ax gone ${id.raw}" } else { "" }
+                .WindowOrderedIn { id } => if ids.contains(id) { "ordered in ${id.raw}" } else { "" }
+                .WindowOrderedOut { id } => if ids.contains(id) { "ordered out ${id.raw}" } else { "" }
+                .WindowRaised { id } => if ids.contains(id) { "raised ${id.raw}" } else { "" }
+                .WindowDestroyed { id } => if ids.contains(id) { "destroyed ${id.raw}" } else { "" }
+                .WindowJoinedSpace { id, space } => if ids.contains(id) { "${id.raw} joined $space" } else { "" }
+                .WindowLeftSpace { id, space } => if ids.contains(id) { "${id.raw} left $space" } else { "" }
+                .SpaceChanged => "space changed"
+                .Apps => "apps"
+                .Lost => "lost"
+                .WindowsFound { windows, .. } => "found ${[w.id.raw for w in windows]}"
+                .AppWindows { read, .. } => if read is .Some(r) { "read: focused ${r.focused} ${[(w.id.raw, w.title, w.tabs) for w in r.windows]}" } else { "read: no answer" }
+                .Captured { id, image } => if image is .Some(i) {
+                    let line = "captured ${id.raw} ${i.width}x${i.height}"
+                    i.release()
+                    line
+                } else { "capture of ${id.raw} failed" }
+                _ => ""
+            }
+            if mine != "" { say("  +$at ms $mine") }
+        }
+    }
+}
+
+priv fn windows(mut hub: mac.Hub, pid: i32) needs { mac.Sys, std.sys.Stdio } {
+    let ids: Vec<model.WindowId> = [s.id for s in mac.survey().surfaces if s.pid == pid && s.level == 0]
+    say("windows ${[i.raw for i in ids]}")
+    if ids.len() < 2 { return say("needs an app with two windows") }
+    hub.watch_windows(ids)
+    hub.ask(.Watch { pid })
+    settle(mut hub, 700, "watch", pid, ids)
+    let a = ids[0]
+    let b = ids[1]
+    hub.focus(pid, b, false)
+    settle(mut hub, 500, "focus ${b.raw}", pid, ids)
+    hub.focus(pid, a, false)
+    settle(mut hub, 500, "focus ${a.raw}", pid, ids)
+    hub.ask(.Capture { id: b, width: 600, height: 400 })
+    settle(mut hub, 300, "capture covered ${b.raw}", pid, ids)
+    hub.ask(.Minimize { pid, id: b, on: true })
+    settle(mut hub, 1000, "minimize ${b.raw}", pid, ids)
+    hub.ask(.Capture { id: b, width: 600, height: 400 })
+    settle(mut hub, 300, "capture minimized ${b.raw}", pid, ids)
+    hub.focus(pid, b, true)
+    settle(mut hub, 1000, "restore ${b.raw}", pid, ids)
+    mac.set_app_hidden(pid, true)
+    settle(mut hub, 500, "hide", pid, ids)
+    mac.set_app_hidden(pid, false)
+    settle(mut hub, 500, "unhide", pid, ids)
+    hub.ask(.Fullscreen { pid, id: a, on: true })
+    settle(mut hub, 1800, "fullscreen ${a.raw}", pid, ids)
+    hub.focus(pid, b, false)
+    settle(mut hub, 1500, "focus ${b.raw} on the first Space", pid, ids)
+    hub.ask(.FindWindows { pid, ids: [a], budget_ms: 250 })
+    settle(mut hub, 400, "find ${a.raw} from another Space", pid, ids)
+    hub.focus(pid, a, false)
+    settle(mut hub, 1500, "focus ${a.raw} on its own Space", pid, ids)
+    hub.ask(.Fullscreen { pid, id: a, on: false })
+    settle(mut hub, 1800, "leave fullscreen", pid, ids)
+    hub.ask(.Close { pid, id: b })
+    settle(mut hub, 700, "close ${b.raw}", pid, ids)
+    mac.quit_app(pid)
+    settle(mut hub, 700, "quit", pid, ids)
+}

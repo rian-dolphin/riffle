@@ -21,6 +21,7 @@ pub fn main() needs { std.sys.Stdio, std.sys.Env, std.sys.Threads } {
     let mode = if args.is_empty() { "" } else { args[0] }
     let n = if args.len() > 1 { std.num.parse_u64(args[1]) catch { _ => 10 } } else { 10 }
     provide { mac.Sys } {
+        mac.join_app_kit()
         let hub = mac.Hub.open()
         if mode == "watch" {
             watch(mut hub, n)
@@ -61,6 +62,7 @@ priv fn ask_apps(mut hub: mac.Hub) needs { mac.Sys, std.sys.Stdio } {
     hub.ask(.ReadBadges)
     while waiting > 0 && mac.now() < t0 + 5000 * MS {
         hub.wait(0.5)
+        mac.pump_app_kit()
         while hub.next() is .Some(n) {
             let ms = (n.at - t0) / MS
             match n.news {
@@ -84,6 +86,7 @@ priv fn watch(mut hub: mac.Hub, seconds: u64) needs { mac.Sys, std.sys.Stdio } {
     let stop = mac.now() + seconds * 1000 * MS
     while mac.now() < stop {
         hub.wait(0.5)
+        mac.pump_app_kit()
         while hub.next() is .Some(n) { say("${(n.at / MS) % 1_000_000} ${describe(n.news)}") }
     }
 }
@@ -104,6 +107,7 @@ priv fn soak(mut hub: mac.Hub, rounds: u64) needs { mac.Sys, std.sys.Stdio } {
         let stop = mac.now() + 5000 * MS
         while waiting > 0 && mac.now() < stop {
             hub.wait(0.5)
+            mac.pump_app_kit()
             while hub.next() is .Some(n) {
                 match n.news {
                     .AppWindows { .. } => { waiting -= 1 }

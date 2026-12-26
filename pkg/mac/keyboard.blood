@@ -1,0 +1,34 @@
+/// What the current keyboard layout prints on each key.
+namespace mac
+
+priv const KEY_CODES: u16 = 128
+/// `kUCKeyActionDisplay` and `kUCKeyTranslateNoDeadKeysMask`.
+priv const ACTION_DISPLAY: u16 = 3
+priv const NO_DEAD_KEYS: u32 = 1
+
+/// The unshifted character of every key code from 0 to 127, `""` where the layout has none that shows
+/// (arrows, Return, function keys). Main thread only. Changes with `News.KeyboardLayout`.
+pub fn key_labels() -> Vec<str> needs { Sys } {
+    pooled() {
+        let out: Vec<str> = []
+        // Input methods such as Pinyin have no layout data themselves; this asks for the layout under them.
+        let data: Option<Ref> = if own(Sys.layout()) is .Some(s) { Sys.layout_property(s, constant(Sys.layout_data_key())) } else { .None }
+        for code in 0..KEY_CODES {
+            let label = ""
+            if data is .Some(d) {
+                let dead: u32 = 0
+                let n: u64 = 0
+                let chars: [u16; 4] = [0; 4]
+                let rc = Sys.translate(Sys.data_ptr(d), code, ACTION_DISPLAY, 0, Sys.keyboard_type().to_u32(), NO_DEAD_KEYS, mut dead, 4, mut n, mut chars)
+                if rc == 0 && n > 0 && chars[0] > 0x20 && chars[0] != 0x7F && !(chars[0] >= 0xF700 && chars[0] <= 0xF8FF) {
+                    let bytes: Vec<u8> = []
+                    // A layout prints one BMP character per key, or a base and its combining marks.
+                    for c in chars[0..n] { let _ = bytes.push_scalar(c.to_u32()) }
+                    label = std.text.from_utf8_lossy(bytes)
+                }
+            }
+            out.push(label)
+        }
+        out
+    }
+}

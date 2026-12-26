@@ -1,0 +1,24 @@
+/// What `mac.live` needs from inside the package: things the app itself must never do.
+namespace mac
+
+/// Posts one press and release of F19, which no keyboard shortcut uses.
+pub fn press_f19() needs { Sys } {
+    pooled() {
+        for down in [1u8, 0] { Sys.post_event(1, Sys.autorelease(Sys.key_event(0, 80, down))) }
+    }
+}
+
+pub fn crash() needs { Sys } { Sys.abort() }
+
+pub fn pause_ms(ms: u32) needs { Sys } { let _ = Sys.usleep(ms * 1000) }
+
+/// `join_app_kit` once and `pump_app_kit` after every `Hub.wait` stand in for `panel`: WindowServer
+/// notifications only reach a process whose `NSApplication` takes its events.
+pub fn join_app_kit() needs { Sys } { pooled() { Sys.ns_app_finish(Sys.ns_app(Sys.ns_app_class())) } }
+
+pub fn pump_app_kit() needs { Sys } {
+    pooled() {
+        let app = Sys.ns_app(Sys.ns_app_class())
+        while Sys.ns_next_event(app, std.u64.MAX, .None, constant(Sys.default_mode()), 1) is .Some(e) { Sys.ns_send_event(app, e) }
+    }
+}

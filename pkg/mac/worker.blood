@@ -14,7 +14,10 @@ pub enum Job {
     /// Look for windows `ReadApp` doesn't list: other Spaces, background tabs. Uses up to `budget_ms`.
     FindWindows { pid: i32, ids: Vec<model.WindowId>, budget_ms: u64 }
     ReadBadges
+    /// Bring to the front of its app's windows, without switching apps. See `Hub.focus`.
     Raise { pid: i32, id: model.WindowId }
+    /// Unminimize and focus.
+    Restore { pid: i32, id: model.WindowId }
     Close { pid: i32, id: model.WindowId }
     Minimize { pid: i32, id: model.WindowId, on: bool }
     Fullscreen { pid: i32, id: model.WindowId, on: bool }
@@ -36,7 +39,7 @@ priv fn job_lane(j: Job) -> u64 {
     match j {
         .Watch { pid } | .Unwatch { pid } | .ReadApp { pid } | .ReadFocus { pid } => ax_lane(pid)
         .ReadWindow { pid, .. } | .FindWindows { pid, .. } | .Raise { pid, .. } | .Close { pid, .. } => ax_lane(pid)
-        .Minimize { pid, .. } | .Fullscreen { pid, .. } => ax_lane(pid)
+        .Restore { pid, .. } | .Minimize { pid, .. } | .Fullscreen { pid, .. } => ax_lane(pid)
         .Survey | .ReadSurfaces { .. } | .ReadBadges => SKY_LANE
         .Capture { id, .. } => IMAGE_LANE + id.raw.to_u64() % IMAGE_LANES
         .Icon { pid, .. } => IMAGE_LANE + pid.to_u64() % IMAGE_LANES
@@ -158,6 +161,11 @@ priv fn Desk.run(mut d: Desk, job: Job, out: std.sync.Sink<Notice>, hub: Bell) n
             }
         }
         .Raise { pid, id } => { let _ = d.with_window(pid, id) { el => Sys.ax_do(el, cf("AXRaise")) } }
+        .Restore { pid, id } => {
+            let _ = d.with_window(pid, id) { el => Sys.ax_set(el, cf("AXMinimized"), cf_bool(false)) }
+            bring_front(pid, id)
+            let _ = d.with_window(pid, id) { el => Sys.ax_do(el, cf("AXRaise")) }
+        }
         .Close { pid, id } => {
             let _ = d.with_window(pid, id) { el =>
                 let button: Option<Ref> = .None

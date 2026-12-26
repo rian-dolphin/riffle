@@ -41,6 +41,8 @@ loop {
 }
 ```
 
+WindowServer notifications (`News.WindowOrderedIn`, `SpaceChanged`, ...) reach us only in a process that has an `NSApplication` and takes its events, so `panel.pump()` has to run after every `wait`, even while no window of ours is open.
+
 `panel` should therefore call `finishLaunching`, never `[NSApp run]`. Mouse and key events for our windows come back from `panel.pump()` as values.
 
 ## A `for` binder of a `std.Copy` type parameter isn't copied

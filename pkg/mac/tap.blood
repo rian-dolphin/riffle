@@ -1,0 +1,255 @@
+/// Keyboard and trackpad events before any app sees them.
+namespace mac
+
+pub enum Input {
+    Key { down: bool, code: u16, flags: u64, repeat: bool, at: u64 }
+    /// A modifier went down or up; `flags` is what is held now.
+    Flags { code: u16, flags: u64, at: u64 }
+    /// Every finger on the trackpad. macOS mixes in frames without any.
+    Touches { touches: Vec<Touch>, at: u64 }
+    /// macOS had switched the tap off (it does when a callback is slow), so events are missing: forget what
+    /// was held. Already back on.
+    Interrupted
+}
+
+@derive(Copy, Eq, Show)
+pub struct Touch {
+    /// Stays the same while the finger does.
+    pub id: u64
+    pub phase: TouchPhase
+    /// `0..1` from the trackpad's bottom left.
+    pub x: f64
+    pub y: f64
+}
+
+@derive(Copy, Eq, Show)
+pub enum TouchPhase { Began, Moved, Still, Ended }
+
+pub enum Verdict {
+    Pass
+    /// Nothing else gets this event.
+    Swallow
+    /// For `Touches`: pass it, but the next ones may be swallowed. Swallowing needs a tap that every
+    /// gesture, and every mouse move behind it, waits for, so it only exists between `Arm` and `Pass`.
+    /// A `Swallow` that no `Arm` came before misses its first event.
+    Arm
+}
+
+/// `keys`, `detect` and `absorb` are `CFMachPort`s.
+@derive(Copy)
+@repr(C) priv struct TapMem { keys: u64, detect: u64, absorb: u64, at_loop: u64, armed: u64, swallow: u64 }
+priv const TAP_BYTES: u64 = 48
+
+/// Control of a tap, from any thread.
+@derive(Copy)
+pub struct Tap { priv addr: u64 }
+
+priv const TYPE_KEY_DOWN: u32 = 10
+priv const TYPE_KEY_UP: u32 = 11
+priv const TYPE_FLAGS: u32 = 12
+priv const TYPE_GESTURE: u32 = 29
+/// Types from here up say the tap was switched off.
+priv const TYPE_OFF: u32 = 0xFFFF_FFFE
+
+priv const FIELD_REPEAT: u32 = 8
+priv const FIELD_CODE: u32 = 9
+
+pub fn Tap.new() -> Tap needs { Sys } {
+    let addr = Sys.alloc_c(TAP_BYTES)
+    let t = Tap { addr }
+    tap_save(t, TapMem { keys: 0, detect: 0, absorb: 0, at_loop: 0, armed: 0, swallow: 0 })
+    t
+}
+
+/// Only once `run` has returned.
+pub fn Tap.free(t: Tap) needs { Sys } { Sys.free_c(t.addr) }
+
+priv fn tap_load(t: Tap) -> TapMem needs { Sys } {
+    let m = TapMem { keys: 0, detect: 0, absorb: 0, at_loop: 0, armed: 0, swallow: 0 }
+    Sys.peek_tap(mut m, t.addr, TAP_BYTES)
+    m
+}
+
+priv fn tap_save(t: Tap, m: TapMem) needs { Sys } { Sys.poke_tap(t.addr, m, TAP_BYTES) }
+
+/// Runs the tap on this thread, which should do nothing else: all typing waits for `f`. Returns after
+/// `stop`, or after `seconds` when not `0`; `false` at once without Accessibility permission.
+///
+/// While a password field has the keyboard, macOS sends no `Key` at all, only `Flags`: see `secure_input`.
+pub fn Tap.run(t: Tap, gestures: bool, seconds: f64, f: (Input) -> Verdict) -> bool needs { Sys } {
+    let forever: f64 = 1e10
+    let length = if seconds > 0.0 { seconds } else { forever }
+    let touchpad: u8 = if gestures { 1 } else { 0 }
+    Sys.tap_run({ _proxy, kind, event, _ctx =>
+        if kind >= TYPE_OFF {
+            t.enable()
+            let _ = f(Input.Interrupted)
+            event
+        } else {
+            let verdict = pooled() { => f(decode_input(kind, event)) }
+            if kind == TYPE_GESTURE {
+                arm(t, verdict)
+                event
+            } else if verdict is .Swallow { 0 } else { event }
+        }
+    }, std.ffi.Ctx.null(), t.addr, length, touchpad) != 0
+}
+
+pub fn Tap.stop(t: Tap) needs { Sys } {
+    let m = tap_load(t)
+    if m.at_loop != 0 { Sys.loop_stop(m.at_loop) }
+}
+
+/// Switches the tap back on if macOS switched it off. Worth calling after waking or unlocking.
+pub fn Tap.enable(t: Tap) needs { Sys } {
+    let m = tap_load(t)
+    for port in [m.keys, m.detect] { if port != 0 && Sys.tap_enabled(port) == 0 { Sys.tap_enable(port, 1) } }
+    if m.absorb != 0 && m.armed != 0 { Sys.tap_enable(m.absorb, 1) }
+}
+
+priv fn arm(t: Tap, v: Verdict) needs { Sys } {
+    let m = tap_load(t)
+    let armed: u64 = if v is .Pass { 0 } else { 1 }
+    if armed != m.armed { Sys.tap_enable(m.absorb, armed.to_u8()) }
+    m.armed = armed
+    m.swallow = if v is .Swallow { 1 } else { 0 }
+    tap_save(t, m)
+}
+
+priv fn decode_input(kind: u32, event: u64) -> Input needs { Sys } {
+    let at = Sys.event_time(event)
+    if kind == TYPE_GESTURE { return .Touches { touches: read_touches(event), at } }
+    let code = Sys.event_int(event, FIELD_CODE).to_u16()
+    let flags = Sys.event_flags(event)
+    if kind == TYPE_FLAGS { return .Flags { code, flags, at } }
+    .Key { down: kind == TYPE_KEY_DOWN, code, flags, repeat: Sys.event_int(event, FIELD_REPEAT) != 0, at }
+}
+
+/// Fingers only: a resting palm, a touch screen or the Touch Bar don't count.
+priv fn read_touches(event: u64) -> Vec<Touch> needs { Sys } {
+    let out: Vec<Touch> = []
+    let .Some(e) = Sys.ns_event(Sys.event_class(), event) else { return out }
+    let .Some(set) = Sys.touches(e) else { return out }
+    for t in elements(.Some(Sys.set_items(set))) {
+        // `NSTouchTypeIndirect`
+        if Sys.touch_type(t) != 1 || Sys.touch_resting(t) != 0 { continue }
+        // The position throws for some touches Universal Control reports.
+        let spot = Sys.alloc_c(24)
+        defer Sys.free_c(spot)
+        Sys.poke_u64(spot, [t.raw], 8)
+        let thrown: Option<Ref> = .None
+        if Sys.guarded(Sys.touch_position_fn(), spot, mut thrown) != 0 {
+            if thrown is .Some(x) { Sys.release(x) }
+            continue
+        }
+        let p = Point { x: 0.0, y: 0.0 }
+        Sys.peek_point(mut p, spot + 8, 16)
+        out.push(Touch {
+            id: Sys.hash(Sys.touch_identity(t))
+            phase: match Sys.touch_phase(t) { 1 => .Began, 2 => .Moved, 4 => .Still, _ => .Ended }
+            x: p.x
+            y: p.y
+        })
+    }
+    out
+}
+
+@c_fn("mac_touch_position")
+priv fn touch_position_body(spot: u64) {
+    provide { Sys } {
+        let raw: u64 = 0
+        Sys.peek_u64(mut raw, spot, 8)
+        Sys.poke_point(spot + 8, Sys.touch_position(Ref { raw }), 16)
+    }
+}
+
+/// The swallowing half of the trackpad tap: applies the verdict `Tap.run` reached for the same event.
+@c_fn("mac_absorb")
+priv fn absorb(_proxy: u64, kind: u32, event: u64, ctx: u64) -> u64 {
+    provide { Sys } { if kind == TYPE_GESTURE && tap_load(Tap { addr: ctx }).swallow != 0 { 0 } else { event } }
+}
+
+@c_fn("mac_tap_body")
+priv fn tap_body(cb: u64, ctx: u64, addr: u64, seconds: f64, gestures: u8) -> u8 {
+    provide { Sys } {
+        let t = Tap { addr }
+        let keys = Sys.tap_new(1, 0, 0, 1u64 << TYPE_KEY_DOWN | 1u64 << TYPE_KEY_UP | 1u64 << TYPE_FLAGS, cb, ctx)
+        if keys == 0 { return 0 }
+        // Of two taps in one place, the later one hears first: `detect` decides, then `absorb` acts. They
+        // listen where the trackpad's raw touches still are, before the session.
+        let touch: u64 = 1u64 << TYPE_GESTURE
+        let absorb = if gestures != 0 { Sys.tap_new(0, 0, 0, touch, Sys.absorb_fn().raw(), addr) } else { 0 }
+        let detect = if gestures != 0 { Sys.tap_new(0, 0, 1, touch, cb, ctx) } else { 0 }
+        if absorb != 0 { Sys.tap_enable(absorb, 0) }
+        let here = Sys.loop_current()
+        let mode = constant(Sys.default_mode())
+        let sources: Vec<u64> = []
+        for port in [keys, absorb, detect] {
+            if port == 0 { continue }
+            let source = Sys.port_source(0, port, 0)
+            Sys.loop_add(here, source, mode)
+            sources.push(source)
+        }
+        tap_save(t, TapMem { keys, detect, absorb, at_loop: here, armed: 0, swallow: 0 })
+        let _ = Sys.loop_run(mode, seconds, 0)
+        tap_save(t, TapMem { keys: 0, detect: 0, absorb: 0, at_loop: 0, armed: 0, swallow: 0 })
+        for port in [keys, absorb, detect] { if port != 0 { Sys.port_end(port) } }
+        for source in sources { Sys.release_raw(source) }
+        for port in [keys, absorb, detect] { if port != 0 { Sys.release_raw(port) } }
+        1
+    }
+}
+
+/// Whether some app has secure input on (a password field, or a terminal's Secure Keyboard Entry). Taps
+/// get no key presses then, so the system's own Command-Tab should be on.
+pub fn secure_input() -> bool needs { Sys } { Sys.secure_input() != 0 }
+
+/// `CGSSymbolicHotKey`s of Command-Tab and Command-Shift-Tab. The Dock takes these before any tap.
+priv const SWITCHER_HOTKEYS: [i32; 2] = [1, 2]
+
+/// Turns the system's own Command-Tab on or off. Off outlives the process: use `CommandTab.take`.
+pub fn set_system_command_tab(on: bool) needs { Sys } {
+    for id in SWITCHER_HOTKEYS { let _ = Sys.hotkey_set(id, if on { 1 } else { 0 }) }
+}
+
+pub fn system_command_tab() -> bool needs { Sys } { Sys.hotkey_on(1) != 0 }
+
+/// The system's Command-Tab, switched off for as long as this process lives, however it dies.
+pub linear struct CommandTab { priv keeper: std.sys.PipeChild }
+
+/// The argument `CommandTab.take` starts this program with again; its `main` must answer with
+/// `restore_command_tab` and nothing else.
+pub const RESTORE_VERB: str = "__restore-command-tab"
+
+/// Starts the helper that switches Command-Tab back on, then switches it off.
+pub fn CommandTab.take() -> CommandTab needs { Sys, std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command(exe_path())
+    cmd.args.push(RESTORE_VERB.clone())
+    let keeper = std.sys.spawn_stdin(cmd)?
+    set_system_command_tab(false)
+    CommandTab { keeper }
+}
+
+pub fn CommandTab.give_back(move c: CommandTab) needs { Sys, std.sys.Process } {
+    let CommandTab { keeper } = c
+    set_system_command_tab(true)
+    try { let _ = keeper.close_exit()? } catch { std.sys.IoError { .. } => {} }
+}
+
+/// The helper: waits until the process that started it is gone, whatever killed it.
+pub fn restore_command_tab() needs { Sys, std.sys.Stdio } {
+    // Ctrl-C or a closed terminal signals the whole group; `1` is `SIG_IGN`.
+    for s in [1i32, 2, 3, 15] { let _ = Sys.signal(s, 1) }
+    let _ = try { std.sys.Stdio.read_all_bytes(std.u64.MAX)? }
+    set_system_command_tab(true)
+}
+
+/// This program's own file.
+pub fn exe_path() -> str needs { Sys } {
+    let buf: Vec<u8> = Vec.filled(4096, 0)
+    let size: u32 = 4096
+    let _ = Sys.exe_path(mut buf, mut size)
+    let n: u64 = 0
+    while n < 4096 && buf[n] != 0 { n += 1 }
+    std.text.from_utf8_lossy(buf.view_of()[0..n])
+}

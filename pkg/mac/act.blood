@@ -1,0 +1,70 @@
+/// Things done to windows and apps.
+namespace mac
+
+/// `kCPSUserGenerated`: without it macOS may refuse the switch.
+priv const FRONT_USER: u32 = 0x200
+
+/// Gives a window the keyboard and brings it, alone of its app's windows, to the front, switching to its
+/// Space when it is on another one. Pass whether it is minimized, as that has to be undone first.
+///
+/// The switch itself needs no answer from the app, so it happens now, on this thread; the raise that settles
+/// the order among the app's own windows goes to a worker.
+pub fn Hub.focus(h: Hub, pid: i32, id: model.WindowId, minimized: bool) needs { Sys } {
+    if minimized {
+        h.ask(.Restore { pid, id })
+    } else {
+        bring_front(pid, id)
+        h.ask(.Raise { pid, id })
+    }
+}
+
+priv fn bring_front(pid: i32, id: model.WindowId) needs { Sys } {
+    let p = Psn { high: 0, low: 0 }
+    if Sys.psn_of(pid, mut p) != 0 { return }
+    let _ = Sys.front_process(p, id.raw, FRONT_USER)
+    // Two of the app's windows can both look focused unless the target also sees a click. A real one would
+    // press something, so this one is far off any screen; the up keeps apps that track the button from
+    // waiting for it. `held` keeps a drag in progress alive.
+    let held: u8 = if Sys.button_down(0, 0) != 0 { 1 } else { 0 }
+    for down in [true, false] { let _ = Sys.post_record(p, click_record(id, down, held)) }
+}
+
+/// A `CGSEventRecord`: 0xF8 bytes, padded because the WindowServer reads past them.
+priv fn click_record(id: model.WindowId, down: bool, held: u8) -> Vec<u8> {
+    let r: Vec<u8> = Vec.filled(0x100, 0)
+    r[0x04] = 0xF8
+    r[0x08] = if down { 1 } else { 2 }
+    r[0x3A] = 0x10
+    r[0xC4] = held
+    let far = std.f64.to_bits(300_000.0)
+    // Screen and window coordinates, x and y each.
+    for at in [0x10u64, 0x18, 0x20, 0x28] { put_le(mut r, at, far, 8) }
+    put_le(mut r, 0x3C, id.raw.to_u64(), 4)
+    r
+}
+
+priv fn put_le(mut to: Vec<u8>, at: u64, value: u64, bytes: u64) {
+    for i in 0..bytes { to[at + i] = (value >> (i * 8)).to_u8() }
+}
+
+/// Opens the app again, as clicking its Dock icon does: an app without windows makes one.
+pub fn reopen(pid: i32) needs { Sys } {
+    pooled() {
+        if Sys.app_for_pid(Sys.app_class(), pid) is .Some(app) && Sys.app_url(app) is .Some(url) {
+            Sys.open_app(Sys.workspace(Sys.workspace_class()), url, Sys.open_config(Sys.open_config_class()), .None)
+        }
+    }
+}
+
+pub fn set_app_hidden(pid: i32, hidden: bool) needs { Sys } {
+    pooled() {
+        if Sys.app_for_pid(Sys.app_class(), pid) is .Some(app) { let _ = if hidden { Sys.app_hide(app) } else { Sys.app_unhide(app) } }
+    }
+}
+
+/// Asks the app to quit; it may first ask about unsaved work.
+pub fn quit_app(pid: i32) needs { Sys } {
+    pooled() { if Sys.app_for_pid(Sys.app_class(), pid) is .Some(app) { let _ = Sys.app_quit(app) } }
+}
+
+pub fn move_cursor(x: f64, y: f64) needs { Sys } { let _ = Sys.warp(Point { x, y }) }
