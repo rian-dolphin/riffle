@@ -307,11 +307,13 @@ priv fn Daemon.follow_login_item(d: Daemon) needs { mac.Sys } {
     if (wanted && now is .Off) || (!wanted && now is .On) { let _ = mac.set_login_item(wanted) }
 }
 
-/// Whether a shortcut is the system's own Command-Tab.
+/// Whether a shortcut is the system's own Command-Tab, or its reverse with Shift. With any other modifier
+/// macOS leaves the key to us, and Command-Tab has to go on working.
 priv fn wants_command_tab(b: keys.Bindings) -> bool {
     for i in 0..b.count {
         let s = b.slots[i]
-        if s.hold.has(keys.Mods.of(keys.CMD)) && s.next.key == .Some(keys.KEY_TAB) { return true }
+        let mods = s.hold.or(s.next.mods).without(keys.Mods.of(keys.SHIFT | keys.FN))
+        if s.next.key == .Some(keys.KEY_TAB) && mods == keys.Mods.of(keys.CMD) { return true }
     }
     false
 }
