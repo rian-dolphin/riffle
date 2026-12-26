@@ -70,6 +70,8 @@ OS notices -> mac.Notice -> track.Event -> track.reduce -> effects, run after th
 - **Clicks outside** the panel are swallowed by a tap that is switched on only while the panel is up.
 - **Command-Tab.** The system's is off only while a shortcut needs it, our tap runs and no password field has the
   keyboard. A helper process switches it on again however the daemon ends.
+- **If main gets stuck,** the tap notices after three seconds that nobody takes its orders: it cancels the session, lets
+  every key and click through and switches the system's Command-Tab on, until main is back.
 - **Once a second** main looks at what macOS doesn't announce: the config file, permissions, secure input.
 - While the settings window is in front the shortcuts are off, so that it can record them.
 - Coordinates are global, top-left origin, in points everywhere except inside `panel`.
