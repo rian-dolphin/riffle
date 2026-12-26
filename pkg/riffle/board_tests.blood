@@ -1,4 +1,4 @@
-namespace alttab
+namespace riffle
 
 priv const ALT_FLAG: u64 = 0x8_0000
 priv const TAB: u16 = 48
@@ -32,7 +32,7 @@ test "closing an old session leaves the one the tap has opened since" {
     assert b.machine.session() is .None
 }
 
-/// The switcher open for good, as `alttab show` leaves it, its panel in the middle of the screen.
+/// The switcher open for good, as `riffle show` leaves it, its panel in the middle of the screen.
 priv fn open_board() -> Board {
     let b = new_board()
     let r = b.machine.open_external(b.bindings, 0)

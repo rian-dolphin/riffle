@@ -37,7 +37,7 @@ pub fn main() -> u8 {
         for dark in [false, true] {
             let mode = if dark { "dark" } else { "light" }
             let lang = l10n.choose(p.general.language, [])
-            let s = settings.State { prefs: p.clone(), lang, dark, version: "0.1.0", config_path: "~/.config/alttab/config.toml" }
+            let s = settings.State { prefs: p.clone(), lang, dark, version: "0.1.0", config_path: "~/.config/riffle/config.toml" }
             for page in settings.all_pages() {
                 settings.update(mut s, .Show(page))
                 if !shoot(mut s, "$dir/${l10n.text(.English, settings.page_title(page))}-$mode.png") { return 1 }

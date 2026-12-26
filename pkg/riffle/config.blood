@@ -1,12 +1,12 @@
 /// Where the files are, and following the config file.
-namespace alttab
+namespace riffle
 
 /// Overrides the config file's path. A daemon started with it keeps its socket beside that file and leaves
 /// login items alone, so a test can't disturb the real one.
-priv const CONFIG_VAR: str = "ALTTAB_CONFIG"
+priv const CONFIG_VAR: str = "RIFFLE_CONFIG"
 
 /// Makes the daemon quit by itself, so that a test that dies leaves nothing running.
-priv const SECONDS_VAR: str = "ALTTAB_SECONDS"
+priv const SECONDS_VAR: str = "RIFFLE_SECONDS"
 
 /// Whether macOS allows it. A test can take the permission away with a file next to its config, as
 /// nothing else can without touching the real ones.
@@ -38,8 +38,8 @@ priv fn find_paths() -> Paths needs { std.sys.Env } {
     let base = std.sys.Env.var("XDG_CONFIG_HOME") ?? ""
     if base == "" { base = std.path.join(home, ".config") }
     Paths {
-        config: std.path.join(base, "alttab-blood/config.toml")
-        socket: std.path.join(home, "Library/Application Support/alttab-blood/sock")
+        config: std.path.join(base, "riffle/config.toml")
+        socket: std.path.join(home, "Library/Application Support/riffle/sock")
         is_test: false
     }
 }

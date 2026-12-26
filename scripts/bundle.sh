@@ -1,8 +1,8 @@
 #!/bin/sh
-# Builds the alttab binary (unless --binary is given) and wraps it in "dist/AltTab Blood.app".
+# Builds the riffle binary (unless --binary is given) and wraps it in "dist/Riffle.app".
 #
 # Usage: scripts/bundle.sh [--binary PATH] [--out DIR] [--reset-permissions]
-#   --binary PATH  use this executable instead of building alttab.main
+#   --binary PATH  use this executable instead of building riffle.main
 #   --out DIR      output directory (default: dist/ in the repo)
 #   --reset-permissions
 #                  forget what macOS allowed earlier builds of this app (and only this app)
@@ -37,27 +37,27 @@ done
 
 version=$(tr -d '[:space:]' < "$root/resources/VERSION")
 identity=${SIGN_IDENTITY:--}
-app="$out/AltTab Blood.app"
+app="$out/Riffle.app"
 
 if [ -z "$binary" ]; then
 	command -v blood >/dev/null 2>&1 || { echo "bundle.sh: blood not found on PATH (need Blood 0.0.23)" >&2; exit 1; }
-	binary="$root/build/alttab"
+	binary="$root/build/riffle"
 	mkdir -p "$root/build"
-	echo "building alttab.main (release) -> $binary"
-	(cd "$root" && blood build alttab.main --release -o "$binary")
+	echo "building riffle.main (release) -> $binary"
+	(cd "$root" && blood build riffle.main --release -o "$binary")
 fi
 [ -x "$binary" ] || { echo "bundle.sh: not an executable: $binary" >&2; exit 1; }
 
 said=$("$binary" version)
-[ "$said" = "alttab $version" ] || { echo "bundle.sh: resources/VERSION is $version but the binary says: $said" >&2; exit 1; }
+[ "$said" = "riffle $version" ] || { echo "bundle.sh: resources/VERSION is $version but the binary says: $said" >&2; exit 1; }
 
 # Only this app's bundle path is removed; nothing else in the output directory is touched.
 rm -rf "$app"
 contents="$app/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources"
 
-cp "$binary" "$contents/MacOS/alttab"
-chmod 755 "$contents/MacOS/alttab"
+cp "$binary" "$contents/MacOS/riffle"
+chmod 755 "$contents/MacOS/riffle"
 sed "s/__VERSION__/$version/g" "$root/resources/Info.plist.in" > "$contents/Info.plist"
 printf 'APPL????' > "$contents/PkgInfo"
 cp "$root/resources/AppIcon.icns" "$contents/Resources/AppIcon.icns"
@@ -70,8 +70,8 @@ codesign --verify --strict --verbose=2 "$app"
 
 echo "built $app (version $version, signed with: $identity)"
 if [ "$reset" = yes ]; then
-	tccutil reset Accessibility dev.alttab-blood.app
-	tccutil reset ScreenCapture dev.alttab-blood.app
+	tccutil reset Accessibility io.github.rian-dolphin.riffle
+	tccutil reset ScreenCapture io.github.rian-dolphin.riffle
 elif [ "$identity" = "-" ]; then
 	echo "note: ad hoc signature. Permissions given to an earlier build don't apply to this one, though System"
 	echo "      Settings still shows them on. Build with --reset-permissions to clear them, or run"

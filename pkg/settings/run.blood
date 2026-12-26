@@ -19,7 +19,7 @@ priv const POLL_MS: i64 = 700
 priv fn open_target(path: str, link: Link) needs { std.sys.Process } {
     let cmd = std.sys.command("/usr/bin/open")
     match link {
-        .SourceCode => cmd.args.push("https://github.com/rian-dolphin/alttab-blood")
+        .SourceCode => cmd.args.push("https://github.com/rian-dolphin/riffle")
         .AltTab => cmd.args.push("https://github.com/lwouis/alt-tab-macos")
         .Blood => cmd.args.push("https://github.com/anomalyco/blood")
         .TrackpadSettings => cmd.args.push("x-apple.systempreferences:com.apple.Trackpad-Settings.extension")

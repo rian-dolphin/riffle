@@ -1,5 +1,5 @@
 /// One opening of the switcher, and the panel's scene for it.
-namespace alttab
+namespace riffle
 
 priv struct Session {
     /// `Board.serial` of this opening.

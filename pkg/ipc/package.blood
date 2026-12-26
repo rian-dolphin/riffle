@@ -1,4 +1,4 @@
-/// `ipc`: the `alttab` command line, and the requests it sends the running daemon over a Unix socket.
+/// `ipc`: the `riffle` command line, and the requests it sends the running daemon over a Unix socket.
 Package {
     name: "ipc"
     version: "0.1.0"

@@ -7,7 +7,7 @@ priv const TAB: u16 = 48
 priv const BACKTICK: u16 = 50
 priv const ESCAPE: u16 = 53
 /// The test app that has a bundle: only such an app can be opened again or be handed files.
-priv const BUNDLED: str = "dev.alttab-blood.e2e"
+priv const BUNDLED: str = "io.github.rian-dolphin.riffle.e2e"
 
 priv fn window_env(folder: str, name: str) -> Vec<str> needs { std.sys.Env } {
     let env: Vec<str> = ["E2E_COMMANDS=$folder/$name.cmd"]
@@ -458,7 +458,7 @@ fn Rig.launch_gamma(mut r: Rig, titles: Vec<str>) needs { World, std.sys.Stdio, 
     for t in titles { args.push(t.clone()) }
     let env = window_env(r.folder, "gamma")
     if r.stubborn { env.push("E2E_STAYS=1") }
-    let app = std.path.join(std.path.parent(r.alttab) ?? ".", "E2E.app/Contents/MacOS/e2e-window")
+    let app = std.path.join(std.path.parent(r.riffle) ?? ".", "E2E.app/Contents/MacOS/e2e-window")
     let g = child(app, args, "${r.folder}/gamma.log", .Some(env))?
     if move std.mem.replace(mut r.gamma, .Some(g)) is .Some(old) { old.abort() }
     r.pause(900)
@@ -661,7 +661,7 @@ fn Rig.menu(mut r: Rig) needs { World, std.sys.Stdio, std.sys.Unix, std.sys.Net,
     r.pick_menu(2)
     let settings: i32 = 0
     let up = r.until(4000) { mut q =>
-        for a in mac.apps() { if a.executable == q.alttab && a.pid != pid { settings = a.pid } }
+        for a in mac.apps() { if a.executable == q.riffle && a.pid != pid { settings = a.pid } }
         settings != 0 && mac.frontmost() == settings
     }
     r.check("Settings opens the settings window in front", up, "front is ${mac.frontmost()}")
@@ -693,9 +693,9 @@ fn Rig.press_in(mut r: Rig, w: model.Rect, x: f64, y: f64) needs { World, std.sy
 
 fn Rig.settings_window(mut r: Rig) needs { World, std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Process, std.sys.Env } fails { std.sys.IoError } {
     let home = mac.cursor()
-    let env: Vec<str> = ["ALTTAB_CONFIG=${r.folder}/config.toml"]
+    let env: Vec<str> = ["RIFFLE_CONFIG=${r.folder}/config.toml"]
     for name in ["HOME", "PATH", "TMPDIR", "USER"] { if std.sys.Env.var(name) is .Some(v) { env.push("$name=$v") } }
-    let window = child(r.alttab, ["settings"], "${r.folder}/settings.log", .Some(env))?
+    let window = child(r.riffle, ["settings"], "${r.folder}/settings.log", .Some(env))?
     let pid = window.pid().to_i32()
     let at: Option<mac.Surface> = .None
     let _ = r.until(4000) { _ =>

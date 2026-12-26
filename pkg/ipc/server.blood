@@ -25,7 +25,7 @@ pub enum ServerError {
 
 pub fn ServerError.message(e: ServerError) -> str {
     match e {
-        .AlreadyRunning => "AltTab is already running."
+        .AlreadyRunning => "Riffle is already running."
         .Io { error } => "Can't open the command socket: $error"
     }
 }

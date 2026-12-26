@@ -5,17 +5,17 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleExecutable</key>
-	<string>alttab</string>
+	<string>riffle</string>
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
-	<string>dev.alttab-blood.app</string>
+	<string>io.github.rian-dolphin.riffle</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>AltTab Blood</string>
+	<string>Riffle</string>
 	<key>CFBundleDisplayName</key>
-	<string>AltTab Blood</string>
+	<string>Riffle</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -31,6 +31,6 @@
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSHumanReadableCopyright</key>
-	<string>Copyright (c) 2026 the AltTab Blood authors. Licensed under the GNU General Public License v3.0 (GPL-3.0); see LICENSE.</string>
+	<string>Copyright (c) 2026 the Riffle authors. Licensed under the GNU General Public License v3.0 (GPL-3.0); see LICENSE.</string>
 </dict>
 </plist>

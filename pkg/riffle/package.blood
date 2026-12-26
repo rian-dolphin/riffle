@@ -1,9 +1,9 @@
-/// `alttab`: the app. Wires the other packages together, answers the command line, and is the only
+/// `riffle`: the app. Wires the other packages together, answers the command line, and is the only
 /// `main` that ships.
 Package {
-    name: "alttab"
+    name: "riffle"
     version: "0.1.0"
-    entry: "alttab.main"
+    entry: "riffle.main"
     deps: [
         Dep { name: "model" }
         Dep { name: "l10n" }

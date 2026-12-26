@@ -1,6 +1,6 @@
 /// The driver: starts a daemon with a config of its own, two test apps, and checks what each gesture ends in.
 ///
-///     e2e ALTTAB WINDOW_APP FOLDER [CASE...]
+///     e2e RIFFLE WINDOW_APP FOLDER [CASE...]
 ///
 /// The shortcuts are ctrl+alt with F19 or F18, which nothing uses, and every other app is an exception, so
 /// only the test windows are listed. The app that was in front gets it back.
@@ -58,7 +58,7 @@ extern service Post {
 linear struct Rig {
     hub: mac.Hub
     folder: str
-    alttab: str
+    riffle: str
     daemon: Option<std.sys.IoChild>
     alpha: std.sys.IoChild
     beta: std.sys.IoChild
@@ -141,7 +141,7 @@ fn ours_in_front() -> bool needs { mac.Sys } {
     let pid = mac.frontmost()
     if pid == 0 || pid == mac.own_pid() { return pid != 0 }
     let .Some(a) = mac.app(pid) else { return false }
-    a.executable.ends_with("/e2e-window") || a.executable.ends_with("/build/alttab")
+    a.executable.ends_with("/e2e-window") || a.executable.ends_with("/build/riffle")
 }
 
 fn send(code: u16, down: bool, flags: u64) needs { World, std.sys.Stdio } {
@@ -317,9 +317,9 @@ fn Rig.configure(mut r: Rig, change: (str, str)) needs { World, std.sys.Stdio, s
 }
 
 fn Rig.start_daemon(mut r: Rig) needs { World, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
-    let env: Vec<str> = ["ALTTAB_CONFIG=${r.folder}/config.toml", "ALTTAB_TRACE=1", "ALTTAB_SECONDS=300"]
+    let env: Vec<str> = ["RIFFLE_CONFIG=${r.folder}/config.toml", "RIFFLE_TRACE=1", "RIFFLE_SECONDS=300"]
     for name in ["HOME", "PATH", "TMPDIR", "USER"] { if std.sys.Env.var(name) is .Some(v) { env.push("$name=$v") } }
-    let started = child(r.alttab, [], "${r.folder}/daemon.log", .Some(env))?
+    let started = child(r.riffle, [], "${r.folder}/daemon.log", .Some(env))?
     if move std.mem.replace(mut r.daemon, .Some(started)) is .Some(old) { stop(move old) }
     // Up once it lists every test window.
     let end = mac.now() + 5000 * MS
@@ -332,7 +332,7 @@ fn Rig.start_daemon(mut r: Rig) needs { World, std.sys.Stdio, std.sys.Process, s
     }
 }
 
-/// The test windows as `alttab list` has them.
+/// The test windows as `riffle list` has them.
 fn Rig.listed(r: Rig) -> Vec<ipc.Row> needs { std.sys.Unix, std.sys.Net, std.sys.Poll } {
     match (ipc.ask("${r.folder}/sock", .List, 3000) ?? .Done) {
         .Windows { rows } => [w.clone() for w in rows if w.title.starts_with("e2e ")]
@@ -677,7 +677,7 @@ fn Rig.run(mut r: Rig, name: str) needs { World, std.sys.Stdio, std.sys.Unix, st
         }
         "cli" => {
             let _ = ipc.ask("${r.folder}/sock", .Show { shortcut: 0 }, 3000) ?? .Done
-            r.check("`alttab show` opens the switcher", r.heard("shown", 500) is .Some(_), "not in the trace")
+            r.check("`riffle show` opens the switcher", r.heard("shown", 500) is .Some(_), "not in the trace")
             r.pause(600)
             tap(124, 0x80_0000)
             tap(36, 0)
@@ -728,9 +728,9 @@ fn Rig.run(mut r: Rig, name: str) needs { World, std.sys.Stdio, std.sys.Unix, st
             r.start_daemon()?
         }
         "settings" => {
-            let env: Vec<str> = ["ALTTAB_CONFIG=${r.folder}/config.toml"]
+            let env: Vec<str> = ["RIFFLE_CONFIG=${r.folder}/config.toml"]
             for name in ["HOME", "PATH", "TMPDIR", "USER"] { if std.sys.Env.var(name) is .Some(v) { env.push("$name=$v") } }
-            let window = child(r.alttab, ["settings"], "${r.folder}/settings.log", .Some(env))?
+            let window = child(r.riffle, ["settings"], "${r.folder}/settings.log", .Some(env))?
             let pid = window.pid().to_i32()
             r.pause(2500)
             r.check("the settings window comes to the front", mac.frontmost() == pid, "front is ${mac.frontmost()}, not $pid")
@@ -850,7 +850,7 @@ priv const CASES: [str; 35] = [
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Threads } {
     let args = std.os.args()
     if args.len() < 3 {
-        say("usage: e2e ALTTAB WINDOW_APP FOLDER [CASE...]")
+        say("usage: e2e RIFFLE WINDOW_APP FOLDER [CASE...]")
         return 2
     }
     provide { mac.Sys, Post } {
@@ -882,7 +882,7 @@ priv fn drive(args: Vec<str>) -> u8 needs { World, std.sys.Stdio, std.sys.Env, s
         }
     }
     let hub = mac.Hub.open()
-    let r = Rig { hub, folder, alttab: args[0].clone(), daemon: .None, alpha, beta, watch: watch_for_people() }
+    let r = Rig { hub, folder, riffle: args[0].clone(), daemon: .None, alpha, beta, watch: watch_for_people() }
     r.pause(800)
     let outcome = try { r.all(args)? }
     // Whatever happened, no modifier stays down.

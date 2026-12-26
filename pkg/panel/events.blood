@@ -170,15 +170,15 @@ priv fn drop(this: Obj, cmd: Sel, info: Option<Obj>) -> i64 {
 
 /// Our Objective-C classes, registered once per process.
 priv fn register_classes() needs { Kit } {
-    let window = Kit.allocate_class(class(c"NSPanel"), c"AltTabPanel", 0)
+    let window = Kit.allocate_class(class(c"NSPanel"), c"RifflePanel", 0)
     let _ = Kit.add_method(window, Kit.selector(c"canBecomeKeyWindow"), Kit.key_imp(), c"B@:")
     Kit.register_class(window)
-    let target = Kit.allocate_class(class(c"NSObject"), c"AltTabTarget", 0)
+    let target = Kit.allocate_class(class(c"NSObject"), c"RiffleTarget", 0)
     let _ = Kit.add_method(target, Kit.selector(c"pick:"), Kit.pick_imp(), c"v@:@")
     let _ = Kit.add_method(target, Kit.selector(c"applicationShouldHandleReopen:hasVisibleWindows:"), Kit.reopen_imp(), c"B@:@B")
     let _ = Kit.add_method(target, Kit.selector(c"applicationShouldTerminate:"), Kit.terminate_imp(), c"Q@:@")
     Kit.register_class(target)
-    let view = Kit.allocate_class(class(c"NSView"), c"AltTabView", 0)
+    let view = Kit.allocate_class(class(c"NSView"), c"RiffleView", 0)
     // Top-left origin, for the view and the layers in it.
     let _ = Kit.add_method(view, Kit.selector(c"isFlipped"), Kit.yes_imp(), c"B@:")
     let _ = Kit.add_method(view, Kit.selector(c"draggingEntered:"), Kit.drag_over_imp(), c"Q@:@")

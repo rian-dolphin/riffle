@@ -1,5 +1,5 @@
 /// The reads `track` asked for that are waiting for their time.
-namespace alttab
+namespace riffle
 
 priv struct Waiting { at: u64, effect: track.Effect }
 

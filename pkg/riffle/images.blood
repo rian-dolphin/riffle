@@ -1,5 +1,5 @@
 /// Pictures kept between openings, so the panel can show at once and freshen them afterwards.
-namespace alttab
+namespace riffle
 
 /// Enough for some fifty windows on a Retina screen.
 priv const THUMB_BYTES: u64 = 64_000_000

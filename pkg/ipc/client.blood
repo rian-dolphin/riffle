@@ -14,11 +14,11 @@ pub enum ClientError {
 
 pub fn ClientError.message(e: ClientError) -> str {
     match e {
-        .NotRunning => "AltTab isn't running. Start it with `alttab`."
-        .TimedOut => "AltTab didn't answer in time."
-        .Closed => "AltTab closed the connection without answering."
-        .Protocol { error } => "Bad answer from AltTab: ${error.message()}"
-        .Io { error } => "Can't talk to AltTab: $error"
+        .NotRunning => "Riffle isn't running. Start it with `riffle`."
+        .TimedOut => "Riffle didn't answer in time."
+        .Closed => "Riffle closed the connection without answering."
+        .Protocol { error } => "Bad answer from Riffle: ${error.message()}"
+        .Io { error } => "Can't talk to Riffle: $error"
     }
 }
 

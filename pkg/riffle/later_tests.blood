@@ -1,4 +1,4 @@
-namespace alttab
+namespace riffle
 
 test "an effect replaces the one waiting in its slot, and runs when its delay is over" {
     let l = Later {}

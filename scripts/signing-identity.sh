@@ -4,7 +4,7 @@
 # Accessibility and Screen Recording grants across rebuilds; ad hoc signing does not.
 set -eu
 
-name=${1:-AltTab Blood Local Signing}
+name=${1:-Riffle Local Signing}
 
 cat <<EOF_TEXT
 Create a local code-signing certificate named "$name"

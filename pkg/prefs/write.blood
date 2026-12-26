@@ -163,7 +163,7 @@ priv fn push_exceptions(mut out: str, list: Vec<Exception>, from: u64) {
 /// The whole config file for `p`, with comments. `parse` reads it back as `p`, provided `p` keeps
 /// the limits its fields document.
 pub fn to_toml(p: Prefs) -> str {
-    let out = "# alttab settings. Saved changes apply at once. A missing key takes its default.\n"
+    let out = "# Riffle settings. Saved changes apply at once. A missing key takes its default.\n"
     out.push("# Shortcuts are written like \"alt+tab\" or \"shift\"; \"\" leaves one unbound.\n")
     if p.exceptions.is_empty() { out.push("\nexceptions = []\n") }
     out.push("\n[general]\n")

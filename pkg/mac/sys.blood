@@ -1,5 +1,5 @@
 /// Every macOS symbol this package calls. The ops are package-private: other packages only pass the
-/// service along (`needs { mac.Sys }`), and `alttab.main` provides it.
+/// service along (`needs { mac.Sys }`), and `riffle.main` provides it.
 namespace mac
 
 /// Any CoreFoundation or Objective-C object, borrowed unless a doc says it is owned. Never null.

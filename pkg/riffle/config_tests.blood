@@ -1,8 +1,8 @@
-namespace alttab
+namespace riffle
 
 test "saving a linked config writes the file behind the link" {
     provide { std.sys.Host } {
-        let dir = std.r#test.TempDir.with_prefix("alttab")?
+        let dir = std.r#test.TempDir.with_prefix("riffle")?
         defer { dir.close() ?? () }
         let real = std.path.join(dir.path(), "dotfiles.toml")
         let link = std.path.join(dir.path(), "config.toml")
@@ -15,7 +15,7 @@ test "saving a linked config writes the file behind the link" {
 
 test "a link to nowhere is not taken for a first run" {
     provide { std.sys.Host } {
-        let dir = std.r#test.TempDir.with_prefix("alttab")?
+        let dir = std.r#test.TempDir.with_prefix("riffle")?
         defer { dir.close() ?? () }
         let link = std.path.join(dir.path(), "config.toml")
         std.sys.Fs.symlink(std.path.join(dir.path(), "unmounted/config.toml"), link)?
@@ -28,7 +28,7 @@ test "a link to nowhere is not taken for a first run" {
 
 test "a file caught while an editor rewrites it doesn't bring the defaults in" {
     provide { std.sys.Host } {
-        let dir = std.r#test.TempDir.with_prefix("alttab")?
+        let dir = std.r#test.TempDir.with_prefix("riffle")?
         defer { dir.close() ?? () }
         let path = std.path.join(dir.path(), "config.toml")
         std.sys.write_text(path, "[controls]\nvim_keys = true\n")?
@@ -48,7 +48,7 @@ test "a file caught while an editor rewrites it doesn't bring the defaults in" {
 
 test "settings that can't be read are not replaced by an import" {
     provide { std.sys.Host } {
-        let dir = std.r#test.TempDir.with_prefix("alttab")?
+        let dir = std.r#test.TempDir.with_prefix("riffle")?
         defer { dir.close() ?? () }
         let path = std.path.join(dir.path(), "config.toml")
         assert text_to_edit(path) == .Some("")

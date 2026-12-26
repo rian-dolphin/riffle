@@ -54,7 +54,7 @@ pub fn Postbox.ask(p: Postbox, move request: Request, timeout_ms: u64, ring: () 
     ring()
     let reply: Reply = match move answer.recv_timeout(timeout_ms * 1_000_000) {
         .Ok(reply) => reply
-        .Err(_) => .Failed { message: "AltTab is busy; try again" }
+        .Err(_) => .Failed { message: "Riffle is busy; try again" }
     }
     std.sync.Channel.release(move answer)
     reply

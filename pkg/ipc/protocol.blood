@@ -26,7 +26,7 @@ pub enum Request {
     Quit
 }
 
-/// One line of `alttab list`.
+/// One line of `riffle list`.
 @derive(Eq, Show, std.Json)
 pub struct Row {
     pub id: u32
@@ -81,7 +81,7 @@ pub fn ProtocolError.message(e: ProtocolError) -> str {
     match e {
         .Garbled => "malformed message"
         .TooLong => "message too long"
-        .Version { theirs } => "protocol version $theirs, this is version ${VERSION}: quit AltTab and start it again"
+        .Version { theirs } => "protocol version $theirs, this is version ${VERSION}: quit Riffle and start it again"
         .Unknown { op } => "unknown request '$op'"
     }
 }

@@ -293,7 +293,7 @@ priv fn about_page(mut v: ui.View<Msg>, s: State, c: Palette) {
         v.col("icon", ui.Box { style: tile, w: .Fixed(96.0), h: .Fixed(96.0), align: .Center, justify: .Center }) { mut v =>
             v.system_symbol("glyph", "macwindow.on.rectangle", 64.0, 44.0, 2, .Color(c.on_accent))
         }
-        label(mut v, "name", "AltTab", c.text, 24.0, ui.FACE_BOLD)
+        label(mut v, "name", "Riffle", c.text, 24.0, ui.FACE_BOLD)
         let version = l10n.fill(s.lang, .VersionNumber, [("version", s.version.clone())])
         label(mut v, "version", version, c.muted, 12.0)
         label(mut v, "what", l10n.text(s.lang, .AboutTagline), c.text)

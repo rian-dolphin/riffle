@@ -1,5 +1,5 @@
 /// `mac`'s reports as `track` events.
-namespace alttab
+namespace riffle
 
 priv const MS: u64 = 1_000_000
 

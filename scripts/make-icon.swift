@@ -1,4 +1,4 @@
-// Draws the AltTab Blood app icon and writes one PNG per iconset size.
+// Draws the Riffle app icon and writes one PNG per iconset size.
 // Usage: swift scripts/make-icon.swift OUT.iconset
 // Run by scripts/make-icon.sh, which turns the iconset into an .icns with iconutil.
 // Only CoreGraphics and ImageIO are used, so no display or Xcode is needed.

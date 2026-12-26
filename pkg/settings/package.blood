@@ -1,4 +1,4 @@
-/// `settings`: the settings window (`alttab settings`), drawn with Blood's `ui` package.
+/// `settings`: the settings window (`riffle settings`), drawn with Blood's `ui` package.
 Package {
     name: "settings"
     version: "0.1.0"

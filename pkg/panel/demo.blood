@@ -93,7 +93,7 @@ priv fn demo_tiles(n: u64, look: Look) -> Vec<(Tile, layout.Content)> needs { Na
     let apps: [(str, str, str); 8] = [
         ("Chess", "Game 1 | Louis - Computer (White to Move)", "/System/Applications/Chess.app"),
         ("Safari", "When is the best time to visit Japan?", "/Applications/Safari.app"),
-        ("Terminal", "alt-tab-macos [~/git/alt-tab-macos] zsh 120×40", "/System/Applications/Utilities/Terminal.app"),
+        ("Terminal", "riffle [~/git/riffle] zsh 120×40", "/System/Applications/Utilities/Terminal.app"),
         ("Mail", "Inbox (12 messages)", "/System/Applications/Mail.app"),
         ("Notes", "Résumé ☕️ ideas", "/System/Applications/Notes.app"),
         ("Music", "Music", "/System/Applications/Music.app"),
@@ -173,7 +173,7 @@ priv fn demo_mouse(mut a: App, kind: u64, x: f64, y: f64) needs { Kit } {
 
 /// A stand-in for `NSDraggingInfo`: a file dropped on the first tile.
 priv fn drag_class() -> Obj needs { Kit, Draw } {
-    let c = Kit.allocate_class(class(c"NSObject"), c"AltTabDemoDrag", 0)
+    let c = Kit.allocate_class(class(c"NSObject"), c"RiffleDemoDrag", 0)
     let _ = Kit.add_method(c, Kit.selector(c"draggingPasteboard"), Draw.pasteboard_imp(), c"@@:")
     let _ = Draw.add_point_method(c, Kit.selector(c"draggingLocation"), Draw.location_imp(), c"{CGPoint=dd}@:")
     Kit.register_class(c)

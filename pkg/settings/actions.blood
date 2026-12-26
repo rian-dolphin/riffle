@@ -70,7 +70,7 @@ priv fn write_file(path: str, text: str) -> bool needs { std.sys.Fs } {
 /// Saves a copy of the settings where the user says, comments included.
 priv fn export_file(mut file: ConfigFile, mut s: State) needs { std.sys.Fs, ui.desktop.Host } {
     file.sync(mut s, false)
-    let options = ui.desktop.SaveFileOptions { default_name: .Some("alttab.toml"), allowed_extensions: ["toml"] }
+    let options = ui.desktop.SaveFileOptions { default_name: .Some("riffle.toml"), allowed_extensions: ["toml"] }
     try {
         let .Some(path) = ui.desktop.save_file(options)? else { return }
         if write_file(path, prefs.update_toml(file.seen, savable(s.prefs))) {

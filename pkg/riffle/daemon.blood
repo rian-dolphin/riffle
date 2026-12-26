@@ -1,6 +1,6 @@
 /// The running switcher. One loop on the main thread owns all state; the event tap, the workers and the
 /// command socket have threads of their own and only send it things.
-namespace alttab
+namespace riffle
 
 /// Everything the main thread touches.
 priv bundle World = { mac.Sys, panel.Native }
@@ -87,7 +87,7 @@ priv const FINDER: str = "com.apple.finder"
 priv fn daemon(paths: Paths) -> u8 needs { World, std.sys.Signals, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Threads, std.os.Libc } {
     let (server, stopper) = ipc.Server.open(paths.socket) catch {
         e => {
-            std.sys.Stdio.eprintln("alttab: ${e.message()}")
+            std.sys.Stdio.eprintln("riffle: ${e.message()}")
             return 1
         }
     }
@@ -100,7 +100,7 @@ priv fn daemon(paths: Paths) -> u8 needs { World, std.sys.Signals, std.sys.Stdio
     let clerk = std.sys.Thread.spawn(move Clerk { server, post: mailbox.postbox(), bell: hub.bell() }, { move c => serve(move c) })
     let bindings = bindings_of(p)
     let d = Daemon {
-        hub, app, paths: paths.clone(), file, bindings, screens, trace: std.sys.Env.var("ALTTAB_TRACE") is .Some(_),
+        hub, app, paths: paths.clone(), file, bindings, screens, trace: std.sys.Env.var("RIFFLE_TRACE") is .Some(_),
         board: Shared.new_mutex(Board { bindings }), tap: .None, command_tab: .None, settings_child: .None,
         lang: l10n.choose(p.general.language, mac.languages()), prefs: p,
         state: track.State.new(mac.own_pid()), own_exe: mac.exe_path(), can_control: may_control(paths), can_record: may_record(paths),
@@ -169,7 +169,7 @@ priv linear struct Guard { queue: mac.SignalQueue, board: Shared<Mutex<Board>>, 
 /// Killed in the middle of a capture, an app has macOS ask the user about Screen Recording again: it finds nobody
 /// at the other end. So a signal ends us like Quit does. On a thread of its own, for when the main one hangs.
 priv fn watch_signals(queue: mac.SignalQueue, move board: Shared<Mutex<Board>>, bell: mac.Bell) -> Option<std.sys.Thread<()>> needs { mac.Sys, std.sys.Threads } {
-    match move std.sys.Thread.spawn(move Guard { queue, board, bell }, std.sys.Thread.Options { name: .Some("alttab.signals") }, { move g => stand_guard(move g) }) {
+    match move std.sys.Thread.spawn(move Guard { queue, board, bell }, std.sys.Thread.Options { name: .Some("riffle.signals") }, { move g => stand_guard(move g) }) {
         .Ok(t) => .Some(t)
         .Err(e) => {
             let std.sys.Thread.SpawnError { arg, .. } = e
@@ -263,7 +263,7 @@ priv fn Daemon.start_tap(mut d: Daemon) needs { mac.Sys, std.sys.Threads, std.sy
     let tap = mac.Tap.new()
     let gestures = !(d.bindings.gesture is .Disabled)
     let start = Listener { board: d.board.share(), tap, bell: d.hub.bell(), gestures, refused: d.tap_refused }
-    match move std.sys.Thread.spawn(move start, std.sys.Thread.Options { name: .Some("alttab.input") }, { move l => listen(move l) }) {
+    match move std.sys.Thread.spawn(move start, std.sys.Thread.Options { name: .Some("riffle.input") }, { move l => listen(move l) }) {
         .Ok(thread) => {
             if move std.mem.replace(mut d.tap, .Some(Tapping { tap, thread, gestures })) is .Some(old) { old.stop() }
             // It takes a moment to run, and Command-Tab waits for that.
@@ -274,7 +274,7 @@ priv fn Daemon.start_tap(mut d: Daemon) needs { mac.Sys, std.sys.Threads, std.sy
             let Listener { board, .. } = arg
             Shared.release_mutex(move board)
             tap.free()
-            std.sys.Stdio.eprintln("alttab: no thread for the keyboard")
+            std.sys.Stdio.eprintln("riffle: no thread for the keyboard")
         }
     }
 }
@@ -408,7 +408,7 @@ priv fn Daemon.take_command_tab(mut d: Daemon) needs { mac.Sys, std.sys.Process,
     }
     if wanted {
         let taken = mac.CommandTab.take() catch {
-            std.sys.IoError { kind, .. } => return std.sys.Stdio.eprintln("alttab: can't take Command-Tab: $kind")
+            std.sys.IoError { kind, .. } => return std.sys.Stdio.eprintln("riffle: can't take Command-Tab: $kind")
         }
         if move std.mem.replace(mut d.command_tab, .Some(taken)) is .Some(old) { mac.CommandTab.give_back(move old) }
     } else if move std.mem.replace(mut d.command_tab, .None) is .Some(c) {
@@ -466,7 +466,7 @@ priv fn Daemon.open_settings(mut d: Daemon) needs { World, std.sys.Process, std.
     cmd.args.push("settings")
     let how = std.sys.SpawnOptions { stdin: .Null, stdout: .Inherit, stderr: .Inherit, own_group: true, reset_sigpipe: true, detached: true }
     let child = std.sys.spawn_io(cmd, how) catch {
-        std.sys.IoError { kind, .. } => return std.sys.Stdio.eprintln("alttab: can't open the settings: $kind")
+        std.sys.IoError { kind, .. } => return std.sys.Stdio.eprintln("riffle: can't open the settings: $kind")
     }
     if move std.mem.replace(mut d.settings_child, .Some(child)) is .Some(old) { let_go(move old) }
 }
@@ -1178,10 +1178,10 @@ priv fn Daemon.on_request(mut d: Daemon, r: ipc.Request) -> ipc.Reply needs { Wo
                 d.act(w, apps[i], action)
                 return .Done
             }
-            .Failed { message: "no window ${window.raw}; see `alttab list`" }
+            .Failed { message: "no window ${window.raw}; see `riffle list`" }
         }
         .Show { shortcut } => if !d.can_control {
-            .Failed { message: "AltTab needs the Accessibility permission first" }
+            .Failed { message: "Riffle needs the Accessibility permission first" }
         } else if d.open_for(shortcut) { .Done } else {
             .Failed { message: "shortcut ${shortcut + 1} isn't set up" }
         }

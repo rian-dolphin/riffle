@@ -47,7 +47,7 @@ test "bad arguments say what is wrong" {
         assert complaint(["focus", bad.clone()]).contains("is not a window id")
     }
     assert complaint(["action", "explode", "3"]).contains("unknown action 'explode'")
-    assert complaint(["action", "close"]).contains("alttab action")
+    assert complaint(["action", "close"]).contains("riffle action")
     for bad in ["0", "10", "x"] { assert complaint(["show", bad.clone()]).contains("from 1 to 9") }
     assert complaint(["show", "1", "2"]).contains("at most")
 }

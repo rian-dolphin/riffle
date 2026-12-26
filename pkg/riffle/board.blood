@@ -1,7 +1,7 @@
 /// What the event tap's thread and the main thread share. The tap decides on the spot whether a key is
 /// ours, so the key state machine lives here and both threads lock it, for microseconds: nothing under the
 /// lock calls the OS.
-namespace alttab
+namespace riffle
 
 @derive(Copy, Eq, Show)
 priv enum What {

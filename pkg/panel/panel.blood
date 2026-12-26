@@ -108,7 +108,7 @@ pub fn App.open(look: Look) -> App needs { Native } {
         Kit.finish_launching(app)
         let zero = Box4 { x: 0.0, y: 0.0, w: 10.0, h: 10.0 }
 
-        let window = floating_window(c"AltTabPanel")
+        let window = floating_window(c"RifflePanel")
         Kit.set_level(window, LEVEL)
         Kit.set_accepts_moves(window, true)
         let (effect, glass) = effect_view()
@@ -120,7 +120,7 @@ pub fn App.open(look: Look) -> App needs { Native } {
         if glass { Kit.set_content_view(effect, host) } else { Kit.add_subview(effect, host) }
         Kit.set_content_view(window, effect)
 
-        let canvas = Kit.init_view(Kit.alloc(class(c"AltTabView")), zero)
+        let canvas = Kit.init_view(Kit.alloc(class(c"RiffleView")), zero)
         let root = Kit.new_layer(class(c"CALayer"))
         Kit.set_layer(canvas, root)
         Kit.set_wants_layer(canvas, true)
@@ -164,7 +164,7 @@ pub fn App.open(look: Look) -> App needs { Native } {
         Kit.set_border(preview_border, 5.0)
         Kit.set_corner(preview_border, 10.0)
 
-        let target = Kit.new(class(c"AltTabTarget"))
+        let target = Kit.new(class(c"RiffleTarget"))
         Kit.set_delegate(app, .Some(target))
         let made = App {
             app,
@@ -200,7 +200,7 @@ pub fn App.open(look: Look) -> App needs { Native } {
 priv fn warm_up(mut a: App) needs { Kit } {
     let r = model.Rect { w: 80.0, h: 20.0 }
     let at = layout.Tile { frame: model.Rect { w: 200.0, h: 160.0 }, thumbnail: r, icon: r, title: r, status: [r, r, r, r] }
-    let t = Tile { id: model.WindowId { raw: 0 }, title: "AltTab…", badge: "1", minimized: true, hidden: true, fullscreen: true, space: .Number(1) }
+    let t = Tile { id: model.WindowId { raw: 0 }, title: "Riffle…", badge: "1", minimized: true, hidden: true, fullscreen: true, space: .Number(1) }
     let size = layout.Size { w: 200.0, h: 160.0 }
     a.scene.grid = layout.Grid { tiles: Vec.filled(20, at), viewport: size, content: size, panel: model.Rect { w: 300.0, h: 200.0 } }
     a.scene.tiles = Vec.filled(20, t)

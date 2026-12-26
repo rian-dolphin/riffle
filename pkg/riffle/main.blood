@@ -1,5 +1,5 @@
 /// The command line: the daemon, the settings window, and the verbs that talk to a running daemon.
-namespace alttab
+namespace riffle
 
 /// Same as `resources/VERSION`, which `scripts/bundle.sh` checks.
 priv const VERSION: str = "0.1.0"
@@ -16,7 +16,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
         }
         let command = ipc.parse(args) catch {
             ipc.UsageError { message } => {
-                std.sys.Stdio.eprintln("alttab: $message")
+                std.sys.Stdio.eprintln("riffle: $message")
                 return 2
             }
         }
@@ -31,7 +31,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
             })
             }
             .ImportAltTab => import_alttab(paths.config)
-            .Version => say("alttab $VERSION\n")
+            .Version => say("riffle $VERSION\n")
             .Help => say(ipc.HELP)
             .List { .. } | .Act { .. } | .Show { .. } | .Quit => {
                 let .Some(request) = command.request() else { return 2 }
@@ -54,7 +54,7 @@ priv fn ask(socket: str, request: ipc.Request, json: bool) -> u8 needs { std.sys
         .Done => 0
         .Windows { rows } => say(if json { "${ipc.format_json(rows)}\n" } else { ipc.format_table(rows) })
         .Failed { message } => {
-            std.sys.Stdio.eprintln("alttab: $message")
+            std.sys.Stdio.eprintln("riffle: $message")
             1
         }
     }
@@ -70,22 +70,22 @@ priv fn settings_apps() -> Vec<model.App> needs { mac.Sys } {
 
 priv fn import_alttab(path: str) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Process } {
     let .Some(xml) = settings.alttab_export() else {
-        std.sys.Stdio.eprintln("alttab: AltTab has no settings on this Mac")
+        std.sys.Stdio.eprintln("riffle: AltTab has no settings on this Mac")
         return 1
     }
     let (p, warnings) = prefs.from_alttab(xml) catch {
         prefs.BadExport { .. } => {
-            std.sys.Stdio.eprintln("alttab: AltTab's settings can't be read")
+            std.sys.Stdio.eprintln("riffle: AltTab's settings can't be read")
             return 1
         }
     }
-    for w in warnings { std.sys.Stdio.eprintln("alttab: ${w.message}") }
+    for w in warnings { std.sys.Stdio.eprintln("riffle: ${w.message}") }
     let .Some(old) = text_to_edit(path) else {
-        std.sys.Stdio.eprintln("alttab: can't read $path, so it stays as it is")
+        std.sys.Stdio.eprintln("riffle: can't read $path, so it stays as it is")
         return 1
     }
     if !save_config(path, prefs.update_toml(old, p)) {
-        std.sys.Stdio.eprintln("alttab: can't write $path")
+        std.sys.Stdio.eprintln("riffle: can't write $path")
         return 1
     }
     say("Copied AltTab's settings into $path\n")

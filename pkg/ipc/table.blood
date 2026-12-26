@@ -1,4 +1,4 @@
-/// What `alttab list` prints.
+/// What `riffle list` prints.
 namespace ipc
 
 /// Longer titles are cut in the table; `--json` has them whole.

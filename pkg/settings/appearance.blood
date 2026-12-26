@@ -28,7 +28,7 @@ priv const NO_DEAD_KEYS: u32 = 1
 priv const TYPING_CODES: u16 = 0x33
 
 pub fn system_is_dark() -> bool needs { MacSys } {
-    let app = MacSys.cf_string(0, c"com.alttab-blood.settings", UTF8)
+    let app = MacSys.cf_string(0, c"io.github.rian-dolphin.riffle.settings", UTF8)
     let key = MacSys.cf_string(0, c"AppleInterfaceStyle", UTF8)
     // Without this, a long-running process keeps the value it first read.
     let _ = MacSys.synchronize(app)
