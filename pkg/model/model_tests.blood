@@ -1,0 +1,12 @@
+namespace model
+
+test "overlap is the shared area" {
+    let a = Rect { w: 10.0, h: 10.0 }
+    assert a.overlap(Rect { x: 5.0, y: 5.0, w: 10.0, h: 10.0 }) == 25.0
+    assert a.overlap(Rect { x: 10.0, w: 5.0, h: 5.0 }) == 0.0
+}
+
+test "contains excludes the far edges" {
+    let a = Rect { w: 10.0, h: 10.0 }
+    assert a.contains(0.0, 0.0) && !a.contains(10.0, 5.0)
+}

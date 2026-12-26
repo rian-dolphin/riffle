@@ -1,0 +1,86 @@
+/// Shared facts about windows, apps, screens and Spaces. Coordinates are global, top-left origin,
+/// in points (the CoreGraphics convention). AppKit's bottom-left origin never leaves `pkg/panel`.
+namespace model
+
+/// A `CGWindowID`. `0` is never a real window.
+@derive(Copy, Eq, Hash, Show)
+pub struct WindowId { pub raw: u32 }
+
+@derive(Copy, Eq, Show)
+pub struct Rect { pub x: f64 = 0.0, pub y: f64 = 0.0, pub w: f64 = 0.0, pub h: f64 = 0.0 }
+
+pub fn Rect.contains(r: Rect, x: f64, y: f64) -> bool {
+    x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h
+}
+
+/// Area shared by both rectangles; `0.0` when they do not touch.
+pub fn Rect.overlap(a: Rect, b: Rect) -> f64 {
+    let left = if a.x > b.x { a.x } else { b.x }
+    let top = if a.y > b.y { a.y } else { b.y }
+    let right = if a.x + a.w < b.x + b.w { a.x + a.w } else { b.x + b.w }
+    let bottom = if a.y + a.h < b.y + b.h { a.y + a.h } else { b.y + b.h }
+    if right <= left || bottom <= top { 0.0 } else { (right - left) * (bottom - top) }
+}
+
+/// `NSApplicationActivationPolicy`.
+@derive(Copy, Eq, Show)
+pub enum AppKind { Regular, Accessory, Prohibited }
+
+@derive(Eq, Show)
+pub struct App {
+    pub pid: i32
+    pub bundle_id: str = ""
+    pub name: str = ""
+    pub hidden: bool = false
+    pub kind: AppKind = .Regular
+    /// The Dock badge text (`"3"`), empty when there is none.
+    pub badge: str = ""
+}
+
+/// One row the switcher can show: a real window, or a stand-in for an app that has none.
+@derive(Eq, Show)
+pub struct Window {
+    pub id: WindowId
+    pub pid: i32
+    pub title: str = ""
+    pub frame: Rect = Rect {}
+    pub minimized: bool = false
+    pub fullscreen: bool = false
+    /// A background tab of a native tab group (its group's front tab has `false`).
+    pub tabbed: bool = false
+    /// The WindowServer still lists it but the user can't see or reach it.
+    pub phantom: bool = false
+    /// Stand-in for a running app without windows; `id` is `0`.
+    pub windowless: bool = false
+    pub on_all_spaces: bool = false
+    /// `CGSSpaceID`s; empty while the window is minimized or its app hidden.
+    pub spaces: Vec<u64> = []
+    /// `0` is the most recently focused. Dense across the tracked set.
+    pub focus_order: u64 = 0
+    /// Larger was created later.
+    pub created_order: u64 = 0
+}
+
+@derive(Eq, Show)
+pub struct Screen {
+    /// Display UUID, the key SkyLight uses for managed displays.
+    pub uuid: str
+    pub frame: Rect
+    /// `frame` without the menu bar and Dock.
+    pub visible: Rect
+    pub scale: f64 = 2.0
+    /// The Space this screen shows now.
+    pub current_space: u64 = 0
+}
+
+@derive(Copy, Eq, Show)
+pub struct Space {
+    pub id: u64
+    /// 1-based position in Mission Control order.
+    pub index: u64
+    pub fullscreen: bool = false
+}
+
+/// What the switcher, a CLI command or a mouse click asks to do to a window.
+@derive(Copy, Eq, Show)
+pub enum WindowAction { Focus, Close, ToggleMinimize, ToggleFullscreen, ToggleHideApp, QuitApp }

@@ -1,0 +1,6 @@
+/// `model`: plain value types every other package shares. No OS access, no logic beyond accessors.
+Package {
+    name: "model"
+    version: "0.1.0"
+    caps: []
+}
