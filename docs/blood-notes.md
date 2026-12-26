@@ -89,3 +89,12 @@ It fetches at the toolchain's tag and builds first time (`Dep { name: "ui", sour
 - A process stopped with `SIGSTOP` in the middle of a tap callback is a fair test of a lost key-up: macOS gives up on the tap, and tells it so once it runs again.
 - `screencapture` can bring up the system's question about the terminal's Screen Recording. Capture a window by id through `mac` instead (`e2e.snap.main PID OUT.png`).
 - A linear value in a struct field can't be assigned over: `if move std.mem.replace(mut d.tap, .Some(new)) is .Some(old) { .. }`.
+- **A process that dies during a capture makes macOS ask the user about Screen Recording.** `CGSHWCaptureWindowList`, like every
+  CoreGraphics capture, goes through `replayd`, which looks up who is asking; if that process is gone it logs `Error resolving
+  binary path and audit token` and shows the "bypass the system private window picker" question for the app (for the terminal,
+  when the app was started from one). Seen on macOS 26.6 when a test sent SIGTERM while the first pictures were taken. So the app
+  ends its workers before it exits, on SIGTERM, SIGINT and SIGHUP too, and tests never kill it with SIGKILL while it may capture.
+- Carbon hot keys (`RegisterEventHotKey`) arrive while secure input is on, when a tap gets modifier changes but no key presses.
+  A press the tap swallows never becomes a hot key.
+- The system's Command-Tab panel is a Dock window at level 20 that is on no Space: `CGWindowListCreate` has it, a survey of Spaces
+  does not.
