@@ -1,0 +1,19 @@
+namespace layout
+
+/// A width and a height in points.
+@derive(Copy, Eq, Show)
+pub struct Size { pub w: f64 = 0.0, pub h: f64 = 0.0 }
+
+/// A point in points, top-left origin.
+@derive(Copy, Eq, Show)
+pub struct Point { pub x: f64 = 0.0, pub y: f64 = 0.0 }
+
+test "size defaults to zero" {
+    let s = Size {}
+    assert s.w == 0.0 && s.h == 0.0
+    let a: f64 = 2.5
+    let b: f64 = -2.5
+    assert a.round() == 3.0 && b.round() == -3.0
+    assert a.floor() == 2.0 && a.ceil() == 3.0
+    assert std.f64.max(a, b) == 2.5
+}

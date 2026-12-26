@@ -1,0 +1,128 @@
+namespace layout
+
+/// Gaps that are the same at every style and size, in points.
+pub const INTER_PADDING: f64 = 1.0
+pub const INTRA_PADDING: f64 = 5.0
+pub const LABEL_SPACING: f64 = 2.0
+/// Share of the screen height the panel may use.
+pub const MAX_HEIGHT_SHARE: f64 = 0.8
+
+/// What the sizes depend on: the screen, its reported physical width (`0` when unknown), and whether
+/// the system draws Liquid Glass (macOS 26 and later), which changes the corner radii and paddings.
+@derive(Eq, Show)
+pub struct Display {
+    pub screen: model.Screen
+    pub physical_width_mm: f64 = 0.0
+    pub liquid_glass: bool = false
+}
+
+/// The numbers one style and size draw with. Shares are fractions of the screen or the panel.
+@derive(Eq, Show)
+pub struct Sizes {
+    /// The app icon's edge. The minimum for an app-icons tile grows it to fill its row.
+    pub icon: f64 = 0.0
+    pub font: f64 = 0.0
+    /// Space between the panel's edge and the grid, on every side.
+    pub window_padding: f64 = 0.0
+    pub window_radius: f64 = 0.0
+    pub cell_radius: f64 = 0.0
+    /// Space between a tile's edge and its content.
+    pub edge_inset: f64 = 0.0
+    /// Edge padding of a title that extends past its icon (app icons only).
+    pub label_edge: f64 = 0.0
+    /// Thumbnail rows that fill the panel's height.
+    pub rows: f64 = 1.0
+    /// A tile's width as a share of the panel's maximum width (thumbnails and titles).
+    pub min_tile_share: f64 = 0.0
+    pub max_tile_share: f64 = 0.0
+    /// The panel's maximum width as a share of the screen width.
+    pub max_width_share: f64 = 0.0
+    pub hide_thumbnails: bool = false
+}
+
+/// The comfortable width of the panel, as a share of the screen width. A 60 cm viewing distance
+/// makes a screen of `physical_width_mm` show `600 / physical_width_mm` of the panel, clamped to
+/// 45% (60-inch TVs) and 90% (Windows 11). An unknown width (`0`) gets 90%.
+pub fn comfortable_width(physical_width_mm: f64) -> f64 {
+    if physical_width_mm <= 0.0 { return 0.9 }
+    std.f64.min(0.9, std.f64.max(0.45, 600.0 / physical_width_mm))
+}
+
+/// The range of a thumbnail tile's width, as shares of the panel width, for a screen of `aspect`
+/// (width over height) with `rows` rows. Clamped to 9%..30%.
+priv fn thumbnail_tile_range(aspect: f64, rows: f64) -> (f64, f64) {
+    let wide = aspect >= 1.0
+    let lo: f64 = if wide { 0.7 / (aspect * rows) } else { 1.3 / rows }
+    let hi: f64 = if wide { 1.5 / (aspect * rows) } else { 2.1 / rows }
+    (std.f64.max(0.09, lo), std.f64.min(0.30, hi))
+}
+
+/// The sizes for one style and size on a display. `Auto` takes `Large`; `auto_size` picks the size
+/// that fits.
+pub fn sizes(style: prefs.Style, size: prefs.Size, display: Display) -> Sizes {
+    let screen = display.screen.frame
+    let liquid_glass = display.liquid_glass
+    let share = comfortable_width(display.physical_width_mm)
+    let horizontal = screen.w >= screen.h
+    match style {
+        .Thumbnails => {
+            let rows: f64 = match size {
+                .Small => if horizontal { 5.0 } else { 8.0 },
+                .Medium => if horizontal { 4.0 } else { 7.0 },
+                _ => if horizontal { 3.0 } else { 6.0 },
+            }
+            let aspect = (screen.w * share) / (screen.h * MAX_HEIGHT_SHARE)
+            let range = thumbnail_tile_range(aspect, rows)
+            Sizes {
+                icon: match size { .Small => 16.0, .Medium => 26.0, _ => 28.0 },
+                font: match size { .Small => 13.0, .Medium => 14.0, _ => 16.0 },
+                window_padding: if liquid_glass { 28.0 } else { 18.0 },
+                window_radius: if liquid_glass { 43.0 } else { 23.0 },
+                cell_radius: if liquid_glass { 18.0 } else { 10.0 },
+                edge_inset: 12.0,
+                rows: rows,
+                min_tile_share: range.0,
+                max_tile_share: range.1,
+                max_width_share: share,
+            }
+        },
+        .AppIcons => {
+            let large = match size { .Small => false, .Medium => false, _ => true }
+            let edge: f64 = match size { .Small => 0.0, .Medium => 1.0, _ => 2.0 }
+            let radius: (f64, f64) = match size {
+                .Small => if liquid_glass { (50.0, 24.0) } else { (23.0, 10.0) },
+                .Medium => if liquid_glass { (55.0, 35.0) } else { (23.0, 10.0) },
+                _ => if liquid_glass { (75.0, 45.0) } else { (23.0, 10.0) },
+            }
+            Sizes {
+                icon: match size { .Small => 70.0, .Medium => 110.0, _ => 150.0 },
+                font: match size { .Small => 13.0, .Medium => 14.0, _ => 16.0 },
+                window_padding: if large { 28.0 } else { 25.0 },
+                window_radius: radius.0,
+                cell_radius: radius.1,
+                edge_inset: if liquid_glass { 6.0 } else { 5.0 },
+                label_edge: edge * INTRA_PADDING,
+                rows: 1.0,
+                min_tile_share: 0.04,
+                max_tile_share: 0.3,
+                max_width_share: share,
+                hide_thumbnails: true,
+            }
+        },
+        .Titles => {
+            Sizes {
+                icon: match size { .Small => 18.0, .Medium => 24.0, _ => 30.0 },
+                font: match size { .Small => 13.0, .Medium => 14.0, _ => 16.0 },
+                window_padding: 18.0,
+                window_radius: 23.0,
+                cell_radius: 10.0,
+                edge_inset: 7.0,
+                rows: 1.0,
+                min_tile_share: 0.6,
+                max_tile_share: 0.9,
+                max_width_share: share,
+                hide_thumbnails: true,
+            }
+        },
+    }
+}

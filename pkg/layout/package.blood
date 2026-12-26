@@ -1,0 +1,10 @@
+/// `layout`: tile grid geometry, appearance sizes, panel placement, title truncation. Pure.
+Package {
+    name: "layout"
+    version: "0.1.0"
+    caps: []
+    deps: [
+        Dep { name: "model" }
+        Dep { name: "prefs" }
+    ]
+}

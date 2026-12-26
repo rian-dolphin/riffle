@@ -1,0 +1,90 @@
+namespace layout
+
+/// The ellipsis, U+2026.
+const ELLIPSIS: u32 = 8230
+
+/// `title` shortened to fit `max_width`, with an ellipsis where text is cut. `char_width` gives one
+/// scalar's advance in points; a string's width is the sum of its advances. The kept text is the
+/// longest that fits: a prefix (end), a suffix (start), or both around the middle, with the
+/// middle cut keeping the left half one character longer for odd lengths.
+pub fn truncate(title: str, max_width: f64, mode: prefs.TitleTruncation, char_width: fn(u32) -> f64) -> str {
+    let chars = scalars(title)
+    let n = chars.len()
+    if n == 0 || max_width <= 0.0 { return "" }
+    // pre[i] is the width of the first i scalars.
+    let pre = advances(chars, char_width)
+    if pre[n] <= max_width { return title.clone() }
+    let ell = char_width(ELLIPSIS)
+    if ell > max_width { return std.text.from_scalar(ELLIPSIS) }
+    match mode {
+        .End => {
+            let k = longest(n, max_width - ell, |k| pre[k])
+            let out = prefix_str(chars, k)
+            std.text.push_scalar(mut out, ELLIPSIS)
+            out
+        },
+        .Start => {
+            let k = longest(n, max_width - ell, |k| pre[n] - pre[n - k])
+            let out = std.text.from_scalar(ELLIPSIS)
+            std.text.push(mut out, suffix_str(chars, n - k))
+            out
+        },
+        .Middle => {
+            let k = longest(n, max_width - ell, |k| middle_width(pre, n, k))
+            let left = middle_left(n, k)
+            let out = prefix_str(chars, left)
+            std.text.push_scalar(mut out, ELLIPSIS)
+            std.text.push(mut out, suffix_str(chars, n - (k - left)))
+            out
+        },
+    }
+}
+
+/// The running widths: `pre[i]` is the width of the first `i` scalars.
+priv fn advances(chars: Vec<u32>, char_width: fn(u32) -> f64) -> Vec<f64> {
+    let pre: Vec<f64> = [0.0]
+    for c in chars { pre.push(pre[pre.len() - 1] + char_width(c)) }
+    pre
+}
+
+priv fn scalars(s: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for c: u32 in s.chars() { out.push(c) }
+    out
+}
+
+priv fn prefix_str(chars: Vec<u32>, k: u64) -> str {
+    let out = ""
+    for i in 0..k { std.text.push_scalar(mut out, chars[i]) }
+    out
+}
+
+priv fn suffix_str(chars: Vec<u32>, from: u64) -> str {
+    let out = ""
+    for i in from..chars.len() { std.text.push_scalar(mut out, chars[i]) }
+    out
+}
+
+/// Width of the text kept when `k` scalars survive a middle cut of an `n`-scalar title.
+priv fn middle_width(pre: Vec<f64>, n: u64, k: u64) -> f64 {
+    let left = middle_left(n, k)
+    pre[left] + (pre[n] - pre[n - (k - left)])
+}
+
+/// Scalars kept on the left of a middle cut that keeps `k` of `n`.
+priv fn middle_left(n: u64, k: u64) -> u64 {
+    let balanced = (n + 1) / 2 - (n - k) / 2
+    if k < balanced { k } else { balanced }
+}
+
+/// The largest `k` in `0..=n` whose kept width `fits` the room: binary search, as the widths are
+/// monotone in `k`.
+priv fn longest(n: u64, room: f64, width: u64 -> f64) -> u64 {
+    let lo: u64 = 0
+    let hi: u64 = n
+    while lo < hi {
+        let mid = (lo + hi + 1) / 2
+        if width(mid) <= room { lo = mid } else { hi = mid - 1 }
+    }
+    lo
+}

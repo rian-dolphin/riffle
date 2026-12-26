@@ -1,0 +1,359 @@
+namespace layout
+
+/// One window or app as the grid sees it. `width` and `height` are the window's size, or the app
+/// icon's when `is_icon` is set (no capture yet). `title_width` is the title's natural width.
+@derive(Copy, Eq, Show)
+pub struct Content {
+    pub width: f64 = 0.0
+    pub height: f64 = 0.0
+    pub is_icon: bool = false
+    pub title_width: f64 = 0.0
+    /// Status marks shown on the tile (hidden, fullscreen, minimized, space).
+    pub status_count: u64 = 0
+}
+
+/// Measurements of the font and the search field, taken by the caller at the current size.
+@derive(Copy, Eq, Show)
+pub struct Metrics {
+    /// Line height of the title font.
+    pub label_height: f64 = 0.0
+    /// Width of the long readability sample in the title font. The titles style sizes the panel from it.
+    pub readable_width: f64 = 0.0
+    /// One status mark.
+    pub status_cell: Size = Size {}
+    /// Height the search field takes, gap included. `0` when search is off.
+    pub search_height: f64 = 0.0
+}
+
+/// Where a tile's parts go, in the document's coordinates. A part a style does not show is empty.
+@derive(Eq, Show)
+pub struct Tile {
+    pub frame: model.Rect = model.Rect {}
+    pub thumbnail: model.Rect = model.Rect {}
+    pub icon: model.Rect = model.Rect {}
+    pub title: model.Rect = model.Rect {}
+    pub status: Vec<model.Rect> = []
+    pub row: u64 = 0
+}
+
+/// The grid for a list of tiles. `content` is the document: the tiles' extent, and at least
+/// `viewport` wide. `viewport` is the visible part of the document. `panel` is the switcher on the
+/// screen, top-left origin.
+@derive(Eq, Show)
+pub struct Grid {
+    /// In the order of the input.
+    pub tiles: Vec<Tile> = []
+    /// Tile indexes, one list per row. Always at least one row, even with no tiles.
+    pub rows: Vec<Vec<u64>> = []
+    pub content: Size = Size {}
+    pub viewport: Size = Size {}
+    pub panel: model.Rect = model.Rect {}
+    /// The rows read from the right.
+    pub rtl: bool = false
+}
+
+/// Sizes that every tile of one style, size and screen shares.
+@derive(Eq, Show)
+priv struct Dims {
+    /// The widest the grid may be; the panel's width is this plus its padding.
+    width_max: f64 = 0.0
+    /// The tallest the panel may be, search field excluded.
+    height_max: f64 = 0.0
+    min_tile_w: f64 = 0.0
+    thumbnail_limit: Size = Size {}
+    /// The app icon, grown to fill its row for app icons.
+    icon: Size = Size {}
+    tile_h: f64 = 0.0
+    /// The content width every tile starts from in the titles and app-icons styles; `0` for thumbnails.
+    fixed_content_w: f64 = 0.0
+}
+
+priv fn dims(style: prefs.Style, sizes: Sizes, metrics: Metrics, frame: model.Rect) -> Dims {
+    let pad = sizes.window_padding * 2.0
+    let share = sizes.max_width_share * frame.w
+    let fitted: f64 = match style {
+        .Titles => if metrics.readable_width > 0.0 {
+            std.f64.min(share, metrics.readable_width + INTRA_PADDING * 2.0 + LABEL_SPACING + sizes.icon)
+        } else { share },
+        _ => share,
+    }
+    let width_max = (fitted - pad).round()
+    let height_max = (frame.h * MAX_HEIGHT_SHARE - pad).round()
+    let max_tile_w = width_max * sizes.max_tile_share - INTER_PADDING * 2.0
+    let min_tile_w = width_max * sizes.min_tile_share - INTER_PADDING * 2.0
+    let edge2 = sizes.edge_inset * 2.0
+    let max_thumb_h = ((height_max - INTER_PADDING) / sizes.rows - INTER_PADDING).round()
+    let icon_side: f64 = match style {
+        .AppIcons => if min_tile_w > sizes.icon + edge2 {
+            std.f64.max(sizes.icon + edge2, min_tile_w).round() - edge2
+        } else { sizes.icon },
+        _ => sizes.icon,
+    }
+    let icon = Size { w: icon_side, h: icon_side }
+    match style {
+        .Thumbnails => Dims {
+            width_max: width_max,
+            height_max: height_max,
+            min_tile_w: min_tile_w,
+            thumbnail_limit: Size { w: max_tile_w - edge2, h: max_thumb_h - edge2 - INTRA_PADDING - sizes.icon },
+            icon: icon,
+            tile_h: max_thumb_h,
+        },
+        .Titles => Dims {
+            width_max: width_max,
+            height_max: height_max,
+            min_tile_w: min_tile_w,
+            icon: icon,
+            tile_h: std.f64.max(icon.h, metrics.label_height) + edge2,
+            fixed_content_w: max_tile_w - edge2,
+        },
+        .AppIcons => Dims {
+            width_max: width_max,
+            height_max: height_max,
+            min_tile_w: min_tile_w,
+            icon: icon,
+            tile_h: icon.h + edge2 + INTRA_PADDING * 2.0 + metrics.label_height,
+            fixed_content_w: sizes.icon,
+        },
+    }
+}
+
+/// The size a thumbnail is drawn at inside `limit`. Keeps the aspect ratio. A window smaller than
+/// the limit keeps its size, so windows are never drawn above 100%. An icon fills the limit.
+pub fn thumbnail_size(width: f64, height: f64, is_icon: bool, limit: Size) -> Size {
+    if width <= 0.0 || height <= 0.0 { return Size {} }
+    if !is_icon && width < limit.w && height < limit.h { return Size { w: width, h: height } }
+    let thumb_h = std.f64.min(height, limit.h)
+    let thumb_w = std.f64.min(width, limit.w)
+    let image_ratio = width / height
+    let thumb_ratio = thumb_w / thumb_h
+    // Keep the height and shrink the width, keep the width and shrink the height, or (equal
+    // ratios) grow the thumbnail to the limit's height.
+    if thumb_ratio > image_ratio {
+        Size { w: (width * thumb_h / height).round(), h: thumb_h.round() }
+    } else if thumb_ratio < image_ratio {
+        Size { w: thumb_w.round(), h: (height * thumb_w / width).round() }
+    } else {
+        Size { w: (limit.h / height * width).round(), h: limit.h.round() }
+    }
+}
+
+/// The label's box for a title in a tile of an app-icons row. It may run into a neighbour's space,
+/// up to twice its own tile width. At a physical edge it grows inward.
+priv fn label_bounds(tile_w: f64, title_w: f64, viewport_w: f64, inset: f64, edge_pad: f64,
+                     from_left: u64, count: u64) -> (f64, f64) {
+    let at_left = from_left == 0
+    let at_right = from_left + 1 == count
+    let edges: f64 = (if at_left { 1.0 } else { 0.0 }) + (if at_right { 1.0 } else { 0.0 })
+    let pad = edges * edge_pad
+    let most = std.f64.min(tile_w * std.f64.min(count.to_f64(), 2.0), viewport_w) - inset * 2.0
+    let width = std.f64.max(std.f64.min(title_w, most), tile_w) - pad
+    if edges == 1.0 && title_w <= width - pad { width = width - pad }
+    if at_left { return (edge_pad, width) }
+    if at_right { return (tile_w - width - edge_pad, width) }
+    (0.0 - std.f64.max(0.0, (width - tile_w) / 2.0), width)
+}
+
+/// One tile's parts, at `origin` in the document. `row_count` is the length of the tile's row and
+/// `from_left` its column counted from the physical left edge.
+priv fn place_tile(style: prefs.Style, sizes: Sizes, metrics: Metrics, d: Dims, c: Content, thumb: Size,
+                   origin: Point, w: f64, viewport_w: f64, rtl: bool, row: u64,
+                   from_left: u64, row_count: u64) -> Tile {
+    let edge = sizes.edge_inset
+    let edge2 = edge * 2.0
+    let frame = model.Rect { x: origin.x, y: origin.y, w: w, h: d.tile_h }
+    let label_h = metrics.label_height
+    if style == prefs.Style.AppIcons {
+        let icon = model.Rect { x: edge, y: edge, w: d.icon.w, h: d.icon.h }
+        let bounds = label_bounds(w, c.title_width, viewport_w, INTRA_PADDING, sizes.label_edge,
+            from_left, row_count)
+        let title = model.Rect { x: bounds.0, y: icon.y + icon.h + INTRA_PADDING * 2.0, w: bounds.1, h: label_h }
+        return Tile { frame: frame, icon: icon, title: title, row: row }
+    }
+    let inner_w = w - edge2
+    let inner_h = std.f64.max(d.icon.h, label_h)
+    let cell = metrics.status_cell
+    let marks = c.status_count.to_f64() * cell.w
+    let icon_x = if rtl { edge + inner_w - d.icon.w } else { edge }
+    let icon = model.Rect { x: icon_x, y: edge, w: d.icon.w, h: d.icon.h }
+    let strip_x = if rtl { edge } else { edge + inner_w - marks }
+    let status: Vec<model.Rect> = []
+    for i in 0..c.status_count {
+        let k = i.to_f64()
+        let x = if rtl { strip_x + k * cell.w } else { strip_x + marks - (k + 1.0) * cell.w }
+        status.push(model.Rect { x: x, y: edge + ((inner_h - cell.h) / 2.0).round(), w: cell.w, h: cell.h })
+    }
+    let label_w = std.f64.max(0.0, inner_w - d.icon.w - LABEL_SPACING - marks)
+    let label_x = if rtl { edge + inner_w - d.icon.w - LABEL_SPACING - label_w } else { icon.x + icon.w + LABEL_SPACING }
+    let title = model.Rect { x: label_x, y: edge + ((inner_h - label_h) / 2.0).round(), w: label_w, h: label_h }
+    let thumbnail = if style == prefs.Style.Thumbnails {
+        model.Rect { x: (w - thumb.w) / 2.0, y: edge + inner_h + INTRA_PADDING, w: thumb.w, h: thumb.h }
+    } else { model.Rect {} }
+    Tile { frame: frame, thumbnail: thumbnail, icon: icon, title: title, status: status, row: row }
+}
+
+/// A packed grid: the tiles' origins in the document, the rows (tile indexes), each tile's row and
+/// column, and the document's extent. Both extents include the padding after the last tile.
+@derive(Eq, Show)
+pub struct Packed {
+    pub origins: Vec<Point> = []
+    pub rows: Vec<Vec<u64>> = []
+    pub row_of: Vec<u64> = []
+    pub column_of: Vec<u64> = []
+    /// The far edge of the widest run, padding included.
+    pub max_x: f64 = 0.0
+    /// The bottom of the last row, padding included. Always one row tall, even with no tiles.
+    pub max_y: f64 = 0.0
+}
+
+/// Places tiles of the given widths, `tile_h` tall, left to right, wrapping before a tile whose far
+/// edge would pass `width_max`. A tile wider than the grid takes the first row. With `rtl` the
+/// origins are mirrored against the wider of `width_max` and the document. Advances and rows are
+/// floored, so a half-point of rounding never wraps a row that fits.
+pub fn pack(widths: [f64], tile_h: f64, width_max: f64, pad: f64, rtl: bool) -> Packed {
+    let n = widths.len()
+    let advance = pad
+    let y = pad
+    let max_x: f64 = 0.0
+    let origins: Vec<Point> = []
+    let rows: Vec<Vec<u64>> = [[]]
+    let row_of: Vec<u64> = []
+    let column_of: Vec<u64> = []
+    for i in 0..n {
+        let w = widths[i]
+        let last = rows.len() - 1
+        if rows[last].len() > 0 && (advance + w + pad).floor() > width_max {
+            rows.push([])
+            advance = pad
+            y = (y + tile_h + pad).floor()
+        }
+        let r = rows.len() - 1
+        origins.push(Point { x: advance, y: y })
+        column_of.push(rows[r].len())
+        rows[r].push(i)
+        row_of.push(r)
+        advance = (advance + w + pad).floor()
+        max_x = std.f64.max(max_x, advance)
+    }
+    if rtl {
+        let right_edge = std.f64.max(width_max, max_x)
+        for i in 0..n {
+            origins[i].x = right_edge - origins[i].x - widths[i]
+        }
+    }
+    Packed {
+        origins: origins,
+        rows: rows,
+        row_of: row_of,
+        column_of: column_of,
+        max_x: max_x,
+        max_y: y + tile_h + pad,
+    }
+}
+
+/// Lays out `items` in a panel of `style` and `sizes` on `screen`. With `rtl` the rows read from the
+/// right: the first tile of each row sits at the right edge, and short rows centre in the viewport.
+pub fn grid(items: [Content], style: prefs.Style, sizes: Sizes, metrics: Metrics, screen: model.Screen,
+            rtl: bool) -> Grid {
+    let d = dims(style, sizes, metrics, screen.frame)
+    let edge2 = sizes.edge_inset * 2.0
+    let n = items.len()
+    let thumbs: Vec<Size> = []
+    let widths: Vec<f64> = []
+    for c in items {
+        let thumb = if style == prefs.Style.Thumbnails {
+            thumbnail_size(c.width, c.height, c.is_icon, d.thumbnail_limit)
+        } else { Size {} }
+        let content_w = if d.fixed_content_w > 0.0 { d.fixed_content_w } else { thumb.w }
+        thumbs.push(thumb)
+        widths.push(std.f64.max((content_w + edge2).round(), d.min_tile_w).round())
+    }
+    let packed = pack(widths, d.tile_h, d.width_max, INTER_PADDING, rtl)
+    let origins = packed.origins
+    let rows = packed.rows
+    let max_y = packed.max_y
+    // The viewport is the grid, clamped to the panel's width. A search field or an empty list needs at
+    // least 320 points so the field and the "No Window" label fit.
+    let minimum = if n == 0 || metrics.search_height > 0.0 { std.f64.min(d.width_max, 320.0) } else { 0.0 }
+    let viewport_w = std.f64.max(std.f64.min(packed.max_x, d.width_max), minimum)
+    // A right-to-left grid narrower than its layout width was cropped from the right by the panel.
+    let crop = if rtl { std.f64.max(0.0, d.width_max - viewport_w) } else { 0.0 }
+    for r in 0..rows.len() {
+        let offset = centering_offset(rows[r], widths, INTER_PADDING, viewport_w)
+        for i in rows[r] {
+            origins[i].x = origins[i].x + (if rtl { 0.0 - crop - offset } else { offset })
+        }
+    }
+    let tiles: Vec<Tile> = []
+    for i in 0..n {
+        let r = packed.row_of[i]
+        let count = rows[r].len()
+        let from_left = if rtl { count - 1 - packed.column_of[i] } else { packed.column_of[i] }
+        tiles.push(place_tile(style, sizes, metrics, d, items[i], thumbs[i], origins[i], widths[i], viewport_w,
+            rtl, r, from_left, count))
+    }
+    // The panel: the viewport plus its padding, and the height of the rows shown, which is capped
+    // at the panel's maximum. The search field sits above the grid.
+    let search = metrics.search_height
+    let height_avail = std.f64.max(0.0, d.height_max - search)
+    let shown_h = std.f64.min(max_y, height_avail)
+    let icons = style == prefs.Style.AppIcons
+    let bottom = if icons && max_y > height_avail { std.f64.max(0.0, sizes.window_padding - metrics.label_height) } else { 0.0 }
+    let viewport_h = std.f64.max(0.0, shown_h - bottom * 2.0)
+    let panel_w = viewport_w + sizes.window_padding * 2.0
+    let panel_h = shown_h + sizes.window_padding * 2.0 + search - (if icons { INTRA_PADDING + metrics.label_height } else { 0.0 })
+    let origin = center_in(screen.visible, panel_w, panel_h)
+    Grid {
+        tiles: tiles,
+        rows: rows,
+        content: Size { w: std.f64.max(packed.max_x, viewport_w), h: max_y },
+        viewport: Size { w: viewport_w, h: viewport_h },
+        panel: model.Rect { x: origin.x, y: origin.y, w: panel_w, h: panel_h },
+        rtl: rtl,
+    }
+}
+
+/// Where a box of `w` by `h` sits centred in `area`, rounded down to whole points.
+pub fn center_in(area: model.Rect, w: f64, h: f64) -> Point {
+    Point {
+        x: (area.x + std.f64.max(area.w - w, 0.0) * 0.5).floor(),
+        y: (area.y + std.f64.max(area.h - h, 0.0) * 0.5).floor(),
+    }
+}
+
+/// Where a row's tiles start to sit centred in `within`: the offset from the packed origins. A full
+/// row or an empty one is not moved, and a row wider than `within` is not pulled back either.
+pub fn centering_offset(row: [u64], widths: [f64], pad: f64, within: f64) -> f64 {
+    if row.len() == 0 { return 0.0 }
+    let row_w: f64 = pad
+    for i in row { row_w = row_w + widths[i] + pad }
+    std.f64.max(0.0, ((within - row_w) / 2.0).round())
+}
+
+/// The index of the first candidate that `fits`, or the last one when none does; `None` when there
+/// are no candidates. `fits` is called once per candidate, in order, and not after the first that fits.
+pub fn first_that_fits<T>(candidates: [T], fits: T -> bool) -> Option<u64> {
+    let n = candidates.len()
+    for k in 0..n {
+        if fits(candidates[k]) || k + 1 == n { return .Some(k) }
+    }
+    .None
+}
+
+/// The size the auto setting settles on: the largest of large, medium and small whose grid is no
+/// taller than the panel allows, or small when none is. `measure` gives a size's font metrics; it is
+/// called once per size tried, in order, so the caller can apply the size it returns.
+pub fn auto_size(items: [Content], style: prefs.Style, display: Display, rtl: bool,
+                 measure: prefs.Size -> Metrics) -> prefs.Size {
+    let candidates: [prefs.Size] = [.Large, .Medium, .Small]
+    let found = first_that_fits(candidates, { c =>
+        let m = measure(c)
+        let s = sizes(style, c, display)
+        let height_avail = std.f64.max(0.0, dims(style, s, m, display.screen.frame).height_max - m.search_height)
+        grid(items, style, s, m, display.screen, rtl).content.h <= height_avail
+    })
+    match found {
+        .Some(k) => candidates[k],
+        .None => .Small,
+    }
+}

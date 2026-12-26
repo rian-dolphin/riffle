@@ -1,0 +1,141 @@
+namespace layout
+
+// Ported from AltTab's TileGridLayoutTests: the same numbers, with the padding 5 and tile height 100
+// those tests use. Groups follow its A to F.
+
+priv fn packed(widths: [f64], width_max: f64, tile_h: f64, rtl: bool) -> Packed {
+    pack(widths, tile_h, width_max, 5.0, rtl)
+}
+
+test "A: tiles advance by their own width plus padding" {
+    let r = packed([40.0, 40.0], 100.0, 100.0, false)
+    assert r.origins == [Point { x: 5.0, y: 5.0 }, Point { x: 50.0, y: 5.0 }]
+    assert r.rows == [[0, 1]]
+    assert r.max_x == 95.0 && r.max_y == 110.0
+}
+
+test "A: an empty grid still reserves one row" {
+    let r = packed([], 100.0, 100.0, false)
+    assert r.origins.len() == 0 && r.rows == [[]]
+    assert r.max_x == 0.0 && r.max_y == 110.0
+}
+
+test "A: a tile whose far edge lands on the width does not wrap" {
+    let r = packed([90.0], 100.0, 100.0, false)
+    assert r.rows == [[0]] && r.max_x == 100.0
+}
+
+test "B: a tile that would cross the edge starts a new row" {
+    let r = packed([40.0, 40.0, 40.0], 100.0, 100.0, false)
+    assert r.origins == [Point { x: 5.0, y: 5.0 }, Point { x: 50.0, y: 5.0 }, Point { x: 5.0, y: 110.0 }]
+    assert r.rows == [[0, 1], [2]]
+    assert r.max_x == 95.0 && r.max_y == 215.0
+}
+
+test "B: rows are one tile height plus padding apart" {
+    let r = packed([90.0, 90.0, 90.0, 90.0], 100.0, 100.0, false)
+    assert r.origins[0].y == 5.0 && r.origins[1].y == 110.0 && r.origins[2].y == 215.0 && r.origins[3].y == 320.0
+    assert r.rows == [[0], [1], [2], [3]]
+    assert r.max_y == 425.0
+}
+
+test "B: one tile wider than the grid takes row zero" {
+    let r = packed([200.0], 100.0, 100.0, false)
+    assert r.rows == [[0]] && r.origins == [Point { x: 5.0, y: 5.0 }]
+    assert r.max_x == 210.0 && r.max_y == 110.0
+}
+
+test "C: right to left places tiles from the right edge" {
+    let r = packed([40.0, 40.0, 40.0], 100.0, 100.0, true)
+    assert r.origins == [Point { x: 55.0, y: 5.0 }, Point { x: 10.0, y: 5.0 }, Point { x: 55.0, y: 110.0 }]
+    assert r.rows == [[0, 1], [2]]
+    assert r.max_x == 95.0 && r.max_y == 215.0
+}
+
+test "C: right to left wraps when the leading edge would pass zero" {
+    let r = packed([90.0], 100.0, 100.0, true)
+    assert r.rows == [[0]] && r.origins == [Point { x: 5.0, y: 5.0 }]
+}
+
+test "C: a short right to left row stays inside the shrunken viewport" {
+    let r = packed([200.0, 200.0, 200.0], 1280.0, 100.0, true)
+    let crop = std.f64.max(0.0, 1280.0 - r.max_x)
+    assert r.origins[0].x - crop == 415.0 && r.origins[1].x - crop == 210.0 && r.origins[2].x - crop == 5.0
+}
+
+test "D: a taller tile moves every lower row by the difference" {
+    let normal = packed([40.0, 40.0, 40.0], 100.0, 100.0, false)
+    let tall = packed([40.0, 40.0, 40.0], 100.0, 138.0, false)
+    assert tall.origins[2].y - normal.origins[2].y == 38.0
+    assert tall.max_y - normal.max_y == 76.0
+    assert tall.rows == normal.rows
+}
+
+test "D: a narrower grid wraps sooner" {
+    let widths: [f64] = [40.0, 40.0, 40.0]
+    assert packed(widths, 140.0, 100.0, false).rows.len() == 1
+    assert packed(widths, 100.0, 100.0, false).rows.len() == 2
+    assert packed(widths, 50.0, 100.0, false).rows.len() == 3
+}
+
+test "D: wider tiles fit fewer per row" {
+    assert packed([20.0, 20.0, 20.0, 20.0], 120.0, 100.0, false).rows == [[0, 1, 2, 3]]
+    assert packed([45.0, 45.0, 45.0, 45.0], 120.0, 100.0, false).rows == [[0, 1], [2, 3]]
+}
+
+test "D: a later row wider than the first sets the panel width" {
+    for rtl in [false, true] {
+        let r = packed([40.0, 80.0], 100.0, 100.0, rtl)
+        assert r.rows == [[0], [1]] && r.max_x == 90.0 && r.max_y == 215.0
+    }
+}
+
+test "E: a full row is not moved, a short row is centred, an empty row is not moved" {
+    assert centering_offset([0, 1], [40.0, 40.0], 5.0, 95.0) == 0.0
+    assert centering_offset([0], [40.0, 40.0], 5.0, 95.0) == 23.0
+    assert centering_offset([], [40.0], 5.0, 95.0) == 0.0
+}
+
+test "E: a row wider than the space is not pulled back" {
+    assert centering_offset([0], [400.0], 5.0, 95.0) == 0.0
+}
+
+test "E: half pixels round away from zero" {
+    // A 40-point tile takes 50 with its padding; the 45 spare points split to 22.5, which is 23.
+    assert centering_offset([0], [40.0], 5.0, 95.0) == 23.0
+}
+
+test "E: a grid's tiles are centred in the viewport" {
+    let widths: [f64] = [40.0, 40.0, 40.0]
+    let r = packed(widths, 1000.0, 100.0, false)
+    assert r.rows == [[0, 1, 2]]
+    // Three tiles take 5 + 3 * 45 = 140 of a 300-point viewport.
+    assert centering_offset(r.rows[0], widths, 5.0, 300.0) == 80.0
+}
+
+test "F: auto takes the first size that fits" {
+    let heights: [f64] = [200.0, 100.0, 50.0]
+    let cands: [u64] = [0, 1, 2]
+    assert first_that_fits(cands, { i => heights[i] <= 300.0 }) == .Some(0)
+}
+
+test "F: auto falls through to the next size" {
+    let heights: [f64] = [200.0, 100.0, 50.0]
+    let cands: [u64] = [0, 1, 2]
+    assert first_that_fits(cands, { i => heights[i] <= 150.0 }) == .Some(1)
+}
+
+test "F: auto keeps the last size when none fits" {
+    let heights: [f64] = [200.0, 100.0, 50.0]
+    let cands: [u64] = [0, 1, 2]
+    assert first_that_fits(cands, { i => heights[i] <= 10.0 }) == .Some(2)
+    let none: [u64] = []
+    assert first_that_fits(none, { _ => true }) == .None
+}
+
+test "F: each candidate is measured once, in order, up to the chosen one" {
+    let seen: Vec<u64> = []
+    let cands: [u64] = [0, 1, 2]
+    let picked = first_that_fits(cands, { i => seen.push(i); i == 1 })
+    assert seen == [0, 1] && picked == .Some(1)
+}
