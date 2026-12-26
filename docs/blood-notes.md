@@ -60,3 +60,14 @@ It fetches at the toolchain's tag and builds first time (`Dep { name: "ui", sour
 - Cmd chords owned by the menu bar (Q, W, H, M) never reach the app.
 - `ui.kit.slider` takes `ui.tokens` colors (its dark accent is red), so it doesn't fit a Mac-looking window.
 - `blood build -o DIR` where `DIR` is an existing directory fails with only `native link failed ... errno 21`.
+
+## AppKit from Blood (`pkg/panel`)
+
+- No shim: an `NSPanel` subclass, a view with drag-and-drop methods and a menu target are `objc_allocateClassPair` + `class_addMethod` with `@c_fn`s. `objc.ClassBuilder` can't be used outside the Blood repo: `add_method` needs `std.Unsafe`, which a fetched package may never hold (`service_wiring` in 0.0.23).
+- One handle type for objects *and* classes (`objc_getClass("NSPanel")` returns the same `Obj`) saves an `@objc_class` line per class, and a class newer than the running macOS is `None` instead of a crash at launch.
+- **AppKit's event queue is the callback channel.** A callback can't reach Blood state, so it posts an application-defined `NSEvent` (`subtype`, `data1`, a point) and returns; `panel.App.next` pulls it like any other event. `postEvent:atStart:` is safe from any thread, so `panel.wake` is too.
+- A `@c_fn` can't be called from Blood except in `main`, a test or a library root. To exercise one, send its message.
+- A class with a non-object method (`CGPoint` result) needs its own `class_addMethod` binding: the `CFn<..>` type is part of the signature.
+- A `CATextLayer` given an `NSAttributedString` that doesn't fit draws *nothing* unless the string has a paragraph style with a truncating line break; `truncationMode` alone only works for plain strings.
+- `CGWindowListCreateImageFromArray` still works on macOS 26, takes window ids front to back, and needs no permission for our own windows. Put a window of our own behind glass to see it blur something.
+- `[f(x) for ..]`, tuples and mixed literals often need a type on the binding (`untyped_literal`): annotate the `let`.
