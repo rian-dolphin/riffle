@@ -12,6 +12,23 @@ mkdir -p build
 blood build alttab.main --release -o build/alttab
 blood build e2e.main --release -o build/e2e-driver
 blood build e2e.window.main --release -o build/e2e-window
+# One test app is a bundle: only such an app can be opened again or be handed files.
+bundle=build/E2E.app/Contents
+mkdir -p "$bundle/MacOS"
+cp build/e2e-window "$bundle/MacOS/e2e-window"
+cat > "$bundle/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>e2e-window</string>
+<key>CFBundleIdentifier</key><string>dev.alttab-blood.e2e</string>
+<key>CFBundleName</key><string>E2E</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleDocumentTypes</key><array><dict><key>CFBundleTypeRole</key><string>Viewer</string>
+<key>LSHandlerRank</key><string>None</string>
+<key>LSItemContentTypes</key><array><string>public.plain-text</string></array></dict></array>
+</dict></plist>
+PLIST
 # A socket path may be 103 bytes long at most, so the folder is a short one.
 folder=$(mktemp -d /tmp/alttab-e2e.XXXXXX)
 status=0

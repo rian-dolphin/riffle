@@ -1,0 +1,703 @@
+/// Cases for what only a real Mac session shows: Command-Tab, Spaces, tabs, the mouse, the menu bar.
+namespace e2e
+
+priv const CMD: u64 = 0x10_0000
+priv const CMD_KEY: u16 = 55
+priv const TAB: u16 = 48
+priv const BACKTICK: u16 = 50
+priv const ESCAPE: u16 = 53
+/// The test app that has a bundle: only such an app can be opened again or be handed files.
+priv const BUNDLED: str = "dev.alttab-blood.e2e"
+
+priv fn window_env(folder: str, name: str) -> Vec<str> needs { std.sys.Env } {
+    let env: Vec<str> = ["E2E_COMMANDS=$folder/$name.cmd"]
+    for n in ["HOME", "PATH", "TMPDIR", "USER"] { if std.sys.Env.var(n) is .Some(v) { env.push("$n=$v") } }
+    env
+}
+
+/// Has a test app do something; see `e2e.window`.
+fn Rig.tell(mut r: Rig, app: str, line: str) needs { World, std.sys.Fs } fails { std.sys.IoError } {
+    let path = "${r.folder}/$app.cmd"
+    let all = read_log(r.folder, "$app.cmd")
+    all.push("$line\n")
+    std.sys.Fs.write_atomic(path, std.bytes.of_str(all))?
+    r.pause(150)
+}
+
+/// Waits until `ok` holds.
+fn Rig.until(mut r: Rig, ms: u64, ok: () -> bool) -> bool needs { World } {
+    let end = mac.now() + ms * MS
+    loop {
+        if ok() { return true }
+        if mac.now() >= end { return false }
+        r.pause(20)
+    }
+}
+
+/// The Dock's windows on screen. The system switcher is one of them while it is up; it is on no Space, so
+/// `mac.survey` doesn't list it.
+priv fn dock_windows() -> Vec<u32> needs { World } {
+    let dock: i32 = 0
+    for a in mac.apps() { if a.bundle_id == "com.apple.dock" { dock = a.pid } }
+    let list = Post.window_list(1, 0)
+    let ids: Vec<model.WindowId> = [model.WindowId { raw: Post.item(list, i.to_i64()).to_u32() } for i in 0..Post.count(list).to_u64()]
+    Post.release(list)
+    [s.id.raw for s in mac.surfaces(ids) if s.pid == dock]
+}
+
+priv fn added(before: Vec<u32>, now: Vec<u32>) -> Vec<u32> { [w for w in now if !before.contains(w)] }
+
+fn Rig.end_daemon(mut r: Rig, signal: i32) needs { World, std.sys.Process } {
+    if move std.mem.replace(mut r.daemon, .None) is .Some(d) {
+        // Not while it captures: see `stop`.
+        if signal == 9 { r.pause(1500) }
+        if signal != 0 { let _ = Post.kill(d.pid().to_i32(), signal) }
+        let _ = d.close_exit() ?? .Unknown
+    }
+}
+
+fn Rig.run_more(mut r: Rig, name: str) needs { World, std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Process, std.sys.Env } fails { std.sys.IoError } {
+    match name {
+        "command-tab" => r.command_tab()?
+        "spaces" => r.spaces()?
+        "tabs" => r.tabs()?
+        "preview" => r.preview()?
+        "mouse" => r.mouse()?
+        "under" => r.under()?
+        "bare" => r.bare()?
+        "crowd" => r.crowd()?
+        "menu" => r.menu()?
+        "settings-window" => r.settings_window()?
+        _ => r.check(name, false, "no such case")
+    }
+}
+
+/// Cmd down, Tab, and what the screen shows a moment later: whether the system's switcher came up.
+fn Rig.press_command_tab(mut r: Rig) -> bool needs { World } {
+    let before = dock_windows()
+    send(CMD_KEY, true, CMD)
+    tap(TAB, CMD)
+    r.pause(400)
+    let new = added(before, dock_windows())
+    !new.is_empty()
+}
+
+fn Rig.command_tab(mut r: Rig) needs { World, std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Process, std.sys.Env } fails { std.sys.IoError } {
+    r.check("the system's Command-Tab is on to begin with", mac.system_command_tab(), "it is off")
+    r.configure(("hold = \"ctrl+alt\"\nnext = \"f19\"", "hold = \"cmd\"\nnext = \"tab\""))?
+    r.check("a cmd+tab shortcut turns it off", r.until(2500) { => !mac.system_command_tab() }, "still on")
+    let system = r.press_command_tab()
+    let ours = r.panel() is .Some(_)
+    send(CMD_KEY, false, 0)
+    r.check("Command-Tab shows our panel", ours, "it isn't there")
+    r.check("and not the system's", !system, "the Dock has a new window")
+    r.expect_front("and switches", B)
+    r.visit([B, A])
+
+    let _ = ipc.ask("${r.folder}/sock", .Quit, 3000) ?? .Done
+    r.end_daemon(0)
+    r.check("it is on again after quitting", mac.system_command_tab(), "still off")
+    let back = r.press_command_tab()
+    tap(ESCAPE, CMD)
+    send(CMD_KEY, false, 0)
+    r.check("and the system's switcher really opens", back, "the Dock has no new window")
+    r.expect_front("Escape closes that one", A)
+
+    for (signal, called) in [(2i32, "SIGINT"), (15, "SIGTERM"), (9, "SIGKILL")] {
+        r.start_daemon()?
+        let off = !mac.system_command_tab()
+        r.end_daemon(signal)
+        r.check("off while running and on again after $called", off && r.until(2500) { => mac.system_command_tab() }, "off while running: $off, on now: ${mac.system_command_tab()}")
+    }
+
+    r.start_daemon()?
+    r.visit([B, A])
+    r.tell("alpha", "secure 3000")?
+    r.pause(300)
+    let system = r.press_command_tab()
+    let ours = r.panel() is .Some(_)
+    tap(TAB, CMD)
+    r.pause(100)
+    send(CMD_KEY, false, 0)
+    r.check("Command-Tab shows our panel while a password field has the keyboard", ours && !system, "ours: $ours, the system's: $system")
+    r.arrives("a second Tab steps on, and letting go switches", D)
+    r.pause(3000)
+    r.visit([B, A])
+    let system = r.press_command_tab()
+    send(CMD_KEY, false, 0)
+    r.check("and afterwards the tap has the keys again", !system, "the Dock has a new window")
+    r.expect_front("which still switch", B)
+    r.configure(("hold = \"ctrl+alt\"\nnext = \"f18\"", "hold = \"cmd\"\nnext = \"`\""))?
+    r.check("and on when no shortcut wants it", r.until(2500) { => mac.system_command_tab() }, "still off")
+    r.visit([B, A])
+    send(CMD_KEY, true, CMD)
+    tap(BACKTICK, CMD)
+    let line = r.heard("open 1", 500) ?? ""
+    send(CMD_KEY, false, 0)
+    r.check("cmd+` needs nothing switched off", line.contains(B), line)
+    r.expect_front("and goes to the app's previous window", B)
+    r.configure(("", ""))?
+    let _ = r.heard("config", 2500)
+}
+
+/// One of the switcher's lists, from the trace: opens shortcut 0, reads it, cancels.
+fn Rig.shown_list(mut r: Rig) -> str needs { World, std.sys.Fs } {
+    r.skip()
+    hold()
+    tap(F19, HOLD)
+    let line = r.heard("open 0", 500) ?? "nothing opened"
+    tap(ESCAPE, HOLD)
+    let_go()
+    r.pause(100)
+    line
+}
+
+/// Puts one setting line under the first shortcut.
+fn Rig.with_setting(mut r: Rig, line: str) needs { World, std.sys.Fs } fails { std.sys.IoError } {
+    r.skip()
+    r.configure(("next = \"f19\"", "next = \"f19\"\n$line"))?
+    let _ = r.heard("config", 2500)
+}
+
+fn Rig.go(mut r: Rig, steps: u64) needs { World } {
+    hold()
+    for _ in 0..steps {
+        tap(F19, HOLD)
+        r.pause(80)
+    }
+    let_go()
+}
+
+/// Waits for the end of a switch to another Space: `title` has the keyboard and nothing moves.
+fn Rig.arrives(mut r: Rig, what: str, title: str) needs { World, std.sys.Stdio } {
+    let end = mac.now() + 3000 * MS
+    let got = ""
+    while mac.now() < end && got != title { got = r.settle_on(title) }
+    r.check(what, got == title, "'$got' has the keyboard, not '$title'")
+    r.pause(800)
+}
+
+fn Rig.spaces(mut r: Rig) needs { World, std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { std.sys.IoError } {
+    // Fullscreen from the switcher, on the selected window.
+    r.visit([D, A, B])
+    hold()
+    tap(F19, HOLD)
+    r.pause(100)
+    tap(3, HOLD)
+    r.pause(100)
+    tap(ESCAPE, HOLD)
+    let_go()
+    let full = r.until(4000) { => r.row(A) is .Some(w) && w.fullscreen }
+    r.check("f makes the selected window fullscreen", full, "${r.row(A)}")
+    r.pause(1000)
+    r.arrives("which has the keyboard on its own Space", A)
+
+    r.go(1)
+    r.arrives("a switch leaves the fullscreen Space", B)
+    r.go(1)
+    r.arrives("and comes back to it", A)
+    r.go(2)
+    r.arrives("to a window of another app", D)
+    r.go(1)
+    r.arrives("and back from there", A)
+
+    let list = r.shown_list()
+    r.check("every Space is listed on the fullscreen one", list.contains(A) && list.contains(B) && list.contains(D), list)
+    r.with_setting("spaces = \"visible\"")?
+    list = r.shown_list()
+    r.check("only the fullscreen window is on the visible Space", list.contains(A) && !list.contains(B) && !list.contains(D), list)
+    r.with_setting("spaces = \"non_visible\"")?
+    list = r.shown_list()
+    r.check("and only it isn't on another", !list.contains(A) && list.contains(B) && list.contains(D), list)
+    r.with_setting("fullscreen = \"hide\"")?
+    list = r.shown_list()
+    r.check("fullscreen windows can be left out", !list.contains(A) && list.contains(B), list)
+    r.act(B, .Focus)
+    r.arrives("back on the desktop", B)
+    r.with_setting("spaces = \"visible\"")?
+    list = r.shown_list()
+    r.check("where the visible Space has all but the fullscreen window", !list.contains(A) && list.contains(B) && list.contains(D), list)
+    r.with_setting("spaces = \"non_visible\"")?
+    list = r.shown_list()
+    r.check("and the other Spaces only that", list.contains(A) && !list.contains(B) && !list.contains(D), list)
+    r.with_setting("order = \"space\"")?
+    list = r.shown_list()
+    say("     by Space: $list")
+    r.configure(("", ""))?
+    let _ = r.heard("config", 2500)
+
+    // Minimizing has to leave fullscreen first.
+    r.act(A, .Focus)
+    r.arrives("into fullscreen once more", A)
+    r.act(A, .ToggleMinimize)
+    let down = r.until(5000) { => r.row(A) is .Some(w) && w.minimized && !w.fullscreen }
+    r.check("a fullscreen window can be minimized", down, "${r.row(A)}")
+    r.pause(800)
+    r.act(A, .Focus)
+    r.arrives("and comes back", A)
+
+    r.act(A, .ToggleFullscreen)
+    let _ = r.until(4000) { => r.row(A) is .Some(w) && w.fullscreen }
+    r.pause(1200)
+    r.act(A, .ToggleFullscreen)
+    r.check("fullscreen can be left again", r.until(4000) { => r.row(A) is .Some(w) && !w.fullscreen }, "${r.row(A)}")
+    r.pause(1200)
+
+    r.tell("alpha", "open e2e Elder")?
+    let _ = r.until(2000) { => r.row(E) is .Some(_) }
+    r.act(E, .ToggleFullscreen)
+    let _ = r.until(4000) { => r.row(E) is .Some(w) && w.fullscreen }
+    r.pause(1200)
+    r.act(E, .Close)
+    r.check("a fullscreen window can be closed", r.until(5000) { => r.row(E) is .None }, "${r.row(E)}")
+    r.pause(1200)
+    r.visit([C, D, B, A])
+    r.go(1)
+    r.expect_front("and switching goes on as before", B)
+}
+
+priv const E: str = "e2e Elder"
+
+
+/// A number after `label` in a line of the trace: the first two are where to click.
+fn spot_of(line: str, label: str) -> Option<(f64, f64)> {
+    let from = line.find("$label @ ") catch { NotFound => return .None }
+    let parts = line[from + label.len() + 3..].clone().split(" ")
+    if parts.len() < 2 { return .None }
+    .Some(((std.num.parse_i64(parts[0]) ?? 0).to_f64(), (std.num.parse_i64(parts[1]) ?? 0).to_f64()))
+}
+
+/// Opens the first shortcut's panel, keys held, and says where the tile of `title` is.
+fn Rig.open_at(mut r: Rig, title: str) -> (f64, f64) needs { World, std.sys.Fs, std.sys.Stdio } {
+    r.skip()
+    hold()
+    tap(F19, HOLD)
+    let line = r.heard("tile $title @", 1000) ?? ""
+    r.pause(150)
+    if spot_of(line, title) is .Some(at) { return at }
+    r.check("$title has a tile", false, line)
+    (0.0, 0.0)
+}
+
+fn Rig.leave_panel(mut r: Rig) needs { World } {
+    tap(ESCAPE, HOLD)
+    let_go()
+    r.pause(100)
+}
+
+fn move_to(x: f64, y: f64, dragging: bool) needs { Post } { click(if dragging { 6 } else { 5 }, x, y) }
+
+/// Past the dead zone first: the mouse has to have travelled.
+fn Rig.glide(mut r: Rig, x: f64, y: f64, dragging: bool) needs { World } {
+    for i in 0..4u64 {
+        move_to(x - 40.0 + 10.0 * i.to_f64(), y, dragging)
+        r.pause(20)
+    }
+    move_to(x, y, dragging)
+    r.pause(80)
+}
+
+fn middle_click(x: f64, y: f64) needs { Post } {
+    for kind in [25u32, 26] {
+        let e = Post.mouse(0, kind, Point { x, y }, 2)
+        Post.set_flags(e, HOLD)
+        Post.post(0, e)
+        Post.release(e)
+    }
+}
+
+fn Rig.tabs(mut r: Rig) needs { World, std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { std.sys.IoError } {
+    r.tell("alpha", "open e2e Tab one")?
+    r.pause(400)
+    r.tell("alpha", "tab e2e Tab two")?
+    r.pause(400)
+    r.tell("alpha", "tab e2e Tab three")?
+    r.pause(1200)
+    let list = r.shown_list()
+    r.check("a window with three tabs is one row, named by the one in front", list.contains("Tab three") && !list.contains("Tab one") && !list.contains("Tab two"), list)
+    r.with_setting("group_tabs = \"separate_windows\"")?
+    list = r.shown_list()
+    r.check("or three rows", list.contains("Tab three") && list.contains("Tab one") && list.contains("Tab two"), list)
+    r.visit([D])
+    r.act("e2e Tab one", .Focus)
+    r.arrives("a background tab can be switched to", "e2e Tab one")
+    r.configure(("", ""))?
+    let _ = r.heard("config", 2500)
+    list = r.shown_list()
+    r.check("and then names the window", list.contains("Tab one") && !list.contains("Tab three"), list)
+    for t in ["one", "two", "three"] { r.tell("alpha", "close e2e Tab $t")? }
+    r.pause(500)
+    list = r.shown_list()
+    r.check("closed, none of them is left", !list.contains("Tab"), list)
+}
+
+fn Rig.preview(mut r: Rig) needs { World, std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { std.sys.IoError } {
+    r.with_setting("preview_selected_window = true")?
+    r.visit([D, B, A])
+    hold()
+    tap(F19, HOLD)
+    r.pause(700)
+    let want = if r.row(B) is .Some(w) { w.width } else { 0 }
+    let shown: Option<mac.Surface> = .None
+    let pid = if r.daemon is .Some(d) { d.pid().to_i32() } else { 0 }
+    for s in mac.survey([]).surfaces { if s.pid == pid && s.level == 100 && s.visible { shown = .Some(s.clone()) } }
+    r.check("the selected window is shown at its own size and place", shown is .Some(s) && s.frame.w.to_i64() == want, "$shown, wanted $want wide")
+    if shown is .Some(s) { save_picture(mut r.hub, s.id, "${r.folder}/preview.png") }
+    r.leave_panel()
+    let left = false
+    for s in mac.survey([]).surfaces { if s.pid == pid && s.level == 100 && s.visible { left = true } }
+    r.check("and goes away with the panel", !left, "it is still there")
+    r.configure(("", ""))?
+    let _ = r.heard("config", 2500)
+}
+
+fn Rig.mouse(mut r: Rig) needs { World, std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Process, std.sys.Env } fails { std.sys.IoError } {
+    let home = mac.cursor()
+    r.start_gamma()?
+    r.configure(("[[shortcuts]]\nhold = \"ctrl+alt\"\nnext = \"f19\"", "[controls]\nmouse_hover = true\ncursor_follow_focus = \"always\"\n\n[[shortcuts]]\nhold = \"ctrl+alt\"\nnext = \"f19\""))?
+    let _ = r.heard("config", 2500)
+    r.visit([C, D, B, A])
+    let (x, y) = r.open_at(D)
+    r.glide(x, y, false)
+    let line = r.heard("hover $D", 300) ?? ""
+    r.check("the tile under the mouse is selected", r.heard("selected $D", 300) is .Some(_), line)
+    save_picture(mut r.hub, r.panel_id(), "${r.folder}/panel-hover.png")
+    let_go()
+    r.expect_front("and letting go switches to it", D)
+    r.pause(100)
+    let (cx, cy) = mac.cursor()
+    let at = r.row(D)
+    r.check("the cursor follows", at is .Some(w) && (cx - w.x.to_f64() - w.width.to_f64() / 2.0).abs() < 3.0 && (cy - w.y.to_f64() - w.height.to_f64() / 2.0).abs() < 3.0, "at $cx, $cy, window $at")
+
+    r.visit([C, D, B, A])
+    let (x, y) = r.open_at(C)
+    r.glide(x, y, false)
+    let line = r.heard("hover $C", 500) ?? ""
+    if spot_of(line, "ToggleMinimize") is .Some(b) {
+        move_to(b.0, b.1, false)
+        r.pause(60)
+        click(1, b.0, b.1)
+        click(2, b.0, b.1)
+        r.pause(900)
+        r.check("the minimize button minimizes", r.row(C) is .Some(w) && w.minimized, "${r.row(C)}")
+        r.check("and the panel stays", r.panel() is .Some(_), "it closed")
+    } else { r.check("the hovered tile has a minimize button", false, line) }
+    r.leave_panel()
+    r.act(C, .Focus)
+    r.pause(900)
+
+    r.tell("alpha", "open e2e Elder")?
+    r.pause(400)
+    r.visit([B, A])
+    let (x, y) = r.open_at(E)
+    middle_click(x, y)
+    r.check("a middle click closes a window", r.until(1500) { => r.row(E) is .None }, "it is still listed")
+    r.leave_panel()
+
+    // Dragging a file out of a test window.
+    let cargo = "${r.folder}/cargo.txt"
+    std.sys.Fs.write_atomic(cargo, std.bytes.of_str("e2e\n"))?
+    r.visit([D, A])
+    for (over, what) in [(false, "a file dragged across a tile and away switches nothing"), (true, "dropped on a tile, it opens in that app")] {
+        r.tell("alpha", "drag $cargo")?
+        let from: (f64, f64) = if r.row(A) is .Some(w) { (w.x.to_f64() + 60.0, w.y.to_f64() + w.height.to_f64() - 30.0) } else { (0.0, 0.0) }
+        move_to(from.0, from.1, false)
+        r.pause(50)
+        click(1, from.0, from.1)
+        r.pause(50)
+        for i in 1..6u64 {
+            move_to(from.0 + 6.0 * i.to_f64(), from.1, true)
+            r.pause(30)
+        }
+        let title = if over { G } else { D }
+        let (x, y) = r.open_at(title)
+        r.glide(x, y, true)
+        r.pause(200)
+        if over {
+            click(2, x, y)
+            let_go()
+            let got = r.until(2500) { => read_log(r.folder, "gamma.log").contains("files $cargo") || read_log(r.folder, "gamma.log").contains("cargo.txt") }
+            r.check(what, got, "nothing in gamma.log")
+        } else {
+            r.skip()
+            // Over the panel's edge and off it, back above the window it came from.
+            let p = r.panel_frame()
+            for i in 1..5u64 {
+                move_to(x, p.y + p.h - 5.0 + 12.0 * i.to_f64(), true)
+                r.pause(40)
+            }
+            r.check(what, r.heard("focused", 2500) is .None, "it switched")
+            tap(ESCAPE, HOLD)
+            let_go()
+            click(2, x, p.y + p.h + 43.0)
+        }
+        r.pause(400)
+    }
+    r.end_gamma()
+    r.configure(("", ""))?
+    let _ = r.heard("config", 2500)
+    mac.move_cursor(home.0, home.1)
+}
+
+priv const G: str = "e2e Grape"
+
+/// The bundled test app, with one window or, for `bare`, none.
+fn Rig.start_gamma(mut r: Rig) needs { World, std.sys.Env, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll } fails { std.sys.IoError } { r.launch_gamma([G])? }
+
+fn Rig.launch_gamma(mut r: Rig, titles: Vec<str>) needs { World, std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
+    let args: Vec<str> = ["120"]
+    for t in titles { args.push(t.clone()) }
+    let app = std.path.join(std.path.parent(r.alttab) ?? ".", "E2E.app/Contents/MacOS/e2e-window")
+    let g = child(app, args, "${r.folder}/gamma.log", .Some(window_env(r.folder, "gamma")))?
+    if move std.mem.replace(mut r.gamma, .Some(g)) is .Some(old) { old.abort() }
+    r.pause(900)
+}
+
+fn Rig.end_gamma(mut r: Rig) needs { World, std.sys.Process } {
+    if move std.mem.replace(mut r.gamma, .None) is .Some(g) { g.abort() }
+    r.pause(300)
+}
+
+fn Rig.under(mut r: Rig) needs { World, std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { std.sys.IoError } {
+    let home = mac.cursor()
+    r.visit([B, C, D])
+    // In D and A, B and C, where only D and the last two reach.
+    let spot: (f64, f64) = if r.row(D) is .Some(w) { (w.x.to_f64() + w.width.to_f64() / 2.0, w.y.to_f64() + w.height.to_f64() / 2.0) } else { (0.0, 0.0) }
+    let covers: Vec<str> = [w.title.clone() for w in r.listed() if spot.0 >= w.x.to_f64() && spot.0 < (w.x + w.width).to_f64() && spot.1 >= w.y.to_f64() && spot.1 < (w.y + w.height).to_f64()]
+    mac.move_cursor(spot.0, spot.1)
+    r.with_setting("apps = \"app_under_cursor\"")?
+    let list = r.shown_list()
+    r.check("the app under the cursor", list.contains(D) && !list.contains(A) && !list.contains(B), list)
+    r.with_setting("apps = \"under_cursor\"")?
+    list = r.shown_list()
+    let right = true
+    for t in [A, B, C, D] { if list.contains(t) != covers.contains(t) { right = false } }
+    r.check("every window under the cursor", right && covers.len() > 1, "$list, expected $covers")
+    mac.move_cursor(home.0, home.1)
+    r.with_setting("group_apps = \"main_window\"")?
+    list = r.shown_list()
+    r.check("one window per app", list.contains(D) && list.contains(C) && !list.contains(A) && !list.contains(B), list)
+    r.configure(("", ""))?
+    let _ = r.heard("config", 2500)
+}
+
+fn Rig.bare(mut r: Rig) needs { World, std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Process, std.sys.Env } fails { std.sys.IoError } {
+    r.launch_gamma([])?
+    r.visit([B, A])
+    r.skip()
+    hold()
+    tap(F19, HOLD)
+    // Named by the app, whose bundle is called this.
+    let line = r.heard("open 0", 500) ?? ""
+    r.check("an app without windows is listed last", line.ends_with("E2E]"), line)
+    r.pause(100)
+    send(56, true, HOLD | SHIFT)
+    r.pause(40)
+    send(56, false, HOLD)
+    r.pause(40)
+    send(56, true, HOLD | SHIFT)
+    r.pause(40)
+    send(56, false, HOLD)
+    r.pause(40)
+    let_go()
+    r.arrives("switching to it has it open a window", "e2e Reopened")
+    r.tell("gamma", "close e2e Reopened")?
+    r.visit([B, A])
+    let (x, y) = r.open_at("E2E")
+    middle_click(x, y)
+    let pid = if r.gamma is .Some(g) { g.pid().to_i32() } else { 0 }
+    let gone = r.until(2500) { => mac.apps().find_index({ a => a.pid == pid }) is .None }
+    r.check("a middle click quits it", gone, "it still runs")
+    r.leave_panel()
+    r.end_gamma()
+}
+
+fn Rig.crowd(mut r: Rig) needs { World, std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Process, std.sys.Env } fails { std.sys.IoError } {
+    let home = mac.cursor()
+    r.launch_gamma(["e2e Crowd $i" for i in 1..46u64])?
+    let _ = r.until(4000) { => r.listed().len() >= 49 }
+    r.visit([A])
+    let (x, y) = r.open_at(B)
+    r.pause(600)
+    save_picture(mut r.hub, r.panel_id(), "${r.folder}/panel-crowd.png")
+    let screen = mac.screens()[0].frame
+    let p = r.panel_frame()
+    r.check("49 windows fit a panel that stays on the screen", p.w > 0.0 && p.h <= screen.h && p.w <= screen.w, "$p")
+    r.glide(x, y, false)
+    r.skip()
+    let e = Post.wheel(0, 0, 1, -400)
+    Post.set_flags(e, HOLD)
+    Post.post(0, e)
+    Post.release(e)
+    r.pause(150)
+    r.glide(x, y, false)
+    let line = r.heard("hover", 500) ?? ""
+    r.check("the wheel scrolls it", line.contains("e2e ") && !line.contains(B), line)
+    // Backwards from the first tile is the last one, which has to scroll into view.
+    tap(123, HOLD | 0x80_0000)
+    tap(123, HOLD | 0x80_0000)
+    let at = spot_of(r.heard("selected", 500) ?? "", "")
+    r.pause(300)
+    save_picture(mut r.hub, r.panel_id(), "${r.folder}/panel-crowd-end.png")
+    r.leave_panel()
+    say("     selected at $at")
+    r.end_gamma()
+    mac.move_cursor(home.0, home.1)
+}
+
+/// The middle of the daemon's menu-bar icon, asked of it through Accessibility.
+fn Rig.icon(r: Rig) -> Option<(f64, f64)> needs { World } {
+    let pid = if r.daemon is .Some(d) { d.pid().to_i32() } else { 0 }
+    let bar: u64 = 0
+    let _ = Post.ax_get(Post.ax_app(pid), Post.string(0, c"AXExtrasMenuBar", 0x0800_0100), mut bar)
+    if bar == 0 { return .None }
+    let items: u64 = 0
+    let _ = Post.ax_get(bar, Post.string(0, c"AXChildren", 0x0800_0100), mut items)
+    if items == 0 || Post.count(items) == 0 { return .None }
+    let at: u64 = 0
+    let size: u64 = 0
+    let _ = Post.ax_get(Post.item(items, 0), Post.string(0, c"AXPosition", 0x0800_0100), mut at)
+    let _ = Post.ax_get(Post.item(items, 0), Post.string(0, c"AXSize", 0x0800_0100), mut size)
+    if at == 0 || size == 0 { return .None }
+    let p = Point { x: 0.0, y: 0.0 }
+    let s = Point { x: 0.0, y: 0.0 }
+    let _ = Post.ax_point(at, 1, mut p)
+    let _ = Post.ax_point(size, 2, mut s)
+    .Some((p.x + s.x / 2.0, p.y + s.y / 2.0))
+}
+
+/// Opens the icon's menu and takes its `n`th item.
+fn Rig.pick_menu(mut r: Rig, n: u64) needs { World, std.sys.Stdio } {
+    let .Some(at) = r.icon() else { return r.check("the icon is in the menu bar", false, "Accessibility has none") }
+    click(1, at.0, at.1)
+    click(2, at.0, at.1)
+    r.pause(350)
+    for _ in 0..n {
+        tap(125, 0x80_0000)
+        r.pause(40)
+    }
+    tap(36, 0)
+    r.pause(250)
+}
+
+fn Rig.menu(mut r: Rig) needs { World, std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Process, std.sys.Env } fails { std.sys.IoError } {
+    let home = mac.cursor()
+    r.check("no icon when it is hidden", r.icon() is .None, "there is one")
+    r.configure(("menubar_icon_shown = false", "menubar_icon_shown = true"))?
+    let shown = r.until(3000) { => r.icon() is .Some(p) && p.0 > 0.0 }
+    r.check("the icon appears when switched on", shown, "${r.icon()}")
+    if !shown { return }
+    r.pause(300)
+    r.skip()
+    r.pick_menu(1)
+    r.check("Show opens the switcher", r.heard("shown", 800) is .Some(_), "not in the trace")
+    tap(ESCAPE, 0)
+    r.pause(150)
+    r.skip()
+    if r.icon() is .Some(at) {
+        for kind in [3u32, 4] {
+            let e = Post.mouse(0, kind, Point { x: at.0, y: at.1 }, 1)
+            Post.set_flags(e, 0)
+            Post.post(0, e)
+            Post.release(e)
+        }
+    }
+    r.check("so does a right click on the icon", r.heard("shown", 800) is .Some(_), "not in the trace")
+    tap(ESCAPE, 0)
+    r.pause(150)
+    let pid = if r.daemon is .Some(d) { d.pid().to_i32() } else { 0 }
+    r.pick_menu(3)
+    let window: Option<mac.Surface> = .None
+    for s in mac.survey([]).surfaces { if s.pid == pid && s.visible && s.frame.w == 560.0 { window = .Some(s.clone()) } }
+    r.check("Check permissions shows its window", window is .Some(_), "not on screen")
+    if window is .Some(s) {
+        // Its close button.
+        click(1, s.frame.x + 18.0, s.frame.y + 16.0)
+        click(2, s.frame.x + 18.0, s.frame.y + 16.0)
+        r.pause(300)
+        let still = false
+        for t in mac.survey([]).surfaces { if t.id == s.id && t.visible { still = true } }
+        r.check("which closes", !still, "still there")
+    }
+    r.pick_menu(2)
+    let settings: i32 = 0
+    let up = r.until(4000) { =>
+        for a in mac.apps() { if a.executable == r.alttab && a.pid != pid { settings = a.pid } }
+        settings != 0 && mac.frontmost() == settings
+    }
+    r.check("Settings opens the settings window in front", up, "front is ${mac.frontmost()}")
+    if settings != 0 { let _ = Post.kill(settings, 15) }
+    r.pause(400)
+    r.configure(("", ""))?
+    r.check("the icon goes when switched off", r.until(3000) { => r.icon() is .None }, "still there")
+    r.configure(("menubar_icon_shown = false", "menubar_icon_shown = true"))?
+    let _ = r.until(3000) { => r.icon() is .Some(p) && p.0 > 0.0 }
+    r.pause(300)
+    r.pick_menu(4)
+    let gone = r.until(2500) { => r.icon() is .None }
+    r.check("Quit quits", gone, "it still runs")
+    if gone { r.end_daemon(0) }
+    r.configure(("", ""))?
+    r.start_daemon()?
+    mac.move_cursor(home.0, home.1)
+}
+
+/// Clicks at a point of a window.
+fn Rig.press_in(mut r: Rig, w: model.Rect, x: f64, y: f64) needs { World } {
+    move_to(w.x + x, w.y + y, false)
+    r.pause(40)
+    click(1, w.x + x, w.y + y)
+    r.pause(30)
+    click(2, w.x + x, w.y + y)
+    r.pause(250)
+}
+
+fn Rig.settings_window(mut r: Rig) needs { World, std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Process, std.sys.Env } fails { std.sys.IoError } {
+    let home = mac.cursor()
+    let env: Vec<str> = ["ALTTAB_CONFIG=${r.folder}/config.toml"]
+    for name in ["HOME", "PATH", "TMPDIR", "USER"] { if std.sys.Env.var(name) is .Some(v) { env.push("$name=$v") } }
+    let window = child(r.alttab, ["settings"], "${r.folder}/settings.log", .Some(env))?
+    let pid = window.pid().to_i32()
+    let at: Option<mac.Surface> = .None
+    let _ = r.until(4000) { =>
+        for s in mac.survey([]).surfaces { if s.pid == pid && s.visible && s.level == 0 && s.frame.w > 700.0 { at = .Some(s.clone()) } }
+        at is .Some(_) && mac.frontmost() == pid
+    }
+    if at is .Some(s) {
+        r.pause(300)
+        // Appearance, Exceptions, About, then Shortcuts, by the rows of the sidebar.
+        let pages: [(str, f64); 4] = [("appearance", 178.0), ("exceptions", 212.0), ("about", 246.0), ("shortcuts", 144.0)]
+        for (page, y) in pages {
+            r.press_in(s.frame, 100.0, y)
+            save_picture(mut r.hub, s.id, "${r.folder}/settings-$page.png")
+        }
+        // The field of "and press".
+        r.press_in(s.frame, 732.0, 197.0)
+        r.skip()
+        hold()
+        tap(F19, HOLD)
+        let_go()
+        r.check("while it records, the shortcut's keys reach it", r.heard("open 0", 300) is .None, "the switcher opened")
+        r.pause(200)
+        r.press_in(s.frame, 732.0, 197.0)
+        tap(F17, 0)
+        r.pause(200)
+        save_picture(mut r.hub, s.id, "${r.folder}/settings-recorded.png")
+        let saved = r.until(2000) { => read_log(r.folder, "config.toml").contains("next = \"f17\"") }
+        r.check("a recorded key is in the file", saved, "no f17 in it")
+        r.check("and the daemon reads it", r.heard("config", 2500) is .Some(_), "not in the trace")
+        hold()
+        tap(F17, HOLD)
+        let line = r.heard("open 0", 500)
+        tap(ESCAPE, HOLD)
+        let_go()
+        r.check("and it works, in front of the settings", line is .Some(_), "nothing opened")
+    } else { r.check("the settings window opens", false, "not within 4 s") }
+    window.abort()
+    r.pause(300)
+    r.configure(("", ""))?
+    let _ = r.heard("config", 2500)
+    mac.move_cursor(home.0, home.1)
+}
+
+priv const F17: u16 = 0x40

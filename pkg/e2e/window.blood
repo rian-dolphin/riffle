@@ -1,7 +1,15 @@
-/// The test app: opens one window per argument, prints which one has the keyboard and every key and click
-/// it gets, and quits by itself.
+/// The test app: opens one window per argument, prints which one has the keyboard and every key, click,
+/// file and reopening it gets, and quits by itself.
 ///
 ///     e2e.window SECONDS TITLE...
+///
+/// Lines added to the file `E2E_COMMANDS` names are carried out as they come:
+///
+///     open TITLE    a new window
+///     tab TITLE     a new window as a tab of the one with the keyboard
+///     close TITLE
+///     secure MS     secure input on, as a password field has it, for that long
+///     drag PATH     the next drag of the mouse in a window carries this file
 namespace e2e.window
 
 @derive(Copy)
@@ -35,28 +43,186 @@ priv extern service Ui {
     @objc("setBackgroundColor:") fn paint(w: Obj, c: Obj)
     @objc("colorWithSRGBRed:green:blue:alpha:") fn color(c: Obj, r: f64, g: f64, b: f64, a: f64) -> Obj
     @objc("makeKeyAndOrderFront:") fn show(w: Obj, from: Option<Obj>)
+    @objc("close") fn close(w: Obj)
+    @objc("setTabbingMode:") fn tabbing(w: Obj, mode: i64)
+    @objc("addTabbedWindow:ordered:") fn add_tab(w: Obj, tab: Obj, place: i64)
+    fn secure_on() -> i32 = "EnableSecureEventInput"
+    fn secure_off() -> i32 = "DisableSecureEventInput"
+
+    // The delegate and drag source.
+    fn new_class(base: Obj, name: std.ffi.CStr, extra: u64) -> Obj = "objc_allocateClassPair"
+    fn add_class(c: Obj) = "objc_registerClassPair"
+    fn method(c: Obj, sel: Sel, imp: std.ffi.CFn<fn(Obj, Sel, Option<Obj>, Option<Obj>) -> i64>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn selector(name: std.ffi.CStr) -> Sel = "sel_registerName"
+    @c_symbol("e2e_reopened") fn reopened_imp() -> std.ffi.CFn<fn(Obj, Sel, Option<Obj>, Option<Obj>) -> i64>
+    @c_symbol("e2e_files") fn files_imp() -> std.ffi.CFn<fn(Obj, Sel, Option<Obj>, Option<Obj>) -> i64>
+    @c_symbol("e2e_drag_kinds") fn drag_kinds_imp() -> std.ffi.CFn<fn(Obj, Sel, Option<Obj>, Option<Obj>) -> i64>
+    @objc("new") fn make(c: Obj) -> Obj
+    @objc("retain") fn retain(o: Obj) -> Obj
+    @objc("setDelegate:") fn delegate(a: Obj, d: Obj)
+    @objc("valueForKey:") fn value(o: Obj, key: Obj) -> Obj
+    @objc("componentsJoinedByString:") fn join(a: Obj, by: Obj) -> Obj
+    @objc("postEvent:atStart:") fn post(a: Obj, e: Obj, start: bool)
+    @objc("otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:")
+    fn note(c: Obj, kind: u64, move at: Spot, flags: u64, time: f64, window: i64, context: Option<Obj>, sub: i16, a: i64, b: i64) -> Obj
+    @objc("subtype") fn subtype(e: Obj) -> i16
+    @objc("data1") fn data(e: Obj) -> i64
+
+    // Dragging a file out.
+    @objc("fileURLWithPath:") fn file_url(c: Obj, path: Obj) -> Obj
+    @objc("initWithPasteboardWriter:") fn drag_item(i: Obj, what: Obj) -> Obj
+    @objc("setDraggingFrame:contents:") fn drag_frame(i: Obj, move r: Box4, image: Obj)
+    @objc("iconForFile:") fn file_icon(w: Obj, path: Obj) -> Obj
+    @objc("sharedWorkspace") fn workspace(c: Obj) -> Obj
+    @objc("arrayWithObject:") fn array(c: Obj, o: Obj) -> Obj
+    @objc("contentView") fn view(w: Obj) -> Obj
+    @objc("window") fn window_of(e: Obj) -> Option<Obj>
+    @objc("locationInWindow") fn location(e: Obj) -> Spot
+    @objc("beginDraggingSessionWithItems:event:source:") fn begin_drag(v: Obj, items: Obj, e: Obj, source: Obj) -> Obj
+}
+
+@derive(Copy)
+@repr(transparent) priv struct Sel { priv raw: u64 }
+
+@derive(Copy)
+@repr(C) priv struct Spot { x: f64, y: f64 }
+
+priv const REOPENED: i16 = 1
+priv const FILES: i16 = 2
+
+/// Callbacks reach the loop as events, as in `panel.events`.
+priv fn tell(sub: i16, data: i64) needs { Ui } {
+    let e = Ui.note(Ui.class(c"NSEvent"), 15, Spot { x: 0.0, y: 0.0 }, 0, 0.0, 0, .None, sub, data, 0)
+    Ui.post(Ui.app(Ui.class(c"NSApplication")), e, false)
+}
+
+/// `applicationShouldHandleReopen:hasVisibleWindows:`
+@c_fn("e2e_reopened")
+priv fn reopened(this: Obj, cmd: Sel, app: Option<Obj>, visible: Option<Obj>) -> i64 {
+    provide { Ui } { tell(REOPENED, 0) }
+    0
+}
+
+/// `application:openURLs:`
+@c_fn("e2e_files")
+priv fn files(this: Obj, cmd: Sel, app: Option<Obj>, urls: Option<Obj>) -> i64 {
+    provide { Ui } {
+        if urls is .Some(u) { tell(FILES, Ui.retain(Ui.join(Ui.value(u, ns("path")), ns(" "))).raw.to_i64()) }
+    }
+    0
+}
+
+/// `draggingSession:sourceOperationMaskForDraggingContext:`: anything goes.
+@c_fn("e2e_drag_kinds")
+priv fn drag_kinds(this: Obj, cmd: Sel, session: Option<Obj>, context: Option<Obj>) -> i64 { 0xFFFF }
+
+priv fn helper() -> Obj needs { Ui } {
+    let c = Ui.new_class(Ui.class(c"NSObject"), c"E2eHelper", 0)
+    let _ = Ui.method(c, Ui.selector(c"applicationShouldHandleReopen:hasVisibleWindows:"), Ui.reopened_imp(), c"B@:@B")
+    let _ = Ui.method(c, Ui.selector(c"application:openURLs:"), Ui.files_imp(), c"v@:@@")
+    let _ = Ui.method(c, Ui.selector(c"draggingSession:sourceOperationMaskForDraggingContext:"), Ui.drag_kinds_imp(), c"Q@:@q")
+    Ui.add_class(c)
+    Ui.make(c)
 }
 
 priv fn ns(s: str) -> Obj needs { Ui } { Ui.text(Ui.alloc(Ui.class(c"NSString")), std.bytes.of_str(s), s.len(), 4) }
 
 priv fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("${std.perf.now_ns() / 1000} $line") }
 
-pub fn main() needs { std.sys.Stdio, std.sys.Env } {
-    let args = std.os.args()
-    provide { Ui } {
-        let app = Ui.app(Ui.class(c"NSApplication"))
-        let _ = Ui.policy(app, 0)
-        Ui.launch(app)
-        let end = std.perf.now_ns() + (std.num.parse_u64(args.get(0) ?? "5") ?? 5) * 1_000_000_000
-        for i in 1..args.len() {
-            let k = i.to_f64()
-            // Titled, closable, miniaturizable, resizable.
-            let w = Ui.window(Ui.alloc(Ui.class(c"NSWindow")), Box4 { x: 200.0 + k * 60.0, y: 420.0 - k * 50.0, w: 760.0, h: 460.0 }, 15, 2, false)
-            Ui.keep(w, false)
-            Ui.set_title(w, ns(args[i]))
-            Ui.paint(w, Ui.color(Ui.class(c"NSColor"), 0.25 * k, 0.75 - 0.15 * k, 0.9 - 0.2 * k, 1.0))
+priv struct Desk {
+    app: Obj
+    helper: Obj
+    windows: Vec<Obj> = []
+    made: u64 = 0
+    secure_until: u64 = 0
+    cargo: str = ""
+}
+
+priv fn Desk.open(mut d: Desk, title: str) -> Obj needs { Ui } {
+    d.made += 1
+    // Many windows cascade in rows of nine.
+    let k = ((d.made - 1) % 9 + 1).to_f64()
+    let row = ((d.made - 1) / 9).to_f64()
+    // Titled, closable, miniaturizable, resizable.
+    let w = Ui.window(Ui.alloc(Ui.class(c"NSWindow")), Box4 { x: 200.0 + k * 60.0 + row * 20.0, y: 420.0 - k * 50.0, w: 760.0, h: 460.0 }, 15, 2, false)
+    Ui.keep(w, false)
+    Ui.set_title(w, ns(title))
+    // Tabs only when asked for, whatever the system settings say.
+    Ui.tabbing(w, 2)
+    Ui.paint(w, Ui.color(Ui.class(c"NSColor"), 0.1 * k + 0.1, 0.75 - 0.07 * k, 0.9 - 0.09 * k, 1.0))
+    d.windows.push(w)
+    w
+}
+
+priv fn Desk.obey(mut d: Desk, line: str) needs { Ui, std.sys.Stdio } {
+    let gap = line.find(" ") catch { NotFound => line.len() }
+    let verb = line[0..gap].clone()
+    let rest = if gap < line.len() { line[gap + 1..].clone() } else { "" }
+    match verb {
+        "open" => Ui.show(d.open(rest), .None)
+        "tab" => if Ui.key_window(d.app) is .Some(host) {
+            Ui.tabbing(host, 1)
+            let w = d.open(rest)
+            Ui.tabbing(w, 1)
+            // Above: after the tab it is added to.
+            Ui.add_tab(host, w, 1)
             Ui.show(w, .None)
         }
+        "close" => {
+            for i in 0..d.windows.len() {
+                if (Ui.utf8(Ui.title(d.windows[i])) ?? "") != rest { continue }
+                Ui.close(d.windows[i])
+                let _ = d.windows.try_remove(i)
+                break
+            }
+        }
+        "secure" => {
+            if d.secure_until == 0 { let _ = Ui.secure_on() }
+            d.secure_until = std.perf.now_ns() + std.num.min(std.num.parse_u64(rest) ?? 0, 5000) * 1_000_000
+            say("secure on")
+        }
+        "drag" => { d.cargo = rest }
+        _ => say("what is '$line'?")
+    }
+}
+
+/// Starts dragging `cargo` from under the mouse.
+priv fn Desk.drag(mut d: Desk, e: Obj) needs { Ui, std.sys.Stdio } {
+    let .Some(w) = Ui.window_of(e) else { return }
+    let path = ns(d.cargo)
+    d.cargo = ""
+    let item = Ui.drag_item(Ui.alloc(Ui.class(c"NSDraggingItem")), Ui.file_url(Ui.class(c"NSURL"), path))
+    let at = Ui.location(e)
+    Ui.drag_frame(item, Box4 { x: at.x - 16.0, y: at.y - 16.0, w: 32.0, h: 32.0 }, Ui.file_icon(Ui.workspace(Ui.class(c"NSWorkspace")), path))
+    let _ = Ui.begin_drag(Ui.view(w), Ui.array(Ui.class(c"NSArray"), item), e, d.helper)
+    say("dragging")
+}
+
+/// What was added to the file since `read`.
+priv fn news(path: str, mut read: u64) -> Vec<str> needs { std.sys.Fs } {
+    let all: str = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => return []
+        std.Malformed { .. } => return []
+    }
+    if all.len() <= read || !all.ends_with("\n") { return [] }
+    let fresh = all[read..].clone()
+    read = all.len()
+    [l.clone() for l in fresh.lines() if l != ""]
+}
+
+pub fn main() needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } {
+    let args = std.os.args()
+    let commands = std.sys.Env.var("E2E_COMMANDS") ?? ""
+    let read: u64 = 0
+    provide { Ui } {
+        let app = Ui.app(Ui.class(c"NSApplication"))
+        let helper = helper()
+        let _ = Ui.policy(app, 0)
+        Ui.delegate(app, helper)
+        Ui.launch(app)
+        let d = Desk { app, helper }
+        let end = std.perf.now_ns() + (std.num.parse_u64(args.get(0) ?? "5") ?? 5) * 1_000_000_000
+        for i in 1..args.len() { Ui.show(d.open(args[i]), .None) }
         Ui.activate(app, true)
         let mode = ns("kCFRunLoopDefaultMode")
         let was = ""
@@ -68,9 +234,24 @@ pub fn main() needs { std.sys.Stdio, std.sys.Env } {
                     11 => say("release ${Ui.code(e)}")
                     1 => say("click")
                     2 => say("click released")
+                    6 => if d.cargo != "" { d.drag(e) }
+                    15 => match Ui.subtype(e) {
+                        REOPENED => {
+                            say("reopened")
+                            Ui.show(d.open("e2e Reopened"), .None)
+                        }
+                        FILES => say("files ${Ui.utf8(Obj { raw: Ui.data(e).to_u64() }) ?? ""}")
+                        _ => {}
+                    }
                     _ => {}
                 }
                 Ui.send(app, e)
+            }
+            if commands != "" { for line in news(commands, mut read) { d.obey(line) } }
+            if d.secure_until != 0 && std.perf.now_ns() >= d.secure_until {
+                d.secure_until = 0
+                let _ = Ui.secure_off()
+                say("secure off")
             }
             let now = if Ui.is_active(app) && Ui.key_window(app) is .Some(w) { Ui.utf8(Ui.title(w)) ?? "" } else { "" }
             if now != was {
@@ -79,5 +260,6 @@ pub fn main() needs { std.sys.Stdio, std.sys.Env } {
             }
             Ui.pool_pop(token)
         }
+        if d.secure_until != 0 { let _ = Ui.secure_off() }
     }
 }
