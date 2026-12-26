@@ -9,7 +9,7 @@ let effects = track.reduce(mut s, .Refresh, now_ms)   // at start, and each time
 let rows = s.windows()                                 // most recently focused first
 ```
 
-`reduce` never blocks and never asks twice for the same reason; the caller runs the returned `Effect`s and sends each
+The caller runs the returned `Effect`s and sends each
 answer back as an `Event`. An effect waits `after` ms, and replaces a waiting one in the same slot (`Effect.same_slot`).
 
 ## Design
@@ -17,7 +17,7 @@ answer back as an `Event`. An effect waits `after` ms, and replaces a waiting on
 - **Facts and verdicts.** A `Win` holds what the WindowServer, accessibility and events said. `settle` derives from
   that whether it is shown, a tab, a phantom or not a window at all, and is rerun for one app after each event.
 - **Any reading repairs any history.** Every query carries when it was sent. Its answer overwrites everything older,
-  and loses to events that came later. So a missed notice lasts until the next opening at most.
+  and loses to events that came later. So a missed notice lasts until the next opening at most (a missed focus change, until the next one).
 - **A window on no Space is not a window you can switch to.** Only the selected tab of a window is on a Space, also
   while the window is minimized or its app hidden (measured on macOS 26). So which row stands for a tabbed window
   is a fact, not a guess, and mistaken tab evidence can't hide a real window. Matching tabs to windows only matters
@@ -38,7 +38,7 @@ answer back as an `Event`. An effect waits `after` ms, and replaces a waiting on
 | 400 ms settle for programmatic focus, 60 ms after input | One 250 ms rule. An app that redirects focus more slowly (WL-04, 310 ms) records both windows; two Cmd+\` within 250 ms record only the second. |
 | A click on a window reorders the list before its app answers | The app answers in about 16 ms. One that hangs keeps its last confirmed order. |
 | Holding the order while Mission Control is open (#6205) | The window being left can lead for up to a second, then the visit is taken back. |
-| A new accessibility element inherits a dead window's place | It would need element equality from the OS layer. The new window takes the place if it joins the Space as the old one leaves. |
+| A new accessibility element inherits a dead window's place | It would need element equality from the OS layer. The new window moves up when its app names it as the key window. |
 | Waiting for the app to confirm an AltTab switch | Same rule as any activation: the order moves when the app names the window. |
 | Own windows as destinations | Settings is a separate process, so it is listed like any app. The daemon's panels are ignored. |
 | An app that never answers accessibility | Its windows are listed once it names one as its key window, or answers a retry. AltTab has the same limit. |
@@ -49,4 +49,4 @@ answer back as an `Event`. An effect waits `after` ms, and replaces a waiting on
 answers to queries. `scenario_tests.blood` plays AltTab's real-world cases on it. `property_tests.blood` checks that any
 events leave the state sound and any full reading repairs it, and that the list equals the desk after lost notices.
 `blood bench pkg/track/`: with 200 windows a focus change takes 0.2 us, a tab switch 3.5 us, a full reading 24 us and
-`State.windows` 9 us (M-series, release).
+`State.windows` 9 us (M4 Pro, release).
