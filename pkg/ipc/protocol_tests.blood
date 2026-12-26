@@ -23,7 +23,7 @@ priv fn reply_back(r: Reply) -> Option<Reply> {
 
 test "every request survives the wire" {
     let id = model.WindowId { raw: std.u32.MAX }
-    for r in [Request.List, .Quit, .Show { shortcut: 8 }, .Recording { on: true }, .Recording { on: false }] { assert back(r) == .Some(r) }
+    for r in [Request.List, .Quit, .Show { shortcut: 8 }, .Recording { on: true, pid: 7 }, .Recording { on: false, pid: 7 }] { assert back(r) == .Some(r) }
     for a in [model.WindowAction.Focus, .Close, .ToggleMinimize, .ToggleFullscreen, .ToggleHideApp, .QuitApp] {
         assert back(.Act { action: a, window: id }) == .Some(.Act { action: a, window: id })
     }
