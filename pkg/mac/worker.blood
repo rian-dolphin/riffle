@@ -207,9 +207,9 @@ priv fn Desk.with_window(mut d: Desk, pid: i32, id: model.WindowId, f: (Ref) -> 
         if err != AX_INVALID_ELEMENT { return err }
         d.forget(id)
     }
-    if app_windows(pid) is .Some((_, windows)) {
-        for el in windows { if window_of(el) is .Some(w) { d.know(pid, w, el) } }
-    }
+    // An app that doesn't answer won't answer a search either.
+    let .Some((_, windows)) = app_windows(pid) else { return AX_CANNOT_COMPLETE }
+    for el in windows { if window_of(el) is .Some(w) { d.know(pid, w, el) } }
     if !d.known.contains(id.raw) { d.search(pid, [id], 0) }
     if d.known.lookup(id.raw) is .Some(k) { f(k.element) } else { AX_INVALID_ELEMENT }
 }
@@ -244,10 +244,20 @@ priv fn Desk.read_app(mut d: Desk, pid: i32, want: [model.WindowId], tabs: u64) 
     }
     let windows: Vec<AxWindow> = []
     for id in ids {
-        if d.known.lookup(id.raw) is .Some(k) && read_window(pid, id, k.element) is .Some(w) { windows.push(w) }
+        let .Some(k) = d.known.lookup(id.raw) else { continue }
+        let from = now()
+        if read_window(pid, id, k.element) is .Some(w) {
+            windows.push(w)
+        } else if now() - from >= HUNG_NS {
+            // It stopped answering halfway. Each further window would hold up this thread's other apps as long.
+            return .None
+        }
     }
     .Some(AppRead { focused, windows })
 }
+
+/// A read that failed after this long ran into `AX_TIMEOUT`.
+priv const HUNG_NS: u64 = 900_000_000
 
 /// Below an app's lowest known element: its windows are made close together, older tabs first.
 priv const SEARCH_MARGIN: u64 = 4000
