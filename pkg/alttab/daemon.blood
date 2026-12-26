@@ -322,6 +322,8 @@ priv fn Daemon.open_settings(mut d: Daemon) needs { World, std.sys.Process, std.
             if w.pid == d.settings_pid && !w.windowless { return d.hub.focus(w.pid, w.id, w.minimized) }
         }
     }
+    // Not read yet, or Accessibility is missing: the app itself can still come forward.
+    if d.settings_pid != 0 { return d.hub.focus(d.settings_pid, model.WindowId { raw: 0 }, false) }
     if d.settings_child is .Some(_) { return }
     let cmd = std.sys.command(d.own_exe)
     cmd.args.push("settings")
@@ -648,6 +650,7 @@ priv fn Daemon.edit(mut d: Daemon, c: keys.Command) needs { World, std.sys.Stdio
         _ => {}
     }
     let at = s.selection.index()
+    if s.slot == keys.GESTURE_SLOT && c is .Move { .. } && d.prefs.controls.haptic_feedback { panel.haptic() }
     d.session = .Some(s)
     if !d.app.is_visible() { return }
     if whole { d.present() } else { d.select(at) }
