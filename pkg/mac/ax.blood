@@ -113,7 +113,8 @@ priv fn search_windows(pid: i32, from: u64, ids: [model.WindowId], extra: u64, s
         pooled() {
             // One pool per batch: each try allocates.
             for _ in 0..64 {
-                if left.is_empty() && more == 0 { break }
+                // Each try is a round trip, and a second long once the app hangs.
+                if (left.is_empty() && more == 0) || now() >= stop { break }
                 let token: std.bytes.Bytes = std.bytes.Bytes.with_capacity(20)
                 token.push_u32_le(pid.to_u32())
                 token.push_u32_le(0)
