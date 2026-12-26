@@ -54,8 +54,15 @@ priv fn fit(i: Ref, max_w: u64, max_h: u64) -> Option<Image> needs { Sys } {
     let k = if scale < 1.0 { scale } else { 1.0 }
     let to_w = std.num.max((w * k + 0.5).to_u64(), 1)
     let to_h = std.num.max((h * k + 0.5).to_u64(), 1)
-    let .Some(space) = own(Sys.srgb(constant(Sys.srgb_name()))) else { return .None }
-    let .Some(ctx) = own(Sys.bitmap(0, to_w, to_h, 8, 0, space, BGRA)) else { return .None }
+    // In its own colours, which the screen's compositor converts for nothing: here it would cost as much as scaling.
+    // Not every space can be drawn in; sRGB can.
+    let ctx: Option<Ref> = .None
+    if Sys.image_space(i) is .Some(space) { ctx = own(Sys.bitmap(0, to_w, to_h, 8, 0, space, BGRA)) }
+    if ctx is .None {
+        let .Some(space) = own(Sys.srgb(constant(Sys.srgb_name()))) else { return .None }
+        ctx = own(Sys.bitmap(0, to_w, to_h, 8, 0, space, BGRA))
+    }
+    let .Some(ctx) = ctx else { return .None }
     Sys.bitmap_quality(ctx, 2)
     Sys.bitmap_draw(ctx, Box4 { x: 0.0, y: 0.0, w: to_w.to_f64(), h: to_h.to_f64() }, i)
     if Sys.bitmap_image(ctx) is .Some(out) { .Some(Image { raw: out.raw, width: to_w, height: to_h }) } else { .None }

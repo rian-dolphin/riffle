@@ -190,6 +190,7 @@ pub shareable extern service Sys {
 
     // Images
     priv fn capture(cid: u32, @ptr ids: [u32], n: u32, options: u32) -> Option<Ref> = "CGSHWCaptureWindowList";
+    priv fn image_space(i: Ref) -> Option<Ref> = "CGImageGetColorSpace";
     priv fn image_width(i: Ref) -> u64 = "CGImageGetWidth";
     priv fn image_height(i: Ref) -> u64 = "CGImageGetHeight";
     priv fn image_type() -> u64 = "CGImageGetTypeID";
