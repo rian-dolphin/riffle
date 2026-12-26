@@ -1,0 +1,333 @@
+namespace pick
+
+// Two screens side by side, showing Spaces 10 and 30; Space 20 is hidden. Apps 1, 2 and 3.
+
+priv fn screens() -> Vec<model.Screen> {
+    [
+        model.Screen { uuid: "left", frame: model.Rect { w: 1000.0, h: 800.0 }, visible: model.Rect { w: 1000.0, h: 800.0 }, current_space: 10 },
+        model.Screen { uuid: "right", frame: model.Rect { x: 1000.0, w: 1000.0, h: 800.0 }, visible: model.Rect { x: 1000.0, w: 1000.0, h: 800.0 }, current_space: 30 },
+    ]
+}
+
+priv fn spaces() -> Vec<model.Space> {
+    [model.Space { id: 10, index: 1 }, model.Space { id: 20, index: 2 }, model.Space { id: 30, index: 3 }]
+}
+
+priv fn apps() -> Vec<model.App> {
+    [
+        model.App { pid: 1, bundle_id: "com.foo.bar", name: "Beta" },
+        model.App { pid: 2, bundle_id: "org.two", name: "alpha" },
+        model.App { pid: 3, bundle_id: "org.three", name: "Gamma" },
+    ]
+}
+
+priv fn win(id: u32, pid: i32) -> model.Window {
+    model.Window {
+        id: model.WindowId { raw: id }
+        pid: pid
+        title: "w"
+        frame: model.Rect { x: 10.0, y: 10.0, w: 100.0, h: 100.0 }
+        spaces: [10u64]
+        focus_order: id.to_u64() - 1
+        created_order: id.to_u64()
+    }
+}
+
+/// Window 1 of app 1, window 2 of app 2, window 3 of app 3.
+priv fn three() -> Vec<model.Window> {
+    [win(1, 1), win(2, 2), win(3, 3)]
+}
+
+priv fn prefs_with(move exceptions: Vec<prefs.Exception>) -> prefs.Prefs {
+    let p = prefs.Prefs.new()
+    p.exceptions = exceptions
+    p
+}
+
+priv fn front(pid: i32) -> Context {
+    Context { frontmost: .Some(pid), screen: "left" }
+}
+
+priv fn ids_of(shown: Shown) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for r in shown.rows {
+        out.push(r.key.id.raw)
+    }
+    out
+}
+
+priv fn listed_ids(windows: [model.Window], s: prefs.Shortcut, ctx: Context) -> Vec<u32> {
+    let p = prefs_with([])
+    ids_of(rows(windows, apps().view_of(), screens().view_of(), spaces().view_of(), p, s, ctx))
+}
+
+test "everything but phantoms is listed by default" {
+    let w = three()
+    w[1].phantom = true
+    assert listed_ids(w.view_of(), prefs.Shortcut {}, front(1)) == [1u32, 3u32]
+}
+
+test "a window of an unknown app is left out" {
+    let w = three()
+    w[1].pid = 99
+    assert listed_ids(w.view_of(), prefs.Shortcut {}, front(1)) == [1u32, 3u32]
+}
+
+test "apps to show: active or the others" {
+    let w = three()
+    assert listed_ids(w.view_of(), prefs.Shortcut { apps: .Active }, front(2)) == [2u32]
+    assert listed_ids(w.view_of(), prefs.Shortcut { apps: .NonActive }, front(2)) == [1u32, 3u32]
+}
+
+test "apps to show: under the cursor" {
+    let w = three()
+    w[1].frame = model.Rect { x: 500.0, y: 500.0, w: 100.0, h: 100.0 }
+    let under = Context { frontmost: .Some(2), screen: "left", cursor_x: 50.0, cursor_y: 50.0 }
+    let s = prefs.Shortcut { apps: .UnderCursor }
+    assert listed_ids(w.view_of(), s, under) == [1u32, 3u32]
+    // A frame that isn't drawn there doesn't count.
+    w[0].minimized = true
+    w[2].spaces = [20u64]
+    assert listed_ids(w.view_of(), s, under) == []
+    w[0].minimized = false
+    w[0].windowless = true
+    assert listed_ids(w.view_of(), s, under) == []
+}
+
+test "apps to show: the app under the cursor, all its windows" {
+    let w = three()
+    w.push(win(4, 2))
+    w[3].frame = model.Rect { x: 700.0, w: 10.0, h: 10.0 }
+    let s = prefs.Shortcut { apps: .AppUnderCursor }
+    assert listed_ids(w.view_of(), s, Context { frontmost: .Some(1), under_cursor: .Some(2) }) == [2u32, 4u32]
+    assert listed_ids(w.view_of(), s, front(1)) == []
+}
+
+test "hidden, fullscreen and minimized windows can be left out" {
+    let all: Vec<model.App> = [model.App { pid: 1 }, model.App { pid: 2, hidden: true }, model.App { pid: 3 }]
+    let w = three()
+    w[0].fullscreen = true
+    w[2].minimized = true
+    let p = prefs_with([])
+    let s = prefs.Shortcut { hidden: .Hide, fullscreen: .Hide }
+    assert ids_of(rows(w.view_of(), all.view_of(), screens().view_of(), spaces().view_of(), p, s, front(1))) == [3u32]
+    let s2 = prefs.Shortcut { minimized: .Hide }
+    assert ids_of(rows(w.view_of(), all.view_of(), screens().view_of(), spaces().view_of(), p, s2, front(1))) == [1u32, 2u32]
+}
+
+test "windowless apps skip the window filters" {
+    let w = three()
+    w[1] = model.Window { id: model.WindowId { raw: 0 }, pid: 2, windowless: true, focus_order: 1 }
+    let s = prefs.Shortcut { spaces: .Visible, screens: .ShowingSwitcher, windowless: .Show }
+    assert listed_ids(w.view_of(), s, front(1)) == [1u32, 0u32, 3u32]
+    assert listed_ids(w.view_of(), prefs.Shortcut { windowless: .Hide }, front(1)) == [1u32, 3u32]
+}
+
+test "Spaces to show" {
+    let w = three()
+    w[0].spaces = [20u64]
+    w[1].spaces = [30u64]
+    w[2].spaces = [10u64, 20u64, 30u64]
+    w[2].on_all_spaces = true
+    assert listed_ids(w.view_of(), prefs.Shortcut { spaces: .Visible }, front(1)) == [2u32, 3u32]
+    assert listed_ids(w.view_of(), prefs.Shortcut { spaces: .NonVisible }, front(1)) == [1u32]
+}
+
+test "minimized windows have no Space and count as visible" {
+    let w = three()
+    w[0].spaces = []
+    w[0].minimized = true
+    assert listed_ids(w.view_of(), prefs.Shortcut { spaces: .Visible }, front(1)) == [1u32, 2u32, 3u32]
+    assert listed_ids(w.view_of(), prefs.Shortcut { spaces: .NonVisible }, front(1)) == []
+}
+
+test "only the screen showing the switcher" {
+    let w = three()
+    w[1].spaces = [30u64]
+    // On a hidden Space the frame decides.
+    w[2].spaces = [20u64]
+    w[2].frame = model.Rect { x: 1500.0, w: 100.0, h: 100.0 }
+    let s = prefs.Shortcut { screens: .ShowingSwitcher }
+    assert listed_ids(w.view_of(), s, front(1)) == [1u32]
+    assert listed_ids(w.view_of(), s, Context { screen: "right" }) == [2u32, 3u32]
+    assert listed_ids(w.view_of(), s, Context { screen: "unplugged" }).len() == 3
+}
+
+test "one Space across all screens leaves it to the frame" {
+    let both = screens()
+    both[1].current_space = 10
+    let w = three()
+    w[2].frame = model.Rect { x: 1500.0, w: 100.0, h: 100.0 }
+    let p = prefs_with([])
+    let s = prefs.Shortcut { screens: .ShowingSwitcher }
+    assert ids_of(rows(w.view_of(), apps().view_of(), both.view_of(), spaces().view_of(), p, s, front(1))) == [1u32, 2u32]
+}
+
+test "background tabs show only as separate windows" {
+    let w = three()
+    w[1].tabbed = true
+    assert listed_ids(w.view_of(), prefs.Shortcut {}, front(1)) == [1u32, 3u32]
+    assert listed_ids(w.view_of(), prefs.Shortcut { group_tabs: .SeparateWindows }, front(1)) == [1u32, 2u32, 3u32]
+}
+
+test "one window per app keeps the most recent one that passed the filters" {
+    let w = three()
+    w.push(win(4, 1))
+    w.push(win(5, 3))
+    w[0].minimized = true
+    let s = prefs.Shortcut { group_apps: .MainWindow, minimized: .Hide }
+    assert listed_ids(w.view_of(), s, front(1)) == [2u32, 3u32, 4u32]
+}
+
+priv fn hidden_by(e: prefs.Exception, w: model.Window, s: prefs.Shortcut, ctx: Context) -> bool {
+    let p = prefs_with([e.clone()])
+    let windows: Vec<model.Window> = [w.clone()]
+    rows(windows.view_of(), apps().view_of(), screens().view_of(), spaces().view_of(), p, s, ctx).rows.len() == 0
+}
+
+priv fn hides(e: prefs.Exception, title: str) -> bool {
+    let w = win(1, 1)
+    w.title = title.clone()
+    hidden_by(e, w, prefs.Shortcut {}, front(2))
+}
+
+test "exception hide rules" {
+    assert !hides(prefs.Exception { bundle_id: "com.foo" }, "x")
+    assert hides(prefs.Exception { bundle_id: "com.foo", hide: .Always }, "x")
+    assert !hides(prefs.Exception { bundle_id: "com.foo", hide: .NoOpenWindow }, "x")
+    let placeholder = model.Window { id: model.WindowId { raw: 0 }, pid: 1, windowless: true }
+    assert hidden_by(prefs.Exception { bundle_id: "com.foo", hide: .NoOpenWindow }, placeholder, prefs.Shortcut {}, front(2))
+}
+
+test "exception title rules are case-sensitive and ignore empty patterns" {
+    let contains = prefs.Exception { bundle_id: "com.foo", hide: .TitleContains, titles: ["", "Secret", "Draft"] }
+    assert hides(contains, "My Secret plan")
+    assert !hides(contains, "my secret plan")
+    let keeps = prefs.Exception { bundle_id: "com.foo", hide: .TitleDoesNotContain, titles: ["", "Secret", "Draft"] }
+    assert !hides(keeps, "Draft 2")
+    assert hides(keeps, "Notes")
+    assert !hides(prefs.Exception { bundle_id: "com.foo", hide: .TitleContains, titles: [""] }, "x")
+    assert !hides(prefs.Exception { bundle_id: "com.foo", hide: .TitleDoesNotContain, titles: [""] }, "x")
+    assert !hides(prefs.Exception { bundle_id: "com.foo", hide: .TitleDoesNotContain }, "x")
+}
+
+test "exceptions match bundle id prefixes" {
+    assert !hides(prefs.Exception { bundle_id: "com.other", hide: .Always }, "x")
+    assert !hides(prefs.Exception { bundle_id: "", hide: .Always }, "x")
+}
+
+test "asking for an app beats wholesale hiding but not title rules" {
+    let always = prefs.Exception { bundle_id: "com.foo", hide: .Always }
+    let title = prefs.Exception { bundle_id: "com.foo", hide: .TitleContains, titles: ["w"] }
+    let active = prefs.Shortcut { apps: .Active }
+    assert !hidden_by(always, win(1, 1), active, front(1))
+    assert hidden_by(title, win(1, 1), active, front(1))
+    let under = prefs.Shortcut { apps: .AppUnderCursor }
+    assert !hidden_by(always, win(1, 1), under, Context { under_cursor: .Some(1) })
+}
+
+priv fn passes(ignore: prefs.IgnoreWhen, windows: [model.Window], pid: i32) -> bool {
+    let p = prefs_with([prefs.Exception { bundle_id: "com.foo", ignore: ignore }])
+    passes_through(windows, apps().view_of(), screens().view_of(), p, .Some(pid))
+}
+
+test "exceptions can leave the shortcuts to the app" {
+    let w = three()
+    assert passes(.Always, w.view_of(), 1)
+    assert !passes(.Always, w.view_of(), 2)
+    assert !passes(.Never, w.view_of(), 1)
+    assert !passes(.Fullscreen, w.view_of(), 1)
+    w[0].fullscreen = true
+    assert passes(.Fullscreen, w.view_of(), 1)
+    let p = prefs.Prefs.new()
+    assert !passes_through(w.view_of(), apps().view_of(), screens().view_of(), p, .None)
+}
+
+test "the focused window decides fullscreen, else any on a showing Space" {
+    let w = three()
+    w.push(win(4, 1))
+    w[3].fullscreen = true
+    assert !passes(.Fullscreen, w.view_of(), 1)
+    // Focus is not yet known to be in one of the app's windows.
+    w[0].focus_order = 7
+    assert passes(.Fullscreen, w.view_of(), 1)
+    w[3].spaces = [20u64]
+    assert !passes(.Fullscreen, w.view_of(), 1)
+}
+
+priv fn sorted_ids(windows: [model.Window], all: [model.App], s: prefs.Shortcut) -> Vec<u32> {
+    let p = prefs_with([])
+    ids_of(rows(windows, all, screens().view_of(), spaces().view_of(), p, s, front(1)))
+}
+
+test "orders: recently focused and recently created" {
+    let w = three()
+    w[0].focus_order = 2
+    w[2].focus_order = 0
+    assert sorted_ids(w.view_of(), apps().view_of(), prefs.Shortcut {}) == [3u32, 2u32, 1u32]
+    w[1].created_order = 9
+    assert sorted_ids(w.view_of(), apps().view_of(), prefs.Shortcut { order: .RecentlyCreated }) == [2u32, 3u32, 1u32]
+}
+
+test "order: by app name, then title as Finder sorts it, then recency" {
+    let w = three()
+    w.push(win(4, 1))
+    w.push(win(5, 1))
+    w.push(win(6, 1))
+    w[0].title = "Tab 10"
+    w[3].title = "tab 2"
+    w[4].title = "tàb 2"
+    w[5].title = "Tab"
+    // alpha, Beta (Tab, tab 2, tàb 2, Tab 10), Gamma.
+    assert sorted_ids(w.view_of(), apps().view_of(), prefs.Shortcut { order: .Alphabetical }) == [2u32, 6u32, 4u32, 5u32, 1u32, 3u32]
+}
+
+test "order: by Space, all-Space windows first and unplaced ones last" {
+    let w = three()
+    w[0].spaces = []
+    w[1].spaces = [30u64]
+    w[2].spaces = [20u64]
+    w.push(win(4, 1))
+    w[3].on_all_spaces = true
+    w.push(win(5, 2))
+    w[4].spaces = [20u64]
+    assert sorted_ids(w.view_of(), apps().view_of(), prefs.Shortcut { order: .Space }) == [4u32, 5u32, 3u32, 2u32, 1u32]
+}
+
+test "show at the end" {
+    let all: Vec<model.App> = [model.App { pid: 1 }, model.App { pid: 2, hidden: true }, model.App { pid: 3 }]
+    let w = three()
+    w[0].minimized = true
+    w.push(win(4, 3))
+    w.push(model.Window { id: model.WindowId { raw: 0 }, pid: 3, windowless: true })
+    let s = prefs.Shortcut { minimized: .ShowAtEnd, hidden: .ShowAtEnd, windowless: .ShowAtEnd }
+    assert sorted_ids(w.view_of(), all.view_of(), s) == [3u32, 4u32, 1u32, 2u32, 0u32]
+    let none = prefs.Shortcut { windowless: .Show }
+    assert sorted_ids(w.view_of(), all.view_of(), none) == [1u32, 0u32, 2u32, 3u32, 4u32]
+    w[2].fullscreen = true
+    assert sorted_ids(w.view_of(), all.view_of(), prefs.Shortcut { fullscreen: .ShowAtEnd, windowless: .Show }) == [1u32, 0u32, 2u32, 4u32, 3u32]
+}
+
+priv fn default_pick(windows: [model.Window], s: prefs.Shortcut, frontmost: i32) -> u32 {
+    let p = prefs_with([])
+    let shown = rows(windows, apps().view_of(), screens().view_of(), spaces().view_of(), p, s, front(frontmost))
+    selected(Selection.open(shown))
+}
+
+test "the default is the window used before the current one" {
+    let w = three()
+    assert default_pick(w.view_of(), prefs.Shortcut {}, 1) == 2
+    // The active app is not listed, so the first row already is the previous window.
+    assert default_pick(w.view_of(), prefs.Shortcut { apps: .NonActive }, 1) == 2
+    // The current window itself is filtered out while another of its app's stays.
+    w.push(win(4, 1))
+    w[0].spaces = [20u64]
+    assert default_pick(w.view_of(), prefs.Shortcut { spaces: .Visible }, 1) == 2
+}
+
+test "an app with nothing to look at hides nothing" {
+    let w = three()
+    w[0].minimized = true
+    w[0].focus_order = 0
+    assert default_pick(w.view_of(), prefs.Shortcut { minimized: .Hide }, 1) == 3
+}

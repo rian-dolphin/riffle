@@ -135,13 +135,13 @@ priv fn row(window: u64, app: u64, order: u64) -> Row {
     Row { key: Key { id: model.WindowId { raw: window.to_u32() + 1 }, pid: app.to_i32() }, window: window, app: app, focus_order: order }
 }
 
-priv fn win(id: u32, title: str) -> model.Window {
+priv fn titled(id: u32, title: str) -> model.Window {
     model.Window { id: model.WindowId { raw: id }, pid: 0, title: title.clone() }
 }
 
 test "search keeps matches, app names first, then recency" {
     let apps: Vec<model.App> = [model.App { pid: 0, name: "Terminal" }, model.App { pid: 1, name: "Notes" }]
-    let windows: Vec<model.Window> = [win(1, "notes.txt"), win(2, "zzz"), win(3, "Notes"), win(4, "bash")]
+    let windows: Vec<model.Window> = [titled(1, "notes.txt"), titled(2, "zzz"), titled(3, "Notes"), titled(4, "bash")]
     let shown = Shown { rows: [row(0, 0, 0), row(1, 1, 3), row(2, 0, 2), row(3, 0, 1)] }
     let found = search(shown, windows.view_of(), apps.view_of(), "notes")
     assert found.rows.len() == 3

@@ -3,5 +3,5 @@ Package {
     name: "pick"
     version: "0.1.0"
     caps: []
-    deps: [Dep { name: "model" }]
+    deps: [Dep { name: "model" }, Dep { name: "prefs" }]
 }

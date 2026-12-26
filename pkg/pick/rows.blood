@@ -1,0 +1,250 @@
+/// Which windows one shortcut lists, and in what order.
+namespace pick
+
+/// What the rows depend on besides the windows. The cursor fields describe the moment the shortcut
+/// was pressed and stay fixed while the switcher is open.
+pub struct Context {
+    pub frontmost: Option<i32> = .None
+    /// UUID of the screen the switcher is on.
+    pub screen: str = ""
+    pub cursor_x: f64 = 0.0
+    pub cursor_y: f64 = 0.0
+    /// Owner of the topmost window under the cursor, read from the WindowServer's z-order; focus
+    /// order can't tell which of two overlapping windows is on top.
+    pub under_cursor: Option<i32> = .None
+}
+
+/// Whether the window is on a Space some screen is showing. Minimized windows and those of hidden
+/// apps have no Space, and count as here: they come back to where the user is looking.
+priv fn on_showing_space(w: model.Window, screens: [model.Screen]) -> bool {
+    if w.on_all_spaces || w.spaces.is_empty() { return true }
+    for s in screens {
+        if w.spaces.contains(s.current_space) { return true }
+    }
+    false
+}
+
+/// A window on a showing Space belongs to the screen showing that Space; otherwise (other Spaces,
+/// minimized, or one Space spanning all screens) its frame decides.
+priv fn on_screen(w: model.Window, screens: [model.Screen], uuid: str) -> bool {
+    for target in screens {
+        if target.uuid != uuid { continue }
+        let holders: u64 = 0
+        let held_by_target = false
+        for s in screens {
+            if w.spaces.contains(s.current_space) {
+                holders += 1
+                if s.uuid == uuid { held_by_target = true }
+            }
+        }
+        if holders > 0 && holders < screens.len() && !w.on_all_spaces { return held_by_target }
+        return w.frame.w <= 0.0 || target.frame.overlap(w.frame) > 0.0
+    }
+    true
+}
+
+priv fn listed(w: model.Window, app: model.App, screens: [model.Screen], p: prefs.Prefs, s: prefs.Shortcut, ctx: Context) -> bool {
+    if w.phantom { return false }
+    let is_front = ctx.frontmost == .Some(w.pid)
+    let is_under = ctx.under_cursor == .Some(w.pid)
+    let asked_for = (s.apps == .Active && is_front) || (s.apps == .AppUnderCursor && is_under)
+    if excluded(p.exceptions.view_of(), w, app, asked_for) { return false }
+    let in_scope = match s.apps {
+        .All => true
+        .Active => is_front
+        .NonActive => !is_front
+        .UnderCursor => !w.windowless && !w.minimized && !app.hidden && on_showing_space(w, screens)
+            && w.frame.contains(ctx.cursor_x, ctx.cursor_y)
+        .AppUnderCursor => is_under
+    }
+    if !in_scope { return false }
+    if app.hidden && s.hidden == .Hide { return false }
+    // A windowless app has no window for the remaining filters to judge.
+    if w.windowless { return s.windowless != .Hide }
+    if w.fullscreen && s.fullscreen == .Hide { return false }
+    if w.minimized && s.minimized == .Hide { return false }
+    if w.tabbed && s.group_tabs == .SingleWindow { return false }
+    if s.spaces == .Visible && !on_showing_space(w, screens) { return false }
+    if s.spaces == .NonVisible && on_showing_space(w, screens) { return false }
+    s.screens == .All || on_screen(w, screens, ctx.screen)
+}
+
+/// Folded name for comparing; see `by_name`.
+priv fn sort_text(text: str) -> Vec<u32> {
+    let out: Vec<u32> = Vec.with_capacity(text.len())
+    for c: u32 in text.chars() {
+        if !is_combining(c) { out.push(fold(c)) }
+    }
+    out
+}
+
+priv fn is_digit(c: u32) -> bool {
+    c >= 48u32 && c <= 57u32
+}
+
+/// The end of the digit run at `at`, and where it starts once leading zeros are skipped.
+priv fn number_at(s: [u32], at: u64) -> (u64, u64) {
+    let from = at
+    while from < s.len() && s[from] == 48u32 { from += 1 }
+    let to = from
+    while to < s.len() && is_digit(s[to]) { to += 1 }
+    (from, to)
+}
+
+/// The order Finder uses: case and accents aside, and digit runs by value ("2" before "10").
+priv fn by_name(a: [u32], b: [u32]) -> Ordering {
+    let i: u64 = 0
+    let j: u64 = 0
+    while i < a.len() && j < b.len() {
+        if is_digit(a[i]) && is_digit(b[j]) {
+            let (from_a, to_a) = number_at(a, i)
+            let (from_b, to_b) = number_at(b, j)
+            let len_a = to_a - from_a
+            let len_b = to_b - from_b
+            if len_a != len_b { return len_a.cmp(len_b) }
+            for k in 0..len_a {
+                if a[from_a + k] != b[from_b + k] { return a[from_a + k].cmp(b[from_b + k]) }
+            }
+            i = to_a
+            j = to_b
+        } else {
+            if a[i] != b[j] { return a[i].cmp(b[j]) }
+            i += 1
+            j += 1
+        }
+    }
+    (a.len() - i).cmp(b.len() - j)
+}
+
+priv struct Entry {
+    priv row: Row
+    /// Show-at-the-end groups: larger sorts later.
+    priv bucket: u64
+    /// 0 on all Spaces, else the Mission Control position; windows without one come last.
+    priv space: u64 = 0
+    priv created: u64 = 0
+    priv name: Vec<u32> = []
+    priv title: Vec<u32> = []
+}
+
+priv fn compare(a: Entry, b: Entry, order: prefs.WindowOrder) -> Ordering {
+    if a.bucket != b.bucket { return a.bucket.cmp(b.bucket) }
+    let primary: Ordering = match order {
+        .RecentlyFocused => .Equal
+        .RecentlyCreated => b.created.cmp(a.created)
+        .Alphabetical => by_text(a, b)
+        .Space => if a.space != b.space { a.space.cmp(b.space) } else { by_text(a, b) }
+    }
+    if primary != .Equal { return primary }
+    if a.row.focus_order != b.row.focus_order { return a.row.focus_order.cmp(b.row.focus_order) }
+    if a.row.key.pid != b.row.key.pid { return a.row.key.pid.cmp(b.row.key.pid) }
+    a.row.key.id.raw.cmp(b.row.key.id.raw)
+}
+
+priv fn by_text(a: Entry, b: Entry) -> Ordering {
+    let names = by_name(a.name.view_of(), b.name.view_of())
+    if names != .Equal { return names }
+    by_name(a.title.view_of(), b.title.view_of())
+}
+
+priv fn space_rank(w: model.Window, spaces: [model.Space]) -> u64 {
+    if w.on_all_spaces { return 0 }
+    let best: u64 = std.u64.MAX
+    for s in spaces {
+        if w.spaces.contains(s.id) && s.index < best { best = s.index }
+    }
+    best
+}
+
+priv fn entry(w: model.Window, app: model.App, move row: Row, spaces: [model.Space], s: prefs.Shortcut) -> Entry {
+    let bucket: u64 = 0
+    if w.windowless && s.windowless == .ShowAtEnd { bucket += 8 }
+    if app.hidden && s.hidden == .ShowAtEnd { bucket += 4 }
+    if w.minimized && s.minimized == .ShowAtEnd { bucket += 2 }
+    if w.fullscreen && s.fullscreen == .ShowAtEnd { bucket += 1 }
+    let e = Entry { row: row, bucket: bucket, created: w.created_order }
+    if s.order == .Space { e.space = space_rank(w, spaces) }
+    if s.order == .Alphabetical || s.order == .Space {
+        e.name = sort_text(app.name)
+        e.title = sort_text(w.title)
+    }
+    e
+}
+
+/// Keeps each app's most recently focused row, preferring the newer window on a tie.
+priv fn one_per_app(entries: Vec<Entry>, windows: [model.Window]) -> Vec<Entry> {
+    let best: Map<i32, u64> = Map.new()
+    for i in 0..entries.len() {
+        let e = entries[i].row
+        if best.lookup(e.key.pid) is .Some(j) {
+            let other = entries[j].row
+            let newer = windows[e.window].created_order > windows[other.window].created_order
+            if e.focus_order > other.focus_order || (e.focus_order == other.focus_order && !newer) { continue }
+        }
+        best.insert(e.key.pid, i)
+    }
+    let out: Vec<Entry> = []
+    for i in 0..entries.len() {
+        if best.lookup(entries[i].row.key.pid) == .Some(i) {
+            out.push(Entry {
+                row: entries[i].row.clone()
+                bucket: entries[i].bucket
+                space: entries[i].space
+                created: entries[i].created
+                name: entries[i].name.clone()
+                title: entries[i].title.clone()
+            })
+        }
+    }
+    out
+}
+
+/// Whether the window the user is looking at is listed. A minimized, phantom or windowless one
+/// can't be what they are looking at, so lacking those hides nothing from them.
+priv fn current_drawn(rows: [Row], windows: [model.Window], frontmost: Option<i32>) -> bool {
+    let .Some(pid) = frontmost else { return true }
+    let shows: Set<u32> = Set.new()
+    for r in rows {
+        if r.key.pid == pid { let _ = shows.insert(r.key.id.raw) }
+    }
+    let any = false
+    for w in windows {
+        if w.pid != pid || w.windowless || w.phantom || w.minimized { continue }
+        // The focused window answers for itself, unless it is a tab the model has yet to swap.
+        if w.focus_order == 0 && !w.tabbed { return shows.contains(w.id.raw) }
+        any = true
+    }
+    !any || shows.len() > 0
+}
+
+/// The rows shortcut `s` shows, in order. `s` is one of `p.shortcuts` or `p.gesture_shortcut`.
+pub fn rows(windows: [model.Window], apps: [model.App], screens: [model.Screen], spaces: [model.Space], p: prefs.Prefs, s: prefs.Shortcut, ctx: Context) -> Shown {
+    let app_at: Map<i32, u64> = Map.new()
+    for i in 0..apps.len() {
+        app_at.insert(apps[i].pid, i)
+    }
+    let entries: Vec<Entry> = []
+    for i in 0..windows.len() {
+        let w = windows[i]
+        let .Some(a) = app_at.lookup(w.pid) else { continue }
+        if !listed(w, apps[a], screens, p, s, ctx) { continue }
+        let row = Row {
+            key: Key { id: w.id, pid: w.pid }
+            window: i
+            app: a
+            focus_order: w.focus_order
+            minimized: w.minimized
+            windowless: w.windowless
+        }
+        entries.push(entry(w, apps[a], move row, spaces, s))
+    }
+    if s.group_apps == .MainWindow { entries = one_per_app(entries, windows) }
+    let order = s.order
+    entries.sort_by { a, b => compare(a, b, order) }
+    let shown = Shown { pick_recent: order != .RecentlyFocused && ctx.frontmost.is_some() }
+    for e in entries {
+        shown.rows.push(e.row.clone())
+    }
+    shown.current_drawn = current_drawn(shown.rows.view_of(), windows, ctx.frontmost)
+    shown
+}

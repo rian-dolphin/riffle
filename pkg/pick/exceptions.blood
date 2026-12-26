@@ -1,0 +1,68 @@
+/// Per-app rules: windows to leave out, and apps that keep the shortcuts for themselves.
+namespace pick
+
+/// An exception covers every app whose bundle id starts with its own.
+priv fn covers(e: prefs.Exception, app: model.App) -> bool {
+    !e.bundle_id.is_empty() && app.bundle_id.starts_with(e.bundle_id)
+}
+
+priv fn title_has_any(title: str, patterns: [str]) -> bool {
+    for p in patterns {
+        if !p.is_empty() && title.contains(p) { return true }
+    }
+    false
+}
+
+/// Whether an exception leaves `w` out. `asked_for` is set when the shortcut lists exactly this
+/// app, which beats the rules that hide an app wholesale but not the title rules.
+priv fn excluded(exceptions: [prefs.Exception], w: model.Window, app: model.App, asked_for: bool) -> bool {
+    for e in exceptions {
+        if !covers(e, app) { continue }
+        let hides = match e.hide {
+            .Never => false
+            .Always => !asked_for
+            .NoOpenWindow => !asked_for && w.windowless
+            .TitleContains => title_has_any(w.title, e.titles.view_of())
+            .TitleDoesNotContain => {
+                let configured = false
+                for p in e.titles {
+                    if !p.is_empty() { configured = true }
+                }
+                configured && !title_has_any(w.title, e.titles.view_of())
+            }
+        }
+        if hides { return true }
+    }
+    false
+}
+
+/// Whether the shortcuts should go to the frontmost app instead of opening the switcher.
+pub fn passes_through(windows: [model.Window], apps: [model.App], screens: [model.Screen], p: prefs.Prefs, frontmost: Option<i32>) -> bool {
+    let .Some(pid) = frontmost else { return false }
+    for app in apps {
+        if app.pid != pid { continue }
+        for e in p.exceptions {
+            if !covers(e, app) { continue }
+            match e.ignore {
+                .Never => {}
+                .Always => { return true }
+                .Fullscreen => {
+                    if in_fullscreen(windows, screens, pid) { return true }
+                }
+            }
+        }
+    }
+    false
+}
+
+/// The focused window decides when it is the app's. Otherwise any fullscreen window of the app on
+/// a showing Space counts, so that a gap in tracking cannot take keys from a remote session.
+priv fn in_fullscreen(windows: [model.Window], screens: [model.Screen], pid: i32) -> bool {
+    for w in windows {
+        if w.focus_order == 0 && w.pid == pid && !w.windowless && !w.phantom { return w.fullscreen }
+    }
+    for w in windows {
+        if w.pid == pid && w.fullscreen && on_showing_space(w, screens) { return true }
+    }
+    false
+}
