@@ -21,6 +21,8 @@ pub enum Event {
     Drop { tile: u64, urls: Vec<str> }
     /// The search field's whole text, after each change.
     Search(str)
+    /// A left click on the menu-bar icon: answer with `App.open_menu`.
+    Icon
     Menu(MenuItem)
     /// "Grant permission" next to this one, in the permissions window.
     Grant(Permission)
@@ -52,6 +54,7 @@ priv const TAG_QUIT: i64 = 4
 priv const TAG_ACCESSIBILITY: i64 = 5
 priv const TAG_RECORDING: i64 = 6
 priv const TAG_CLOSED: i64 = 7
+priv const TAG_MENU: i64 = 8
 
 /// `NSEventType`.
 priv const LEFT_DOWN: u64 = 1
@@ -80,6 +83,7 @@ pub fn wake(code: i64) needs { Kit } {
 
 priv fn picked(tag: i64) -> Option<Event> {
     match tag {
+        TAG_MENU => .Some(.Icon)
         TAG_SHOW => .Some(.Menu(.Show))
         TAG_SETTINGS => .Some(.Menu(.Settings))
         TAG_PERMISSIONS => .Some(.Menu(.Permissions))
@@ -93,9 +97,17 @@ priv fn picked(tag: i64) -> Option<Event> {
 
 // Methods of our Objective-C classes. AppKit calls them on the main thread.
 
-/// `isFlipped`, and `canBecomeKeyWindow`: a borderless window can't be, and then the search field gets no keys.
+/// `isFlipped`.
 @c_fn("panel_yes")
 priv fn yes(this: Obj, cmd: Sel, arg: Option<Obj>) -> i64 { 1 }
+
+/// `canBecomeKeyWindow` of the switcher's panel, only while it searches: `App.edit` keeps that in a property nothing
+/// else here uses. If it always could, a click in it would take the keyboard from the app in front without AppKit
+/// hearing of it, as `App.take` keeps clicks to itself, and no later search would get the keyboard.
+@c_fn("panel_can_be_key")
+priv fn can_be_key(this: Obj, cmd: Sel, arg: Option<Obj>) -> i64 {
+    provide { Kit } { if Kit.marked(this) { 1 } else { 0 } }
+}
 
 /// `pick:`, the action of every menu item and button.
 @c_fn("panel_pick")
@@ -123,23 +135,6 @@ priv fn should_terminate(this: Obj, cmd: Sel, app: Option<Obj>) -> i64 {
         // `kAEQuitReason`
         if Kit.apple_event(Kit.apple_events(class(c"NSAppleEventManager"))) is .Some(e) && Kit.event_parameter(e, 0x7768_793F).is_some() { return 1 }
         post(PICK, Point { x: 0.0, y: 0.0 }, TAG_QUIT)
-    }
-    0
-}
-
-/// `iconClicked:`: a left click opens the menu, a right click the switcher, as in AltTab.
-@c_fn("panel_icon_clicked")
-priv fn icon_clicked(this: Obj, cmd: Sel, sender: Option<Obj>) -> i64 {
-    provide { Kit } {
-        let right = if Kit.current_event(app_object()) is .Some(e) { Kit.event_type(e) == RIGHT_DOWN } else { false }
-        if right {
-            post(PICK, Point { x: 0.0, y: 0.0 }, TAG_SHOW)
-        } else if sender is .Some(button) && Kit.menu_of(button) is .Some(menu) {
-            Kit.highlight(button, true)
-            // The button's coordinates are flipped: this is just below it.
-            let _ = Kit.pop_up(menu, .None, Point { x: 0.0, y: Kit.frame(button).h + 5.0 }, button)
-            Kit.highlight(button, false)
-        }
     }
     0
 }
@@ -176,13 +171,12 @@ priv fn drop(this: Obj, cmd: Sel, info: Option<Obj>) -> i64 {
 /// Our Objective-C classes, registered once per process.
 priv fn register_classes() needs { Kit } {
     let window = Kit.allocate_class(class(c"NSPanel"), c"AltTabPanel", 0)
-    let _ = Kit.add_method(window, Kit.selector(c"canBecomeKeyWindow"), Kit.yes_imp(), c"B@:")
+    let _ = Kit.add_method(window, Kit.selector(c"canBecomeKeyWindow"), Kit.key_imp(), c"B@:")
     Kit.register_class(window)
     let target = Kit.allocate_class(class(c"NSObject"), c"AltTabTarget", 0)
     let _ = Kit.add_method(target, Kit.selector(c"pick:"), Kit.pick_imp(), c"v@:@")
     let _ = Kit.add_method(target, Kit.selector(c"applicationShouldHandleReopen:hasVisibleWindows:"), Kit.reopen_imp(), c"B@:@B")
     let _ = Kit.add_method(target, Kit.selector(c"applicationShouldTerminate:"), Kit.terminate_imp(), c"Q@:@")
-    let _ = Kit.add_method(target, Kit.selector(c"iconClicked:"), Kit.icon_imp(), c"v@:@")
     Kit.register_class(target)
     let view = Kit.allocate_class(class(c"NSView"), c"AltTabView", 0)
     // Top-left origin, for the view and the layers in it.

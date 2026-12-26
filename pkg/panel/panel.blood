@@ -409,6 +409,7 @@ pub fn App.hide(mut a: App, fade: bool) needs { Native } {
     pooled() {
         a.visible = false
         a.stale = true
+        Kit.mark(a.window, false)
         if fade {
             animate(a.window, FADE_OUT, 0.0)
             a.fading_until = .Some(std.perf.now_ns() + (FADE_OUT * 1e9).to_u64())
@@ -428,6 +429,11 @@ pub fn App.has_glass(a: App) -> bool { a.glass }
 /// Whether keys go to the search field now.
 pub fn App.has_keyboard(a: App) -> bool needs { Kit } { a.visible && a.editing && Kit.is_key(a.window) }
 
+/// Why the field has no keyboard, for the trace.
+pub fn App.keyboard_state(a: App) -> str needs { Kit } {
+    "visible=${a.visible} editing=${a.editing} key=${Kit.is_key(a.window)} active=${Kit.is_active(a.app)}"
+}
+
 /// Whether an input method or a dead key is halfway through a character in the search field, so that
 /// Return, Escape and the arrows are its own.
 pub fn App.is_composing(a: App) -> bool needs { Kit } {
@@ -440,7 +446,6 @@ pub fn App.set_language(mut a: App, lang: l10n.Lang) needs { Native } {
     a.lang = lang
     pooled() {
         Kit.set_placeholder(a.field, ns(l10n.text(lang, .SwitcherSearchPlaceholder)))
-        if a.status_item is .Some(item) { Kit.set_menu(Kit.item_button(item), make_menu(a.target, lang)) }
     }
 }
 
@@ -466,6 +471,7 @@ priv fn animate(window: Obj, seconds: f64, alpha: f64) needs { Kit } {
 /// Gives the search field the keyboard, or takes it away. Both can stall for as long as the system's
 /// text-input services take to answer, so `show` calls this after the frame is on its way.
 priv fn App.edit(mut a: App, on: bool) needs { Kit } {
+    Kit.mark(a.window, on)
     if on && !Kit.is_key(a.window) { Kit.make_key(a.window) }
     if a.editing == on { return }
     a.editing = on
@@ -651,6 +657,11 @@ priv fn App.take(mut a: App, e: Obj) -> Option<Event> needs { Kit } {
             _ => {}
         }
     }
+    // The icon's own tracking of a right click never ends, and then it is dead to every later one.
+    if (is_mouse(kind) || kind == RIGHT_DOWN || kind == RIGHT_UP) && a.is_on_icon(e) {
+        if kind == RIGHT_DOWN { return .Some(.Menu(.Show)) }
+        return if kind == LEFT_DOWN { .Some(.Icon) } else { .None }
+    }
     if a.visible && Kit.window_number(e) == Kit.window_number(a.window) {
         let at = Kit.location(e)
         let y = a.scene.grid.panel.h - at.y
@@ -660,6 +671,12 @@ priv fn App.take(mut a: App, e: Obj) -> Option<Event> needs { Kit } {
     if a.editing && kind == KEY_DOWN && Kit.modifiers(e) & (1 << 20) != 0 && a.edit_command(e) { return changed_text(mut a) }
     Kit.send_event(a.app, e)
     if a.editing { changed_text(mut a) } else { .None }
+}
+
+priv fn App.is_on_icon(a: App, e: Obj) -> bool needs { Kit } {
+    let .Some(item) = a.status_item else { return false }
+    let .Some(w) = Kit.window_of(Kit.item_button(item)) else { return false }
+    Kit.window_number(w) == Kit.window_number(e)
 }
 
 priv fn is_mouse(kind: u64) -> bool { kind >= LEFT_DOWN && kind <= EXITED || kind == SCROLL || kind >= OTHER_DOWN && kind <= OTHER_UP + 1 }

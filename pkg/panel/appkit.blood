@@ -37,7 +37,7 @@ pub shareable extern service Kit {
     @c_symbol("panel_pick") priv fn pick_imp() -> std.ffi.CFn<fn(Obj, Sel, Option<Obj>) -> i64>
     @c_symbol("panel_reopen") priv fn reopen_imp() -> std.ffi.CFn<fn(Obj, Sel, Option<Obj>) -> i64>
     @c_symbol("panel_terminate") priv fn terminate_imp() -> std.ffi.CFn<fn(Obj, Sel, Option<Obj>) -> i64>
-    @c_symbol("panel_icon_clicked") priv fn icon_imp() -> std.ffi.CFn<fn(Obj, Sel, Option<Obj>) -> i64>
+    @c_symbol("panel_can_be_key") priv fn key_imp() -> std.ffi.CFn<fn(Obj, Sel, Option<Obj>) -> i64>
     @c_symbol("panel_drag_over") priv fn drag_over_imp() -> std.ffi.CFn<fn(Obj, Sel, Option<Obj>) -> i64>
     @c_symbol("panel_drag_exit") priv fn drag_exit_imp() -> std.ffi.CFn<fn(Obj, Sel, Option<Obj>) -> i64>
     @c_symbol("panel_drop") priv fn drop_imp() -> std.ffi.CFn<fn(Obj, Sel, Option<Obj>) -> i64>
@@ -96,7 +96,6 @@ pub shareable extern service Kit {
     @objc("scrollingDeltaY") priv fn scroll_y(e: Obj) -> f64
     @objc("hasPreciseScrollingDeltas") priv fn precise_scroll(e: Obj) -> bool
 
-    @objc("currentEvent") priv fn current_event(a: Obj) -> Option<Obj>
     @objc("sharedAppleEventManager") priv fn apple_events(c: Obj) -> Obj
     @objc("currentAppleEvent") priv fn apple_event(m: Obj) -> Option<Obj>
     @objc("attributeDescriptorForKeyword:") priv fn event_parameter(e: Obj, key: u32) -> Option<Obj>
@@ -127,6 +126,9 @@ pub shareable extern service Kit {
     @objc("orderWindow:relativeTo:") priv fn order(w: Obj, mode: i64, other: i64)
     @objc("orderOut:") priv fn order_out(w: Obj, sender: Option<Obj>)
     @objc("makeKeyWindow") priv fn make_key(w: Obj)
+    @objc("isExcludedFromWindowsMenu") priv fn marked(w: Obj) -> bool
+    @objc("setExcludedFromWindowsMenu:") priv fn mark(w: Obj, on: bool)
+    @objc("window") priv fn window_of(v: Obj) -> Option<Obj>
     @objc("isKeyWindow") priv fn is_key(w: Obj) -> bool
     @objc("isVisible") priv fn is_visible(w: Obj) -> bool
     @objc("isActive") priv fn is_active(a: Obj) -> bool
@@ -193,11 +195,8 @@ pub shareable extern service Kit {
     @objc("statusItemWithLength:") priv fn status_item(b: Obj, length: f64) -> Obj
     @objc("removeStatusItem:") priv fn remove_status_item(b: Obj, i: Obj)
     @objc("button") priv fn item_button(i: Obj) -> Obj
-    @objc("setMenu:") priv fn set_menu(i: Obj, m: Obj)
-    @objc("menu") priv fn menu_of(v: Obj) -> Option<Obj>
-    @objc("highlight:") priv fn highlight(b: Obj, on: bool)
-    @objc("sendActionOn:") priv fn send_action_on(b: Obj, mask: u64) -> i64
-    @objc("popUpMenuPositioningItem:atLocation:inView:") priv fn pop_up(m: Obj, item: Option<Obj>, move at: Point, view: Obj) -> bool
+    @objc("setMenu:") priv fn give_menu(i: Obj, m: Option<Obj>)
+    @objc("performClick:") priv fn press(b: Obj, sender: Option<Obj>)
     @objc("addItem:") priv fn add_item(m: Obj, i: Obj)
     @objc("addItemWithTitle:action:keyEquivalent:") priv fn add_menu_item(m: Obj, title: Obj, sel: Sel, key: Obj) -> Obj
     @objc("separatorItem") priv fn separator(c: Obj) -> Obj

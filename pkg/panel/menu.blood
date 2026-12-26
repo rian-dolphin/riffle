@@ -8,6 +8,17 @@ priv fn symbol_image(name: str, size: f64, weight: f64) -> Option<Obj> needs { K
     }
 }
 
+/// Opens the menu under the icon; returns once it has closed. The item only has a menu for that long, or it
+/// would open on a right click too.
+pub fn App.open_menu(a: App) needs { Native } {
+    let .Some(item) = a.status_item else { return }
+    pooled() {
+        Kit.give_menu(item, .Some(make_menu(a.target, a.lang)))
+        Kit.press(Kit.item_button(item), .None)
+        Kit.give_menu(item, .None)
+    }
+}
+
 /// Shows the menu-bar item, changes its icon, or removes it with `None`.
 pub fn App.set_menu_icon(mut a: App, icon: Option<prefs.MenubarIcon>) needs { Native } {
     pooled() {
@@ -25,11 +36,10 @@ pub fn App.set_menu_icon(mut a: App, icon: Option<prefs.MenubarIcon>) needs { Na
                     // Square.
                     let item = Kit.retain(Kit.status_item(bar, -2.0))
                     let button = Kit.item_button(item)
-                    // Not the item's own menu, which would open on every click.
-                    Kit.set_menu(button, make_menu(a.target, a.lang))
                     Kit.set_target(button, a.target)
-                    Kit.set_action(button, Kit.selector(c"iconClicked:"))
-                    let _ = Kit.send_action_on(button, 1 << LEFT_DOWN | 1 << RIGHT_DOWN)
+                    Kit.set_action(button, Kit.selector(c"pick:"))
+                    // For VoiceOver's press; `App.take` sees clicks first.
+                    Kit.set_tag(button, TAG_MENU)
                     a.status_item = .Some(item)
                 }
                 let filled = match kind {
