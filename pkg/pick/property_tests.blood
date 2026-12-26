@@ -1,0 +1,133 @@
+namespace pick
+
+priv fn pick_of<T: std.Copy>(mut t: std.Tape, options: [T]) -> T {
+    options[t.pick(options.len())]
+}
+
+priv fn random_windows(mut t: std.Tape) -> Vec<model.Window> {
+    let titles = ["", "Notes", "notes 2", "Ünïcode café", "a/b_c", "🎉 MyDevTools"]
+    let out: Vec<model.Window> = []
+    for i in 0..t.pick(8) {
+        let windowless = t.pick(5) == 0
+        let spaces: Vec<u64> = []
+        if t.pick(4) > 0 { spaces.push((t.pick(3) + 1) * 10) }
+        out.push(model.Window {
+            id: model.WindowId { raw: if windowless { 0u32 } else { i.to_u32() + 1 } }
+            pid: if windowless { 100 + i.to_i32() } else { t.pick(3).to_i32() + 1 }
+            title: titles[t.pick(titles.len())].clone()
+            frame: model.Rect { x: (t.pick(4) * 500).to_f64(), w: 600.0, h: 400.0 }
+            minimized: t.pick(4) == 0
+            fullscreen: t.pick(4) == 0
+            tabbed: t.pick(5) == 0
+            phantom: t.pick(6) == 0
+            windowless: windowless
+            on_all_spaces: t.pick(6) == 0
+            spaces: spaces
+            focus_order: t.pick(8)
+            created_order: i
+        })
+    }
+    out
+}
+
+priv fn random_apps(mut t: std.Tape) -> Vec<model.App> {
+    let out: Vec<model.App> = []
+    for pid in [1i32, 2, 3, 100, 101, 102, 103, 104, 105, 106, 107] {
+        out.push(model.App { pid: pid, bundle_id: "app.$pid", name: "App ${pid % 3}", hidden: t.pick(5) == 0 })
+    }
+    out
+}
+
+priv fn random_shortcut(mut t: std.Tape) -> prefs.Shortcut {
+    let apps: [prefs.AppsToShow; 5] = [.All, .Active, .NonActive, .UnderCursor, .AppUnderCursor]
+    let spaces: [prefs.SpacesToShow; 3] = [.All, .Visible, .NonVisible]
+    let how: [prefs.ShowHow; 3] = [.Show, .Hide, .ShowAtEnd]
+    let order: [prefs.WindowOrder; 4] = [.RecentlyFocused, .RecentlyCreated, .Alphabetical, .Space]
+    prefs.Shortcut {
+        apps: pick_of(mut t, apps)
+        spaces: pick_of(mut t, spaces)
+        screens: if t.pick(2) == 0 { .All } else { .ShowingSwitcher }
+        minimized: pick_of(mut t, how)
+        hidden: pick_of(mut t, how)
+        fullscreen: pick_of(mut t, how)
+        windowless: pick_of(mut t, how)
+        order: pick_of(mut t, order)
+        group_apps: if t.pick(3) == 0 { .MainWindow } else { .AllWindows }
+        group_tabs: if t.pick(2) == 0 { .SingleWindow } else { .SeparateWindows }
+    }
+}
+
+priv fn random_shown(mut t: std.Tape, windows: [model.Window]) -> Shown {
+    let apps = random_apps(mut t)
+    let screens: Vec<model.Screen> = [model.Screen { uuid: "a", frame: model.Rect { w: 1000.0, h: 800.0 }, visible: model.Rect {}, current_space: 10 }]
+    let spaces: Vec<model.Space> = [model.Space { id: 10, index: 1 }, model.Space { id: 20, index: 2 }]
+    let s = random_shortcut(mut t)
+    let ctx = Context { frontmost: .Some(t.pick(3).to_i32() + 1), screen: "a", cursor_x: 100.0, cursor_y: 100.0, under_cursor: .Some(t.pick(3).to_i32() + 1) }
+    let p = prefs.Prefs.new()
+    let shown = rows(windows, apps.view_of(), screens.view_of(), spaces.view_of(), p, s, ctx)
+    check_rows(shown, windows, apps.view_of())
+    if t.pick(3) > 0 { return shown }
+    let texts = ["", "a", "note", "cafe", "app 1", "zzzz"]
+    let found = search(shown, windows, apps.view_of(), texts[t.pick(texts.len())])
+    check_rows(found, windows, apps.view_of())
+    assert found.rows.len() <= shown.rows.len()
+    for r in found.rows {
+        assert position(shown.rows.view_of(), r.key).is_some()
+    }
+    found
+}
+
+/// Every row is an input window with its own app, and none appears twice.
+priv fn check_rows(shown: Shown, windows: [model.Window], apps: [model.App]) {
+    let seen: Set<u64> = Set.new()
+    for r in shown.rows {
+        assert r.window < windows.len() && r.app < apps.len()
+        let w = windows[r.window]
+        assert r.key.id == w.id && r.key.pid == w.pid && apps[r.app].pid == w.pid
+        assert !w.phantom
+        assert seen.insert(r.window)
+    }
+}
+
+priv fn check_selection(s: Selection, shown: Shown) {
+    if shown.rows.len() == 0 {
+        assert s.index().is_none() && s.key().is_none()
+    } else {
+        let .Some(i) = s.index() else {
+            assert false
+            return
+        }
+        assert i < shown.rows.len()
+        assert s.key() == .Some(shown.rows[i].key)
+    }
+}
+
+test "rows are a subset of the input and the selection stays valid" (seed: u64, mut t: std.Tape) {
+    for _ in 0..4 {
+        let windows = random_windows(mut t)
+        let shown = random_shown(mut t, windows.view_of())
+        let s = Selection.open(shown)
+        check_selection(s, shown)
+        for _ in 0..8 {
+            let action = t.pick(6)
+            if action == 0 {
+                windows = random_windows(mut t)
+                shown = random_shown(mut t, windows.view_of())
+                s.refresh(shown)
+            } else if action == 1 {
+                s.cycle(shown, if t.pick(2) == 0 { 1 } else { -1 }, t.pick(2) == 0)
+            } else if action == 2 {
+                s.move_to(shown, t.pick(10))
+            } else if action == 3 {
+                s.before_action(shown, [])
+            } else if action == 4 {
+                shown = random_shown(mut t, windows.view_of())
+                s.searched(shown, if t.pick(2) == 0 { "" } else { "no" })
+            } else {
+                shown = random_shown(mut t, windows.view_of())
+                s.refresh(shown)
+            }
+            check_selection(s, shown)
+        }
+    }
+}
