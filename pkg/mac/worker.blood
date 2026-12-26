@@ -23,6 +23,8 @@ pub enum Job {
     Close { pid: i32, id: model.WindowId }
     Minimize { pid: i32, id: model.WindowId, on: bool }
     Fullscreen { pid: i32, id: model.WindowId, on: bool }
+    /// Whether the app has stopped answering altogether. Takes three seconds to say yes.
+    Probe { pid: i32 }
     /// Everything on every Space, plus the windows in `also`.
     Survey { also: Vec<model.WindowId> }
     ReadSurfaces { ids: Vec<model.WindowId> }
@@ -41,7 +43,7 @@ priv const LANES: u64 = 10
 priv fn job_lane(j: Job) -> u64 {
     match j {
         .Watch { pid } | .Unwatch { pid } | .ReadFocus { pid } => ax_lane(pid)
-        .ReadApp { pid, .. } | .ReadWindow { pid, .. } | .Raise { pid, .. } | .Close { pid, .. } => ax_lane(pid)
+        .ReadApp { pid, .. } | .ReadWindow { pid, .. } | .Probe { pid } | .Raise { pid, .. } | .Close { pid, .. } => ax_lane(pid)
         .Restore { pid, .. } | .Minimize { pid, .. } | .Fullscreen { pid, .. } => ax_lane(pid)
         .Survey { .. } | .ReadSurfaces { .. } | .ReadBadges | .ReadApps | .ReadProcess { .. } => SKY_LANE
         .Capture { id, .. } => IMAGE_LANE + id.raw.to_u64() % IMAGE_LANES
@@ -155,6 +157,7 @@ priv fn Desk.run(mut d: Desk, job: Job, out: std.sync.Sink<Notice>, hub: Bell) n
             }
             tell(out, hub, at, .WindowRead { pid, id, window })
         }
+        .Probe { pid } => tell(out, hub, at, .Probed { pid, hangs: hangs(pid) })
         .ReadBadges => {
             for a in elements(.Some(Sys.running_apps(Sys.workspace(Sys.workspace_class())))) {
                 if text(Sys.app_bundle_id(a)) == DOCK { tell(out, hub, at, .Badges { badges: read_badges(Sys.app_pid(a)) }) }
@@ -253,6 +256,16 @@ priv fn Desk.read_app(mut d: Desk, pid: i32, want: [model.WindowId], tabs: u64) 
         }
     }
     .Some(AppRead { focused, windows })
+}
+
+/// An app can be busy for a moment, saving for instance, and one without accessibility fails at once: neither is
+/// hung. One is that lets three questions in a row run out of time.
+priv fn hangs(pid: i32) -> bool needs { Sys } {
+    for _ in 0..3u64 {
+        let from = now()
+        if app_windows(pid) is .Some(_) || now() - from < HUNG_NS { return false }
+    }
+    true
 }
 
 /// A read that failed after this long ran into `AX_TIMEOUT`.

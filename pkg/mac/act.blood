@@ -100,3 +100,31 @@ pub fn cursor() -> (f64, f64) needs { Sys } {
 }
 
 pub fn move_cursor(x: f64, y: f64) needs { Sys } { let _ = Sys.warp(Point { x, y }) }
+
+/// Ends this process at once, running nothing else.
+pub fn exit_now(code: i32) needs { Sys } { Sys.leave(code) }
+
+/// Sends this process a `SIGTERM`, to end its own wait for one.
+pub fn signal_self() needs { Sys } { let _ = Sys.kill(Sys.getpid(), 15) }
+
+pub fn sleep_ms(ms: u32) needs { Sys } { let _ = Sys.usleep(ms * 1000) }
+
+/// Hears of signals this process ignores, on any thread: `std.sys.Signals` can only be asked on the one that opened
+/// it. Make it before the signals are ignored, and none is missed.
+@derive(Copy)
+pub struct SignalQueue { priv fd: i32 }
+
+pub fn SignalQueue.open(signals: [u64]) -> SignalQueue needs { Sys } {
+    let fd = Sys.kqueue()
+    // `EVFILT_SIGNAL`, `EV_ADD`
+    for s in signals { let _ = Sys.kevent_add(fd, [Kevent { ident: s, filter: -6, flags: 1, more: 0, data: 0, user: 0 }], 1, 0, 0, 0) }
+    SignalQueue { fd }
+}
+
+/// Blocks until one arrives; `false` if it can't be told.
+pub fn SignalQueue.wait(q: SignalQueue) -> bool needs { Sys } {
+    let e = Kevent { ident: 0, filter: 0, flags: 0, more: 0, data: 0, user: 0 }
+    Sys.kevent_wait(q.fd, 0, 0, mut e, 1, 0) == 1
+}
+
+pub fn SignalQueue.close(q: SignalQueue) needs { Sys } { let _ = Sys.close_fd(q.fd) }

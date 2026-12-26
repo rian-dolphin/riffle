@@ -17,6 +17,9 @@ namespace mac
 @repr(C) priv struct Box4 { x: f64, y: f64, w: f64, h: f64 }
 @derive(Copy)
 @repr(C) priv struct Range { at: i64, len: i64 }
+/// `struct kevent`.
+@derive(Copy)
+@repr(C) priv struct Kevent { ident: u64, filter: i16, flags: u16, more: u32, data: i64, user: u64 }
 /// `ProcessSerialNumber`.
 @derive(Copy)
 @repr(C) priv struct Psn { high: u32, low: u32 }
@@ -274,6 +277,11 @@ pub shareable extern service Sys {
     priv fn post_event(at: u32, event: Ref) = "CGEventPost";
     priv fn event_set_type(e: Ref, kind: u32) = "CGEventSetType";
     priv fn abort() = "abort";
+    priv fn kqueue() -> i32 = "kqueue";
+    priv fn kevent_add(q: i32, @ptr changes: [Kevent], n: i32, none: u64, zero: i32, forever: u64) -> i32 = "kevent";
+    priv fn kevent_wait(q: i32, none: u64, zero: i32, mut event: Kevent, n: i32, forever: u64) -> i32 = "kevent";
+    priv fn leave(code: i32) = "_exit";
+    priv fn kill(pid: i32, signal: i32) -> i32 = "kill";
     @objc_class("NSApplication") priv fn ns_app_class() -> Ref;
     @objc("sharedApplication") priv fn ns_app(c: Ref) -> Ref;
     @objc("finishLaunching") priv fn ns_app_finish(a: Ref);

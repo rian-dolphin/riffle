@@ -56,6 +56,8 @@ pub enum News {
     FocusRead { pid: i32, answered: bool, id: model.WindowId }
     /// Answer to `Job.ReadWindow`. `None`: no element could be found, or the app didn't answer.
     WindowRead { pid: i32, id: model.WindowId, window: Option<AxWindow> }
+    /// Answer to `Job.Probe`.
+    Probed { pid: i32, hangs: bool }
     /// Answer to `Job.ReadApps`.
     AppList { front: i32, apps: Vec<AppInfo> }
     /// Answer to `Job.ReadProcess`. `None`: not an app, or gone.
