@@ -1,0 +1,11 @@
+/// `ipc`: the `alttab` command line, and the requests it sends the running daemon over a Unix socket.
+Package {
+    name: "ipc"
+    version: "0.1.0"
+    caps: [.Fs, .Net, .Clock]
+    test_caps: [.Env, .Scheduler]
+    deps: [Dep { name: "model" }, Dep { name: "prefs" }]
+    // No C of its own. The declaration is what lets a test provide `std.os.Libc`, which the server's
+    // thread needs to learn who connected.
+    ffi: Ffi { symbols: [] }
+}

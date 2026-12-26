@@ -1,0 +1,94 @@
+/// What `alttab list` prints.
+namespace ipc
+
+/// Longer titles are cut in the table; `--json` has them whole.
+priv const TITLE_COLUMNS: u64 = 60
+
+/// Columns `c` takes in a terminal: two for the East Asian wide blocks and emoji, none for combining
+/// marks and joiners.
+priv fn columns(c: u32) -> u64 {
+    if (c >= 0x0300 && c <= 0x036F) || (c >= 0x200B && c <= 0x200F) || (c >= 0xFE00 && c <= 0xFE0F) { return 0 }
+    let wide = (c >= 0x1100 && c <= 0x115F) || (c >= 0x2E80 && c <= 0xA4CF) || (c >= 0xAC00 && c <= 0xD7A3)
+        || (c >= 0xF900 && c <= 0xFAFF) || (c >= 0xFF00 && c <= 0xFF60) || (c >= 0x1F300 && c <= 0x1FAFF)
+        || (c >= 0x20000 && c <= 0x3FFFD)
+    if wide { 2 } else { 1 }
+}
+
+/// Control characters would let a window title move the cursor or restyle the terminal, and
+/// bidirectional overrides reorder the rest of the line.
+priv fn unsafe_char(c: u32) -> bool {
+    c < 0x20 || (c >= 0x7F && c <= 0x9F) || c == 0x2028 || c == 0x2029
+        || (c >= 0x202A && c <= 0x202E) || (c >= 0x2066 && c <= 0x2069)
+}
+
+priv fn width(text: str) -> u64 {
+    let w: u64 = 0
+    for c in text.chars() { w += columns(c) }
+    w
+}
+
+/// `text` on one harmless line of at most `limit` columns.
+priv fn cell(text: str, limit: u64) -> str {
+    let clean = std.bytes.Bytes.new()
+    let used: u64 = 0
+    let whole: u64 = width(text)
+    let at: u64 = 0
+    for c in text.chars() {
+        let next = at + std.text.decode_char(text, at).len
+        let w = if unsafe_char(c) { 1 } else { columns(c) }
+        if whole > limit && used + w > limit - 1 {
+            clean.push_str("…")
+            break
+        }
+        if unsafe_char(c) { clean.push_byte(' ') } else { clean.push_str(text[at..next]) }
+        used += w
+        at = next
+    }
+    clean.to_str() ?? ""
+}
+
+priv fn state(r: Row) -> str {
+    let words: Vec<str> = []
+    if r.minimized { words.push("minimized") }
+    if r.hidden { words.push("hidden") }
+    if r.fullscreen { words.push("fullscreen") }
+    if r.tabbed { words.push("tab") }
+    std.text.join(words, ",")
+}
+
+priv fn pad(mut out: std.bytes.Bytes, text: str, to: u64) {
+    out.push_str(text)
+    for _ in width(text)..to { out.push_byte(' ') }
+}
+
+/// A header and one line per row, in the order given. Lines have no trailing spaces.
+pub fn format_table(rows: [Row]) -> str {
+    let cells: Vec<(str, str, str, str)> = [("ID", "APP", "TITLE", "STATE")]
+    for r in rows { cells.push(("${r.id}", cell(r.app, 30), cell(r.title, TITLE_COLUMNS), state(r))) }
+    let widths: [u64; 3] = [0; 3]
+    for line in cells {
+        widths[0] = std.num.max(widths[0], width(line.0))
+        widths[1] = std.num.max(widths[1], width(line.1))
+        widths[2] = std.num.max(widths[2], width(line.2))
+    }
+    let out = std.bytes.Bytes.new()
+    for line in cells {
+        pad(mut out, line.0, widths[0])
+        out.push_str("  ")
+        pad(mut out, line.1, widths[1])
+        out.push_str("  ")
+        if line.3.is_empty() {
+            out.push_str(line.2)
+            while out.len() > 0 && out.view_of()[out.len() - 1] == ' ' { out.truncate(out.len() - 1) }
+        } else {
+            pad(mut out, line.2, widths[2])
+            out.push_str("  ")
+            out.push_str(line.3)
+        }
+        out.push_byte('\n')
+    }
+    out.to_str() ?? ""
+}
+
+/// `list --json`: an array of rows, on one line.
+pub fn format_json(rows: Vec<Row>) -> str { "${std.json.encode(rows)}\n" }

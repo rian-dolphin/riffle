@@ -1,0 +1,160 @@
+/// Requests and replies, one JSON object per line, one request and one reply per connection.
+///
+/// ```text
+/// {"v":1,"op":"close","window":42}
+/// {"v":1,"ok":true}
+/// ```
+///
+/// The command line and the daemon can be different builds (an update while the daemon runs), so every
+/// line carries `v`, and it is read before anything else.
+namespace ipc
+
+pub const VERSION: u64 = 1
+/// Longest request line, without the newline.
+pub const MAX_REQUEST: u64 = 4096
+/// Longest reply line: thousands of windows with long titles.
+pub const MAX_REPLY: u64 = 8_388_608
+
+@derive(Copy, Eq, Show)
+pub enum Request {
+    List
+    Act { action: model.WindowAction, window: model.WindowId }
+    Show { shortcut: u64 }
+    Quit
+}
+
+/// One line of `alttab list`.
+@derive(Eq, Show, std.Json)
+pub struct Row {
+    pub id: u32
+    pub app: str = ""
+    pub title: str = ""
+    pub minimized: bool = false
+    pub hidden: bool = false
+    pub fullscreen: bool = false
+    pub tabbed: bool = false
+}
+
+pub fn Row.of(w: model.Window, a: model.App) -> Row {
+    Row {
+        id: w.id.raw, app: a.name.clone(), title: w.title.clone(), minimized: w.minimized,
+        hidden: a.hidden, fullscreen: w.fullscreen, tabbed: w.tabbed,
+    }
+}
+
+@derive(Eq, Show)
+pub enum Reply {
+    Done
+    Windows { rows: Vec<Row> }
+    Failed { message: str }
+}
+
+/// Why a line could not be read.
+@derive(Eq, Show)
+pub enum ProtocolError {
+    /// Not a JSON object of the expected shape.
+    Garbled
+    TooLong
+    Version { theirs: u64 }
+    /// A well-formed request for something this build does not know.
+    Unknown { op: str }
+}
+
+pub fn ProtocolError.message(e: ProtocolError) -> str {
+    match e {
+        .Garbled => "malformed message"
+        .TooLong => "message too long"
+        .Version { theirs } => "protocol version $theirs, this is version ${VERSION}: quit AltTab and start it again"
+        .Unknown { op } => "unknown request '$op'"
+    }
+}
+
+@derive(Copy, std.Json)
+priv struct Head { v: u64 }
+
+@derive(std.Json)
+priv struct WireRequest {
+    v: u64
+    op: str
+    @std.Json(omit_empty)
+    window: Option<u32> = .None
+    @std.Json(omit_empty)
+    shortcut: Option<u64> = .None
+}
+
+@derive(std.Json)
+priv struct WireReply {
+    v: u64
+    ok: bool
+    @std.Json(omit_empty)
+    error: str = ""
+    @std.Json(omit_empty)
+    windows: Option<Vec<Row>> = .None
+}
+
+priv const OPS: [(str, model.WindowAction); 6] = [
+    ("focus", .Focus), ("close", .Close), ("minimize", .ToggleMinimize), ("fullscreen", .ToggleFullscreen),
+    ("hide", .ToggleHideApp), ("quit-app", .QuitApp),
+]
+
+priv fn op_of(action: model.WindowAction) -> str {
+    for (name, known) in OPS { if known == action { return name.clone() } }
+    ""
+}
+
+/// The line without its newline; `std.json` escapes any newline inside a string.
+pub fn encode_request(r: Request) -> str {
+    let wire: WireRequest = match r {
+        .List => WireRequest { v: VERSION, op: "list" }
+        .Quit => WireRequest { v: VERSION, op: "quit" }
+        .Show { shortcut } => WireRequest { v: VERSION, op: "show", shortcut: .Some(shortcut) }
+        .Act { action, window } => WireRequest { v: VERSION, op: op_of(action), window: .Some(window.raw) }
+    }
+    std.json.encode(wire)
+}
+
+pub fn decode_request(line: [u8]) -> Request fails { ProtocolError } {
+    if line.len() > MAX_REQUEST { fail ProtocolError.TooLong }
+    let text = check_version(line)?
+    let wire: WireRequest = try { std.json.decode<WireRequest>(text)? } catch { std.json.Bad { .. } => fail .Garbled }
+    match wire.op {
+        "list" => .List
+        "quit" => .Quit
+        "show" => {
+            let .Some(shortcut) = wire.shortcut else { fail ProtocolError.Garbled }
+            .Show { shortcut }
+        }
+        _ => {
+            for (name, action) in OPS {
+                if name != wire.op { continue }
+                let .Some(raw) = wire.window else { fail ProtocolError.Garbled }
+                return .Act { action, window: model.WindowId { raw } }
+            }
+            fail ProtocolError.Unknown { op: wire.op.clone() }
+        }
+    }
+}
+
+priv fn check_version(line: [u8]) -> str fails { ProtocolError } {
+    let text: str = try { std.text.from_utf8_slice(line)? } catch { std.Malformed { .. } => fail .Garbled }
+    let head: Head = try { std.json.decode<Head>(text)? } catch { std.json.Bad { .. } => fail .Garbled }
+    if head.v != VERSION { fail ProtocolError.Version { theirs: head.v } }
+    text
+}
+
+pub fn encode_reply(r: Reply) -> str {
+    let wire: WireReply = match r {
+        .Done => WireReply { v: VERSION, ok: true }
+        .Windows { rows } => WireReply { v: VERSION, ok: true, windows: .Some(rows.clone()) }
+        .Failed { message } => WireReply { v: VERSION, ok: false, error: message.clone() }
+    }
+    std.json.encode(wire)
+}
+
+pub fn decode_reply(line: [u8]) -> Reply fails { ProtocolError } {
+    if line.len() > MAX_REPLY { fail ProtocolError.TooLong }
+    let text = check_version(line)?
+    let wire: WireReply = try { std.json.decode<WireReply>(text)? } catch { std.json.Bad { .. } => fail .Garbled }
+    if !wire.ok { return .Failed { message: wire.error.clone() } }
+    if wire.windows is .Some(rows) { .Windows { rows: rows.clone() } } else { .Done }
+}

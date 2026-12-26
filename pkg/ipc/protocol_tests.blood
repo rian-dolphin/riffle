@@ -1,0 +1,64 @@
+namespace ipc
+
+priv fn back(r: Request) -> Option<Request> {
+    let got: Option<Request> = try decode_request(std.bytes.of_str(encode_request(r)))
+    got
+}
+
+priv fn request_error(line: [u8]) -> Option<ProtocolError> {
+    try {
+        let _ = decode_request(line)?
+        .None
+    } catch {
+        e => .Some(e)
+    }
+}
+
+priv fn reply_back(r: Reply) -> Option<Reply> {
+    let line = encode_reply(r)
+    assert !line.contains("\n")
+    let got: Option<Reply> = try decode_reply(std.bytes.of_str(line))
+    got
+}
+
+test "every request survives the wire" {
+    let id = model.WindowId { raw: std.u32.MAX }
+    for r in [Request.List, .Quit, .Show { shortcut: 8 }] { assert back(r) == .Some(r) }
+    for a in [model.WindowAction.Focus, .Close, .ToggleMinimize, .ToggleFullscreen, .ToggleHideApp, .QuitApp] {
+        assert back(.Act { action: a, window: id }) == .Some(.Act { action: a, window: id })
+    }
+    assert encode_request(.Act { action: .Close, window: model.WindowId { raw: 42 } }) == "{\"v\":1,\"op\":\"close\",\"window\":42}"
+}
+
+test "every reply survives the wire" {
+    let rows: Vec<Row> = [Row { id: 3, app: "Café \u{7}", title: "one\ntwo \"three\" \\", minimized: true, hidden: true, fullscreen: true, tabbed: true }]
+    for r in [Reply.Done, .Windows { rows: [] }, .Windows { rows: rows }, .Failed { message: "no" }] {
+        assert reply_back(r) == .Some(r.clone())
+    }
+}
+
+test "lines that can't be read" {
+    assert request_error(b"") == .Some(.Garbled)
+    assert request_error(b"[1]") == .Some(.Garbled)
+    assert request_error(b"{\"op\":\"list\"}") == .Some(.Garbled)
+    assert request_error(b"{\"v\":1,\"op\":\"close\"}") == .Some(.Garbled)
+    assert request_error(b"{\"v\":1,\"op\":\"close\",\"window\":-1}") == .Some(.Garbled)
+    assert request_error(b"{\"v\":1,\"op\":\"show\"}") == .Some(.Garbled)
+    assert request_error(b"{\"v\":1,\"op\":\"list\"} extra") == .Some(.Garbled)
+    assert request_error(b"{\"v\":2,\"op\":\"new-thing\",\"extra\":[]}") == .Some(.Version { theirs: 2 })
+    assert request_error(b"{\"v\":1,\"op\":\"dance\"}") == .Some(.Unknown { op: "dance" })
+    let deep: Vec<u8> = Vec.filled(MAX_REQUEST, '[')
+    assert request_error(deep) == .Some(.Garbled)
+    let long: Vec<u8> = Vec.filled(MAX_REQUEST + 1, ' ')
+    assert request_error(long) == .Some(.TooLong)
+}
+
+test "any bytes are refused or read, never a crash" (seed: u64, mut t: std.Tape) {
+    let line: Vec<u8> = std.bytes.of_str("{\"v\":1,\"op\":\"close\",\"window\":42}")
+    for _ in 0..4 {
+        let at = t.pick(line.len())
+        line[at] = t.pick(256).to_u8()
+    }
+    // Either way of answering is fine; trapping is not.
+    assert request_error(line) != .Some(.TooLong)
+}
