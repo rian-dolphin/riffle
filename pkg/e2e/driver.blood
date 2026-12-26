@@ -215,10 +215,8 @@ fn Rig.expect_front(mut r: Rig, what: str, title: str) needs { World, std.sys.St
 }
 
 priv fn read_log(folder: str, name: str) -> str needs { std.sys.Fs } {
-    std.sys.Fs.read_text("$folder/$name") catch {
-        std.sys.IoError { .. } => ""
-        std.Malformed { .. } => ""
-    }
+    // Not there yet, or caught in the middle of a character: the next look has more.
+    std.sys.Fs.read_text("$folder/$name") ?? ""
 }
 
 /// Waits for a line of the daemon's trace that holds `text`, after the last one found.
