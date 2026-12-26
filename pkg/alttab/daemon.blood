@@ -89,7 +89,7 @@ priv fn daemon(paths: Paths) -> u8 needs { World, std.sys.Stdio, std.sys.Env, st
         hub, app, paths: paths.clone(), file, bindings, screens, trace: std.sys.Env.var("ALTTAB_TRACE") is .Some(_),
         board: Shared.new_mutex(Board { bindings }), tap: .None, command_tab: .None, settings_child: .None,
         lang: l10n.choose(p.general.language, mac.languages()), prefs: p,
-        state: track.State.new(mac.own_pid()), own_exe: mac.exe_path(), can_control: mac.can_control(), can_record: mac.can_record(),
+        state: track.State.new(mac.own_pid()), own_exe: mac.exe_path(), can_control: may_control(paths), can_record: may_record(paths),
         ends_at: if std.sys.Env.var(SECONDS_VAR) is .Some(n) { mac.now() + (std.num.parse_u64(n) ?? 0) * 1_000_000_000 } else { std.u64.MAX },
     }
     d.apply_prefs()
@@ -286,9 +286,9 @@ priv fn Daemon.show_permissions(mut d: Daemon) needs { World } {
     d.app.show_permissions(panel.Granted { accessibility: d.can_control, screen_recording: d.can_record })
 }
 
-priv fn Daemon.check_permissions(mut d: Daemon) needs { World, std.sys.Stdio, std.sys.Threads, std.sys.Process } {
-    let control = mac.can_control()
-    let record = if d.can_record { true } else { mac.can_record() }
+priv fn Daemon.check_permissions(mut d: Daemon) needs { World, std.sys.Fs, std.sys.Stdio, std.sys.Threads, std.sys.Process } {
+    let control = may_control(d.paths)
+    let record = d.can_record || may_record(d.paths)
     if control == d.can_control && record == d.can_record { return }
     let before = d.can_control
     d.can_control = control
@@ -490,7 +490,8 @@ priv fn Daemon.on_notice(mut d: Daemon, n: mac.Notice) needs { World, std.sys.St
         }
         _ => {}
     }
-    for e in events_of(n) { d.feed(e.clone()) }
+    // Without Accessibility there is nobody to ask what it means; `start` reads everything.
+    if d.can_control { for e in events_of(n) { d.feed(e.clone()) } }
 }
 
 /// Every app with windows is listened to from the start, so nothing it does is missed.

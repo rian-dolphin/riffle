@@ -43,6 +43,9 @@ if [ -z "$binary" ]; then
 fi
 [ -x "$binary" ] || { echo "bundle.sh: not an executable: $binary" >&2; exit 1; }
 
+said=$("$binary" version)
+[ "$said" = "alttab $version" ] || { echo "bundle.sh: resources/VERSION is $version but the binary says: $said" >&2; exit 1; }
+
 # Only this app's bundle path is removed; nothing else in the output directory is touched.
 rm -rf "$app"
 contents="$app/Contents"

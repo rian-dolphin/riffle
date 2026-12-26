@@ -8,6 +8,13 @@ priv const CONFIG_VAR: str = "ALTTAB_CONFIG"
 /// Makes the daemon quit by itself, so that a test that dies leaves nothing running.
 priv const SECONDS_VAR: str = "ALTTAB_SECONDS"
 
+/// Whether macOS allows it. A test can take the permission away with a file next to its config, as
+/// nothing else can without touching the real ones.
+priv fn may_control(p: Paths) -> bool needs { mac.Sys, std.sys.Fs } { mac.can_control() && !denied(p, "no-control") }
+priv fn may_record(p: Paths) -> bool needs { mac.Sys, std.sys.Fs } { mac.can_record() && !denied(p, "no-record") }
+
+priv fn denied(p: Paths, what: str) -> bool needs { std.sys.Fs } { p.is_test && (std.sys.Fs.exists("${p.config}.$what") ?? false) }
+
 priv struct Paths { config: str, socket: str, is_test: bool }
 
 priv fn find_paths() -> Paths needs { std.sys.Env } {
