@@ -1,0 +1,37 @@
+namespace keys
+
+priv fn slots_of(hold: str, next: str) -> Slot {
+    let p = prefs.Prefs.new()
+    p.shortcuts[0].hold = hold.clone()
+    p.shortcuts[0].next = next.clone()
+    Bindings.from_prefs(p).slots[0]
+}
+
+priv fn opens(hold: str, next: str, key: u16, mods: u8) -> bool {
+    let p = prefs.Prefs.new()
+    p.shortcuts[0].hold = hold.clone()
+    p.shortcuts[0].next = next.clone()
+    let m = Machine.new()
+    m.handle(Bindings.from_prefs(p), .KeyDown { key, mods: Mods.of(mods) }, Facts {}).swallow
+}
+
+test "a hold key that can't be read never turns the next key into a shortcut by itself" {
+    for hold in ["atl", "Alt+", "alt+a", "tab"] {
+        assert !opens(hold, "tab", KEY_TAB, 0)
+        assert opens(hold, "tab", KEY_TAB, ALT)
+    }
+}
+
+test "without a hold key only a chord or a function key opens the switcher" {
+    assert !opens("", "tab", KEY_TAB, 0) && !opens("", "shift+a", 0, SHIFT)
+    assert opens("", "ctrl+space", 49, CTRL) && opens("", "f19", 80, 0)
+    assert slots_of("", "tab").next.is_empty()
+}
+
+test "a control that can't be read keeps its default, and an empty one is unbound" {
+    let p = prefs.Prefs.new()
+    p.controls.cancel = "esacpe"
+    p.controls.close_window = ""
+    let b = Bindings.from_prefs(p)
+    assert b.cancel == Combo { key: .Some(53) } && b.close.is_empty()
+}

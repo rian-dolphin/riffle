@@ -35,40 +35,53 @@ pub struct Bindings {
     pub repeat_interval_ms: u64 = 100
 }
 
-priv fn combo_or_unbound(text: str) -> Combo { Combo.parse(text) ?? Combo {} }
-
-priv fn slot_from(p: prefs.Prefs, s: prefs.Shortcut) -> Slot {
-    let hold = combo_or_unbound(s.hold)
-    let next = combo_or_unbound(s.next)
-    Slot {
-        // A hold with a key in it is not a hold, and a next without one can't be tapped.
-        hold: if hold.key.is_none() { hold.mods } else { Mods {} },
-        next: if next.key.is_some() { next } else { Combo {} },
-        on_release: p.on_release_for(s),
-    }
+/// `text`, or `usual` when it can't be read. Empty means unbound.
+priv fn combo_or(text: str, usual: str) -> Combo {
+    if text.trim().is_empty() { return Combo {} }
+    Combo.parse(text) ?? Combo.parse(usual) ?? Combo {}
 }
 
-/// Unparseable strings become unbound. The repeat timing stays at the system defaults.
+/// Keys that type nothing, so they can be a shortcut without a modifier.
+priv fn is_function_key(key: u16) -> bool {
+    let name = key_name(key)
+    name.len() >= 2 && name.byte(0) == 'f' && name.byte(1) >= '1' && name.byte(1) <= '9'
+}
+
+priv fn slot_from(p: prefs.Prefs, i: u64) -> Slot {
+    let s = p.shortcuts[i]
+    let usual = prefs.Shortcut.at(i)
+    let hold = combo_or(s.hold, usual.hold)
+    // A key in it makes it no hold.
+    if hold.key.is_some() { hold = combo_or(usual.hold, "") }
+    let next = combo_or(s.next, usual.next)
+    // Without a modifier this would take a key, Tab say, away from every app.
+    let held = hold.mods.or(next.mods).without(Mods.of(SHIFT | FN))
+    let usable = next.key is .Some(key) && (!held.is_empty() || is_function_key(key))
+    Slot { hold: hold.mods, next: if usable { next } else { Combo {} }, on_release: p.on_release_for(s) }
+}
+
+/// Strings that can't be read take their default. The repeat timing stays at the system defaults.
 pub fn Bindings.from_prefs(p: prefs.Prefs) -> Bindings {
     let slots: [Slot; 10] = [Slot {}; 10]
     let count = if p.shortcuts.len() < GESTURE_SLOT { p.shortcuts.len() } else { GESTURE_SLOT }
     for i in 0..count {
-        slots[i] = slot_from(p, p.shortcuts[i])
+        slots[i] = slot_from(p, i)
     }
     slots[GESTURE_SLOT] = Slot { on_release: p.on_release_for(p.gesture_shortcut) }
     let c = p.controls
+    let usual = prefs.Controls {}
     Bindings {
         slots,
         count,
-        focus: combo_or_unbound(c.focus_window),
-        previous: combo_or_unbound(c.previous_window),
-        cancel: combo_or_unbound(c.cancel),
-        close: combo_or_unbound(c.close_window),
-        minimize: combo_or_unbound(c.minimize_window),
-        fullscreen: combo_or_unbound(c.fullscreen_window),
-        quit: combo_or_unbound(c.quit_app),
-        hide: combo_or_unbound(c.hide_app),
-        search: combo_or_unbound(c.search),
+        focus: combo_or(c.focus_window, usual.focus_window),
+        previous: combo_or(c.previous_window, usual.previous_window),
+        cancel: combo_or(c.cancel, usual.cancel),
+        close: combo_or(c.close_window, usual.close_window),
+        minimize: combo_or(c.minimize_window, usual.minimize_window),
+        fullscreen: combo_or(c.fullscreen_window, usual.fullscreen_window),
+        quit: combo_or(c.quit_app, usual.quit_app),
+        hide: combo_or(c.hide_app, usual.hide_app),
+        search: combo_or(c.search, usual.search),
         arrows: c.arrow_keys,
         vim: c.vim_keys,
         gesture: p.gesture,
