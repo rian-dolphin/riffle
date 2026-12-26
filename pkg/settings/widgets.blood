@@ -20,8 +20,7 @@ fn flex(mut v: ui.View<Msg>, key: str) {
 
 /// A hairline between the rows of a card.
 fn divider(mut v: ui.View<Msg>, key: str, c: Palette) {
-    let pad = v.style(ui.Style { pad: ui.Insets { left: 12.0, right: 12.0 } })
-    v.row(key, ui.Box { style: pad }) { mut v =>
+    v.row(key, ui.Box { style: v.style(ui.Style { pad: ui.Insets { left: 12.0, right: 12.0 } }) }) { mut v =>
         let line = v.style(ui.Style { bg: .Some(c.line) })
         v.rect("line", ui.Box { style: line, h: .Fixed(1.0) })
     }
@@ -34,14 +33,12 @@ fn card(mut v: ui.View<Msg>, key: str, c: Palette, body: |mut ui.View<Msg>| -> (
 }
 
 fn section_title(mut v: ui.View<Msg>, key: str, title: str, c: Palette) {
-    let pad = v.style(ui.Style { pad: ui.Insets { left: 12.0, top: 6.0 } })
-    v.row(key, ui.Box { style: pad }) { mut v => label(mut v, "t", title, c.text, 13.0, ui.FACE_SEMIBOLD) }
+    v.row(key, ui.Box { style: v.style(ui.Style { pad: ui.Insets { left: 12.0, top: 6.0 } }) }) { mut v => label(mut v, "t", title, c.text, 13.0, ui.FACE_SEMIBOLD) }
 }
 
 /// One line of a card: a title, an optional explanation, and a control at the trailing edge.
 fn form_row(mut v: ui.View<Msg>, key: str, title: str, help: str, c: Palette, control: |mut ui.View<Msg>| -> ()) {
-    let pad = v.style(ui.Style { pad: ui.Insets.xy(12.0, 7.0) })
-    v.row(key, ui.Box { style: pad, align: .Center, gap: 12.0, min_h: 38.0 }) { mut v =>
+    v.row(key, ui.Box { style: v.style(ui.Style { pad: ui.Insets.xy(12.0, 7.0) }), align: .Center, gap: 12.0, min_h: 38.0 }) { mut v =>
         v.col("labels", ui.Box { gap: 3.0 }) { mut v =>
             label(mut v, "title", title, c.text)
             if !help.is_empty() { label(mut v, "help", help, c.muted, 11.0) }
@@ -115,8 +112,7 @@ fn switch_control(mut v: ui.View<Msg>, key: str, title: str, on: bool, c: Palett
         })
         v.button_box("hit", title, .Fill, .Fill, track, toggle)
         v.describe(if on { ui.CHECKED } else { 0 }, "")
-        let pad = v.style(ui.Style { pad: ui.Insets.all(2.0) })
-        v.row("visual", ui.Box { style: pad, h: .Fill }) { mut v =>
+        v.row("visual", ui.Box { style: v.style(ui.Style { pad: ui.Insets.all(2.0) }), h: .Fill }) { mut v =>
             v.decorative()
             if on { flex(mut v, "lead") }
             let knob = v.style(ui.Style { bg: .Some(c.on_accent), corners: .Capsule, shadow_blur: 3.0, shadow_dy: 1.0, shadow_alpha: 0.2 })

@@ -27,7 +27,7 @@ pub struct Popup {
 pub struct Recording {
     pub slot: Slot
     pub at: u64 = 0
-    pub peak: Held = Held {}
+    pub peak: keys.Mods = keys.Mods {}
 }
 
 /// Something the window asks the system to open.
@@ -54,6 +54,8 @@ pub struct State {
     pub config_path: str = ""
     /// Running applications, offered when adding an exception.
     pub running: Vec<model.App> = []
+    /// What the keys type in the current keyboard layout, for the recorder.
+    pub layout: Vec<Typed> = []
 }
 
 @derive(Eq, Show)
@@ -64,8 +66,8 @@ pub enum Msg {
     OpenMenu { kind: MenuKind, anchor: Anchor }
     CloseMenu
     Record { slot: Slot, at: u64 }
-    RecordKey { key: str, held: Held }
-    RecordMods(Held)
+    RecordKey { key: str, held: keys.Mods }
+    RecordMods(keys.Mods)
     StopRecording
     SetKeys { slot: Slot, at: u64, keys: str }
     SelectShortcut(u64)

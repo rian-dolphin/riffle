@@ -1,0 +1,9 @@
+namespace settings
+
+test "the keyboard layout says which keys type the letters" {
+    provide { MacSys } {
+        let layout = keyboard_layout()
+        assert layout.len() > 30
+        assert !key_of_char('a', layout).is_empty() && !key_of_char('`', layout).is_empty()
+    }
+}

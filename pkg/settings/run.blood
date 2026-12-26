@@ -50,18 +50,18 @@ priv fn window_spec(dark: bool) -> ui.app.WindowSpec {
 }
 
 /// The state the window starts with: the file loaded, the appearance read.
-priv fn start(move opts: Options, mut file: ConfigFile, dark: bool) -> State needs { std.sys.Fs } {
-    let s = State { prefs: prefs.Prefs.new(), dark, version: opts.version.clone(), config_path: file.path.clone(), running: opts.running.clone() }
+priv fn start(move options: Options, mut file: ConfigFile, dark: bool, move layout: Vec<Typed>) -> State needs { std.sys.Fs } {
+    let s = State { prefs: prefs.Prefs.new(), dark, layout, version: options.version.clone(), config_path: file.path.clone(), running: options.running.clone() }
     // A missing file must show as such in the About and General pages, not stop the window.
     file.sync(mut s, true)
     s
 }
 
 /// Runs the settings window until it is closed. `0`, or `2` when no window could be opened.
-pub fn run(move opts: Options) -> u8 needs { ui.WindowHost, LookSys, std.sys.Fs, std.sys.Process } {
-    let quit_after = opts.quit_after_ms
-    let file = ConfigFile.at(opts.config_path)
-    let state = start(move opts, mut file, system_is_dark())
+pub fn run(move options: Options) -> u8 needs { ui.WindowHost, MacSys, std.sys.Fs, std.sys.Process } {
+    let quit_after = options.quit_after_ms
+    let file = ConfigFile.at(options.config_path)
+    let state = start(move options, mut file, system_is_dark(), keyboard_layout())
     let runner = ui.app.Runner.open<ui.app.Main, Msg>()
     defer runner.close()
     let opened = false
@@ -80,6 +80,7 @@ pub fn run(move opts: Options) -> u8 needs { ui.WindowHost, LookSys, std.sys.Fs,
                     file.sync(mut s, false)
                 }
                 .Record { slot, at } => {
+                    s.layout = keyboard_layout()
                     file.apply(mut s, .Record { slot, at })
                     cmds.focus(capture_id())
                 }

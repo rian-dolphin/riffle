@@ -51,9 +51,8 @@ priv fn shortcut_tabs(mut v: ui.View<Msg>, s: State, c: Palette) {
         let next = s.prefs.shortcuts[i].next.clone()
         let hold = s.prefs.shortcuts[i].hold.clone()
         let shown: str = if next.is_empty() { "not set" } else {
-            let (h, _) = split_combo(hold)
-            let (m, key) = split_combo(next)
-            pretty(combo(h.union(m), key))
+            let joined: str = "$hold+$next"
+            if hold.is_empty() { pretty(next) } else { pretty(joined) }
         }
         names.push("${i + 1}   $shown")
     }
@@ -184,8 +183,7 @@ priv fn exception_editor(mut v: ui.View<Msg>, s: State, at: u64, c: Palette) {
     setting_row(mut v, s, .ExceptionHide, at, c)
     let hide = s.prefs.exceptions[at].hide
     if hide == .TitleContains || hide == .TitleDoesNotContain {
-        let pad = v.style(ui.Style { pad: ui.Insets { left: 12.0, right: 12.0, bottom: 8.0 } })
-        v.col("titles", ui.Box { style: pad, gap: 6.0 }) { mut v =>
+        v.col("titles", ui.Box { style: v.style(ui.Style { pad: ui.Insets { left: 12.0, right: 12.0, bottom: 8.0 } }), gap: 6.0 }) { mut v =>
             let n = s.prefs.exceptions[at].titles.len()
             for ix in 0..n {
                 let title = s.prefs.exceptions[at].titles[ix].clone()
@@ -210,8 +208,7 @@ priv fn exception_editor(mut v: ui.View<Msg>, s: State, at: u64, c: Palette) {
 }
 
 priv fn exceptions_page(mut v: ui.View<Msg>, s: State, c: Palette) {
-    let pad = v.style(ui.Style { pad: ui.Insets { left: 12.0 } })
-    v.row("head", ui.Box { style: pad, align: .Center, gap: 8.0 }) { mut v =>
+    v.row("head", ui.Box { style: v.style(ui.Style { pad: ui.Insets { left: 12.0 } }), align: .Center, gap: 8.0 }) { mut v =>
         label(mut v, "about", "Apps to hide from the switcher, or to leave the keyboard to.", c.muted, 12.0)
         flex(mut v, "lead")
         push_button(mut v, "restore", "Restore defaults", c, .RestoreExceptions)
@@ -286,8 +283,7 @@ priv fn results_page(mut v: ui.View<Msg>, s: State, c: Palette) {
         if here.is_empty() { continue }
         let key = "$page"
         v.col(key, ui.Box { gap: 8.0 }) { mut v =>
-            let pad = v.style(ui.Style { pad: ui.Insets { left: 12.0 } })
-            v.row("head", ui.Box { style: pad, align: .Center }) { mut v =>
+            v.row("head", ui.Box { style: v.style(ui.Style { pad: ui.Insets { left: 12.0 } }), align: .Center }) { mut v =>
                 let title: str = if page == .Shortcuts && at != GESTURE {
                     "Shortcuts (editing Shortcut ${at + 1})"
                 } else { page_title(page) }

@@ -33,7 +33,7 @@ fn recorder(mut v: ui.View<Msg>, s: State, slot: Slot, at: u64, c: Palette) {
     let keys = string_of(s.prefs, slot, at)
     let recording = s.recording is .Some(r) && r.slot == slot && r.at == at
     let shown: str = if recording {
-        let held: str = if s.recording is .Some(r) { pretty_held(r.peak) } else { "" }
+        let held: str = if s.recording is .Some(r) { pretty_mods(r.peak) } else { "" }
         if held.is_empty() {
             if slot == .Hold { "Press modifiers…" } else { "Type shortcut…" }
         } else { "$held…" }
@@ -70,8 +70,7 @@ fn keys_row(mut v: ui.View<Msg>, s: State, slot: Slot, at: u64, c: Palette, foun
         if same && mine && slot != .Hold { help = clash.message.clone() }
     }
     let key = "$slot"
-    let pad = v.style(ui.Style { pad: ui.Insets.xy(12.0, 7.0) })
-    v.row(key, ui.Box { style: pad, align: .Center, gap: 8.0, min_h: 38.0 }) { mut v =>
+    v.row(key, ui.Box { style: v.style(ui.Style { pad: ui.Insets.xy(12.0, 7.0) }), align: .Center, gap: 8.0, min_h: 38.0 }) { mut v =>
         v.col("labels", ui.Box { gap: 3.0 }) { mut v =>
             label(mut v, "title", slot.title(), c.text)
             if !help.is_empty() { label(mut v, "clash", help, c.warning, 11.0) }
@@ -80,9 +79,16 @@ fn keys_row(mut v: ui.View<Msg>, s: State, slot: Slot, at: u64, c: Palette, foun
     }
 }
 
-priv fn mods_of(m: ui.Mods) -> Held { Held { ctrl: m.ctrl, alt: m.opt, shift: m.shift, cmd: m.cmd } }
+priv fn mods_of(m: ui.Mods) -> keys.Mods {
+    let bits: u8 = 0
+    if m.ctrl { bits |= keys.CTRL }
+    if m.opt { bits |= keys.ALT }
+    if m.shift { bits |= keys.SHIFT }
+    if m.cmd { bits |= keys.CMD }
+    keys.Mods.of(bits)
+}
 
-priv fn key_name(k: ui.KeyIn) -> str {
+priv fn name_of(k: ui.KeyIn, layout: [Typed]) -> str {
     match k {
         .Tab => "tab"
         .Enter => "return"
@@ -99,22 +105,22 @@ priv fn key_name(k: ui.KeyIn) -> str {
         .PageUp => "pageup"
         .PageDown => "pagedown"
         .F { n } => "f$n"
-        .Char { ch } => key_of_char(ch)
+        .Char { ch } => key_of_char(ch, layout)
         _ => ""
     }
 }
 
 /// What an input event means to the recorder that holds keyboard focus.
-pub fn recorder_reply(move e: ui.InputEvent) -> ui.Reply<Msg> {
+pub fn recorder_reply(move e: ui.InputEvent, layout: [Typed]) -> ui.Reply<Msg> {
     let held = mods_of(e.mods)
     match e.kind {
         .Key { key, repeat } => {
             if repeat { return .Take }
-            .Send(.RecordKey { key: key_name(key), held })
+            .Send(.RecordKey { key: name_of(key, layout), held })
         }
         .Text { text } => {
             for ch in text.chars() {
-                return .Send(.RecordKey { key: key_of_char(ch), held })
+                return .Send(.RecordKey { key: key_of_char(ch, layout), held })
             }
             .Take
         }

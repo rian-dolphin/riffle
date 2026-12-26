@@ -1,7 +1,6 @@
 /// Colors matching the system's settings windows, light and dark.
 namespace settings
 
-@derive(Copy)
 pub struct Palette {
     pub window: ui.Color
     pub sidebar: ui.Color

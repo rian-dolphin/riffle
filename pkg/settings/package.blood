@@ -7,10 +7,11 @@ Package {
         Dep { name: "ui.app", source: .Blood, allow_ffi: true },
         Dep { name: "ui.tokens", source: .Blood },
         Dep { name: "model" },
+        Dep { name: "keys" },
         Dep { name: "prefs" }
     ]
     ffi: Ffi {
-        symbols: ["CFStringCreateWithCString", "CFPreferences*", "CFRelease"]
-        macos: Link { frameworks: ["CoreFoundation"] }
+        symbols: ["CFStringCreateWithCString", "CFPreferences*", "CFRelease", "CFDataGetBytePtr", "TIS*", "UCKeyTranslate", "LMGetKbdType"]
+        macos: Link { frameworks: ["CoreFoundation", "Carbon"] }
     }
 }

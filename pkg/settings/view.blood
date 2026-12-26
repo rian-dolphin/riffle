@@ -63,8 +63,7 @@ priv fn content(mut v: ui.View<Msg>, s: State, c: Palette) {
         // A page keyed by name keeps its own scroll position.
         let key: str = if s.search.trim().is_empty() { "${s.page}" } else { "results" }
         v.scroll(key, ui.Box { h: .Fill }) { mut v =>
-            let pad = v.style(ui.Style { pad: ui.Insets { left: 20.0, right: 20.0, top: 16.0, bottom: 24.0 } })
-            v.col("body", ui.Box { style: pad, gap: 10.0 }) { mut v =>
+            v.col("body", ui.Box { style: v.style(ui.Style { pad: ui.Insets { left: 20.0, right: 20.0, top: 16.0, bottom: 24.0 } }), gap: 10.0 }) { mut v =>
                 if !s.notice.is_empty() {
                     let st = v.style(ui.Style { bg: .Some(c.card), border: .Some(c.warning), border_w: 1.0, radius: 8.0, pad: ui.Insets.xy(12.0, 8.0) })
                     v.row("notice", ui.Box { style: st }) { mut v => label(mut v, "text", s.notice, c.warning, 12.0) }
@@ -117,8 +116,7 @@ priv fn popup_menu(mut v: ui.View<Msg>, s: State, p: Popup, c: Palette) {
     let x = std.num.max<f32>(8.0, std.num.min<f32>(p.anchor.x + p.anchor.w - w, vp.w - w - 8.0))
     let below = p.anchor.y + p.anchor.h + 4.0
     let y = if below + h <= vp.h - 8.0 { below } else { std.num.max<f32>(8.0, p.anchor.y - h - 4.0) }
-    let shade = v.style(ui.Style { overlay: true, pad: ui.Insets { left: x, top: y } })
-    v.col("popup", ui.Box { style: shade, h: .Fill }) { mut v =>
+    v.col("popup", ui.Box { style: v.style(ui.Style { overlay: true, pad: ui.Insets { left: x, top: y } }), h: .Fill }) { mut v =>
         v.on_click(.CloseMenu)
         v.key(.Escape, ui.Mods {}, .CloseMenu)
         let panel = v.style(ui.Style {
@@ -170,7 +168,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             content(mut v, s, c)
         }
         v.spacer("capture", .Fixed(1.0), .Fixed(1.0))
-        v.on_input { move e => recorder_reply(move e) }
+        v.on_input { move e => recorder_reply(move e, s.layout) }
         if s.popup is .Some(p) { popup_menu(mut v, s, p, c) }
     }
 }

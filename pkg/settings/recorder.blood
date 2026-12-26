@@ -1,5 +1,5 @@
 /// The shortcut recorder's logic: what a run of key and modifier events records, and which
-/// recorded shortcuts clash. Strings are in the form `prefs` documents (`alt+shift`, `ctrl+tab`).
+/// recorded shortcuts clash. `keys` parses and prints the strings (`alt+shift`, `ctrl+tab`).
 namespace settings
 
 /// The strings a recorder can edit.
@@ -39,90 +39,60 @@ pub fn Slot.title(s: Slot) -> str {
     }
 }
 
-@derive(Copy, Eq, Show)
-pub struct Held {
-    pub ctrl: bool = false
-    pub alt: bool = false
-    pub shift: bool = false
-    pub cmd: bool = false
+/// `m` and then the key named `key` in shortcut-string form. Either may be empty.
+pub fn combo(m: keys.Mods, key: str) -> str {
+    keys.Combo { mods: m, key: keys.key_code(key) }.format()
 }
 
-pub fn Held.none(h: Held) -> bool { !h.ctrl && !h.alt && !h.shift && !h.cmd }
-
-pub fn Held.union(a: Held, b: Held) -> Held {
-    Held { ctrl: a.ctrl || b.ctrl, alt: a.alt || b.alt, shift: a.shift || b.shift, cmd: a.cmd || b.cmd }
-}
-
-/// `h` and then `key` joined with `+`, modifiers in the fixed order. Either may be empty.
-pub fn combo(h: Held, key: str) -> str {
-    let out: str = ""
-    let mods: [(bool, str); 4] = [(h.ctrl, "ctrl"), (h.alt, "alt"), (h.shift, "shift"), (h.cmd, "cmd")]
-    for m in mods {
-        if m.0 {
-            if !out.is_empty() { out.push("+") }
-            out.push(m.1)
-        }
-    }
-    if !key.is_empty() {
-        if !out.is_empty() { out.push("+") }
-        out.push(key)
-    }
-    out
-}
-
-/// A combo string split into its modifiers and its key (empty when it has none). `fn` stays with
-/// the key part, since the window can't observe it.
-pub fn split_combo(s: str) -> (Held, str) {
-    let h = Held {}
-    let key: str = ""
-    for part in s.split("+") {
-        if part == "ctrl" { h.ctrl = true }
-        else if part == "alt" { h.alt = true }
-        else if part == "shift" { h.shift = true }
-        else if part == "cmd" { h.cmd = true }
-        else {
-            if !key.is_empty() { key.push("+") }
-            key.push(part)
-        }
-    }
-    (h, key)
-}
+priv fn parsed(s: str) -> keys.Combo { keys.Combo.parse(s) ?? keys.Combo {} }
 
 @derive(Eq, Show)
 pub enum Recorded {
     /// Keep listening; `0` is the most modifiers held at once so far.
-    Pending(Held)
+    Pending(keys.Mods)
     Commit(str)
     Abort
 }
 
 /// A change of the held modifiers. Releasing them all records them, for the slots that may be
 /// modifiers alone.
-pub fn record_mods(slot: Slot, peak: Held, now: Held) -> Recorded {
-    if now.none() {
-        if peak.none() || slot == .Next { return .Pending(Held {}) }
+pub fn record_mods(slot: Slot, peak: keys.Mods, now: keys.Mods) -> Recorded {
+    if now.is_empty() {
+        if peak.is_empty() || slot == .Next { return .Pending(keys.Mods {}) }
         return .Commit(combo(peak, ""))
     }
-    .Pending(peak.union(now))
+    .Pending(peak.or(now))
 }
 
 /// A key press. Escape alone cancels and Delete alone clears; a hold shortcut ignores keys, and
 /// the next-window key drops the modifiers the hold shortcut already covers.
-pub fn record_key(slot: Slot, peak: Held, key: str, now: Held, hold: str) -> Recorded {
-    if now.none() && key == "escape" { return .Abort }
-    if now.none() && (key == "delete" || key == "forwarddelete") { return .Commit("") }
-    if slot == .Hold || key.is_empty() { return .Pending(peak.union(now)) }
-    let mods = now
-    if slot == .Next {
-        let (h, _) = split_combo(hold)
-        mods = Held { ctrl: now.ctrl && !h.ctrl, alt: now.alt && !h.alt, shift: now.shift && !h.shift, cmd: now.cmd && !h.cmd }
-    }
+pub fn record_key(slot: Slot, peak: keys.Mods, key: str, now: keys.Mods, hold: str) -> Recorded {
+    if now.is_empty() && key == "escape" { return .Abort }
+    if now.is_empty() && (key == "delete" || key == "forwarddelete") { return .Commit("") }
+    if slot == .Hold || keys.key_code(key).is_none() { return .Pending(peak.or(now)) }
+    let mods = if slot == .Next { now.without(parsed(hold).mods) } else { now }
     .Commit(combo(mods, key))
 }
 
-/// The key name for typed text, `""` when it has none. Shifted punctuation maps back to the key
-/// that carries it on a US layout.
-pub fn key_of_char(c: u32) -> str {
+/// The character each physical key types in the current keyboard layout, without modifiers.
+/// Shortcut strings name physical keys by their US position.
+@derive(Copy, Eq, Show)
+pub struct Typed {
+    pub char: u32
+    pub code: u16
+}
+
+/// The key name for typed text, `""` when it has none. `layout` says which key types what; a
+/// character it lacks is read as on a US keyboard, shifted punctuation included.
+pub fn key_of_char(c: u32, layout: [Typed]) -> str {
+    let lower = if c >= 'A' && c <= 'Z' { c - 'A' + 'a' } else { c }
+    for t in layout {
+        if t.char == lower { return keys.key_name(t.code) }
+    }
+    us_key_of_char(c)
+}
+
+priv fn us_key_of_char(c: u32) -> str {
     if c >= 'A' && c <= 'Z' { return one_char((c - 'A').to_u64()) }
     if c >= 'a' && c <= 'z' { return one_char((c - 'a').to_u64()) }
     let shifted = "~!@#$$%^&*()_+{}|:\"<>?"
@@ -143,35 +113,13 @@ priv fn one_char(i: u64) -> str {
     letters[i..i + 1].clone()
 }
 
-priv const KEY_NAMES: str = "tab\t⇥\nescape\t⎋\nreturn\t↩\nspace\tSpace\ndelete\t⌫\nforwarddelete\t⌦\nleft\t←\nright\t→\nup\t↑\ndown\t↓\nhome\t↖\nend\t↘\npageup\t⇞\npagedown\t⇟\nctrl\t⌃\nalt\t⌥\nshift\t⇧\ncmd\t⌘\nfn\tfn"
-
-priv fn symbol(part: str) -> str {
-    for line in KEY_NAMES.lines() {
-        let fields = line.split("\t")
-        if fields.len() == 2 && fields[0] == part { return fields[1].clone() }
-    }
-    let upper: str = ""
-    for c in part.chars() {
-        if c >= 'a' && c <= 'z' { upper.push(upper_char((c - 'a').to_u64())) }
-        else { return part.clone() }
-    }
-    upper
-}
-
-priv fn upper_char(i: u64) -> str {
-    let letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-    letters[i..i + 1].clone()
-}
-
-/// A combo as the Mac writes it: `alt+shift+tab` is `⌥⇧⇥`.
+/// A shortcut string as the Mac writes it: `alt+shift+tab` is `⌥⇧⇥`. Text `keys` can't parse
+/// is shown as it is.
 pub fn pretty(s: str) -> str {
-    let out: str = ""
-    if s.is_empty() { return out }
-    for part in s.split("+") { out.push(symbol(part)) }
-    out
+    if keys.Combo.parse(s) is .Some(c) { c.symbols() } else { s.clone() }
 }
 
-pub fn pretty_held(h: Held) -> str { pretty(combo(h, "")) }
+pub fn pretty_mods(m: keys.Mods) -> str { pretty(combo(m, "")) }
 
 pub fn string_of(p: prefs.Prefs, slot: Slot, shortcut: u64) -> str {
     match slot {
@@ -215,19 +163,24 @@ pub struct Clash {
     pub shortcut: u64 = 0
 }
 
-priv fn trigger_of(s: prefs.Shortcut) -> str {
-    let (h, _) = split_combo(s.hold)
-    let (n, key) = split_combo(s.next)
-    combo(h.union(n), key)
+priv fn trigger_of(s: prefs.Shortcut) -> keys.Combo {
+    let next = parsed(s.next)
+    keys.Combo { mods: parsed(s.hold).mods.or(next.mods), key: next.key }
+}
+
+/// Whether two shortcut strings are the same keys, however they are spelled.
+priv fn same(a: str, b: str) -> bool {
+    keys.Combo.parse(a) is .Some(x) && keys.Combo.parse(b) is .Some(y) && x == y
 }
 
 pub fn clashes(p: prefs.Prefs) -> Vec<Clash> {
     let out: Vec<Clash> = []
     for i in 0..p.shortcuts.len() {
         if p.shortcuts[i].next.is_empty() { continue }
+        let mine = trigger_of(p.shortcuts[i])
         for j in 0..i {
-            if !p.shortcuts[j].next.is_empty() && trigger_of(p.shortcuts[i]) == trigger_of(p.shortcuts[j]) {
-                let what = pretty(trigger_of(p.shortcuts[i]))
+            if !p.shortcuts[j].next.is_empty() && trigger_of(p.shortcuts[j]) == mine {
+                let what = mine.symbols()
                 out.push(Clash { message: "$what opens both Shortcut ${j + 1} and Shortcut ${i + 1}.", slot: .Next, shortcut: i })
             }
         }
@@ -240,23 +193,23 @@ pub fn clashes(p: prefs.Prefs) -> Vec<Clash> {
         if key.is_empty() { continue }
         let shown = pretty(key)
         for b in 0..a {
-            if string_of(p, slots[b], 0) == key {
+            if same(string_of(p, slots[b], 0), key) {
                 out.push(Clash { message: "$shown is used by both “${slots[b].title()}” and “${slots[a].title()}”.", slot: slots[a] })
             }
         }
         for i in 0..p.shortcuts.len() {
-            if p.shortcuts[i].next == key {
+            if same(p.shortcuts[i].next, key) {
                 out.push(Clash { message: "$shown is used by both Shortcut ${i + 1} and “${slots[a].title()}”.", slot: slots[a] })
             }
         }
         if p.controls.arrow_keys {
             for k in arrows {
-                if key == k { out.push(Clash { message: "$shown for “${slots[a].title()}” is already an arrow key.", slot: slots[a] }) }
+                if same(key, k) { out.push(Clash { message: "$shown for “${slots[a].title()}” is already an arrow key.", slot: slots[a] }) }
             }
         }
         if p.controls.vim_keys {
             for k in vim {
-                if key == k { out.push(Clash { message: "$shown for “${slots[a].title()}” is already a vim key.", slot: slots[a] }) }
+                if same(key, k) { out.push(Clash { message: "$shown for “${slots[a].title()}” is already a vim key.", slot: slots[a] }) }
             }
         }
     }

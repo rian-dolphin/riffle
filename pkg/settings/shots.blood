@@ -1,5 +1,6 @@
-/// A development tool: draws every page, light and dark, into PNGs without opening a window.
-/// `blood build settings.shots.main -o shots && ./shots OUT_DIR [CONFIG]`
+/// A development tool. It draws every page, light and dark, into PNGs without opening a window:
+/// `blood build settings.shots.main -o shots && ./shots OUT_DIR [CONFIG]`.
+/// `./shots --window CONFIG` opens the real window, which closes itself after three seconds.
 namespace settings.shots
 
 priv fn shoot(mut s: settings.State, path: str, h: f32 = settings.WINDOW_H) -> bool needs { ui.WindowHost } {
@@ -9,7 +10,6 @@ priv fn shoot(mut s: settings.State, path: str, h: f32 = settings.WINDOW_H) -> b
     defer sh.close()
     let w = ui.Scene.open<settings.Msg>(4096, settings.WINDOW_W, h)
     w.prefer(.Instant)
-    let text = sh.host_text()
     // A second frame settles anything sized from measured text.
     for _ in 0..3u64 {
         let kind = w.step_host_with(s, mut sh, settings.draw)
@@ -20,9 +20,13 @@ priv fn shoot(mut s: settings.State, path: str, h: f32 = settings.WINDOW_H) -> b
 }
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, std.sys.Host } {
+    provide { ui.WindowHost, settings.MacSys, std.sys.Host } {
         let args = std.os.args()
         if args.is_empty() { return 2 }
+        if args[0] == "--window" {
+            if args.len() < 2 { return 2 }
+            return settings.run(settings.Options { config_path: args[1].clone(), version: "dev", quit_after_ms: 3000 })
+        }
         let dir = args[0].clone()
         let p = if args.len() > 1 {
             let (loaded, _) = prefs.parse(std.sys.Fs.read_text(args[1]) ?? "")

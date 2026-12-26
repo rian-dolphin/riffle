@@ -1,27 +1,62 @@
-/// Whether the system is in dark mode. `ui` doesn't report it, so ask CoreFoundation:
-/// `AppleInterfaceStyle` is set (to "Dark") in the global domain only in dark mode, and every
-/// application's preference search list includes that domain.
+/// What `ui` doesn't report and the window needs from the system: dark mode, and the keyboard
+/// layout. `AppleInterfaceStyle` is set (to "Dark") in the global domain only in dark mode, and
+/// every application's preference search list includes that domain.
 namespace settings
 
-pub extern service LookSys {
+pub extern service MacSys {
     fn cf_string(alloc: u64, text: std.ffi.CStr, encoding: u32) -> u64 = "CFStringCreateWithCString";
     fn copy_preference(key: u64, app: u64) -> u64 = "CFPreferencesCopyAppValue";
     fn synchronize(app: u64) -> u8 = "CFPreferencesAppSynchronize";
     fn release(value: u64) = "CFRelease";
+    /// The layout that types ASCII, so an input method doesn't hide the letters.
+    fn copy_layout_source() -> u64 = "TISCopyCurrentASCIICapableKeyboardLayoutInputSource";
+    fn source_property(source: u64, key: u64) -> u64 = "TISGetInputSourceProperty";
+    fn data_bytes(data: u64) -> u64 = "CFDataGetBytePtr";
+    fn keyboard_type() -> u8 = "LMGetKbdType";
+    fn translate(layout: u64, code: u16, action: u16, mods: u32, kind: u32, options: u32,
+        @ptr mut dead: [u32], max: u64, @ptr mut len: [u64], @ptr mut out: [u16]) -> i32 = "UCKeyTranslate";
 }
 
-const UTF8: u32 = 0x08000100
+priv const UTF8: u32 = 0x08000100
+priv const ACTION_DISPLAY: u16 = 3
+priv const NO_DEAD_KEYS: u32 = 1
+/// Virtual key codes of the typing area; the keypad's digits sit above and must not win.
+priv const TYPING_CODES: u16 = 0x33
 
-pub fn system_is_dark() -> bool needs { LookSys } {
-    provide { std.mem.Arena } {
-        let app = LookSys.cf_string(0, c"com.alttab-blood.settings", UTF8)
-        let key = LookSys.cf_string(0, c"AppleInterfaceStyle", UTF8)
-        // Without this, a long-running process keeps the value it first read.
-        let _ = LookSys.synchronize(app)
-        let value = LookSys.copy_preference(key, app)
-        if value != 0 { LookSys.release(value) }
-        LookSys.release(key)
-        LookSys.release(app)
-        value != 0
+pub fn system_is_dark() -> bool needs { MacSys } {
+    let app = MacSys.cf_string(0, c"com.alttab-blood.settings", UTF8)
+    let key = MacSys.cf_string(0, c"AppleInterfaceStyle", UTF8)
+    // Without this, a long-running process keeps the value it first read.
+    let _ = MacSys.synchronize(app)
+    let value = MacSys.copy_preference(key, app)
+    if value != 0 { MacSys.release(value) }
+    MacSys.release(key)
+    MacSys.release(app)
+    value != 0
+}
+
+pub fn keyboard_layout() -> Vec<Typed> needs { MacSys } {
+    let out: Vec<Typed> = []
+    let source = MacSys.copy_layout_source()
+    if source == 0 { return out }
+    // The value of `kTISPropertyUnicodeKeyLayoutData`.
+    let property = MacSys.cf_string(0, c"TISPropertyUnicodeKeyLayoutData", UTF8)
+    let data = MacSys.source_property(source, property)
+    if data != 0 {
+        let layout = MacSys.data_bytes(data)
+        let kind = MacSys.keyboard_type().to_u32()
+        for code in 0..TYPING_CODES {
+            let dead: [u32; 1] = [0]
+            let len: [u64; 1] = [0]
+            let chars: [u16; 4] = [0, 0, 0, 0]
+            let status = MacSys.translate(layout, code, ACTION_DISPLAY, 0, kind, NO_DEAD_KEYS,
+                mut dead, 4, mut len, mut chars)
+            if status == 0 && len[0] == 1 && chars[0] > 32 && chars[0] != 127 {
+                out.push(Typed { char: chars[0].to_u32(), code })
+            }
+        }
     }
+    MacSys.release(property)
+    MacSys.release(source)
+    out
 }

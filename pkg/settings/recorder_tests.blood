@@ -1,39 +1,41 @@
 namespace settings
 
 test "releasing modifiers records them in the fixed order" {
-    let held = record_mods(.Hold, Held {}, Held { cmd: true })
-    assert held == .Pending(Held { cmd: true })
-    let both = record_mods(.Hold, Held { cmd: true }, Held { cmd: true, alt: true })
-    assert both == .Pending(Held { cmd: true, alt: true })
-    assert record_mods(.Hold, Held { cmd: true, alt: true }, Held {}) == .Commit("alt+cmd")
+    let held = record_mods(.Hold, keys.Mods.of(0), keys.Mods.of(keys.CMD))
+    assert held == .Pending(keys.Mods.of(keys.CMD))
+    let both = record_mods(.Hold, keys.Mods.of(keys.CMD), keys.Mods.of(keys.CMD | keys.ALT))
+    assert both == .Pending(keys.Mods.of(keys.CMD | keys.ALT))
+    assert record_mods(.Hold, keys.Mods.of(keys.CMD | keys.ALT), keys.Mods.of(0)) == .Commit("alt+cmd")
 }
 
 test "the next-window key can't be modifiers alone, and drops the held ones" {
-    assert record_mods(.Next, Held { shift: true }, Held {}) == .Pending(Held {})
-    assert record_key(.Next, Held {}, "tab", Held { alt: true }, "alt") == .Commit("tab")
-    assert record_key(.Next, Held {}, "tab", Held { alt: true, shift: true }, "alt") == .Commit("shift+tab")
+    assert record_mods(.Next, keys.Mods.of(keys.SHIFT), keys.Mods.of(0)) == .Pending(keys.Mods.of(0))
+    assert record_key(.Next, keys.Mods.of(0), "tab", keys.Mods.of(keys.ALT), "alt") == .Commit("tab")
+    assert record_key(.Next, keys.Mods.of(0), "tab", keys.Mods.of(keys.ALT | keys.SHIFT), "alt") == .Commit("shift+tab")
 }
 
 test "escape cancels, delete clears, and a hold ignores keys" {
-    assert record_key(.Search, Held {}, "escape", Held {}, "") == .Abort
-    assert record_key(.Search, Held {}, "delete", Held {}, "") == .Commit("")
-    assert record_key(.Cancel, Held {}, "escape", Held { cmd: true }, "") == .Commit("cmd+escape")
-    assert record_key(.Hold, Held {}, "a", Held { alt: true }, "") == .Pending(Held { alt: true })
+    assert record_key(.Search, keys.Mods.of(0), "escape", keys.Mods.of(0), "") == .Abort
+    assert record_key(.Search, keys.Mods.of(0), "delete", keys.Mods.of(0), "") == .Commit("")
+    assert record_key(.Cancel, keys.Mods.of(0), "escape", keys.Mods.of(keys.CMD), "") == .Commit("cmd+escape")
+    assert record_key(.Hold, keys.Mods.of(0), "a", keys.Mods.of(keys.ALT), "") == .Pending(keys.Mods.of(keys.ALT))
 }
 
-test "combos split and print" {
-    let (h, key) = split_combo("ctrl+shift+fn+a")
-    assert h == Held { ctrl: true, shift: true } && key == "fn+a"
+test "combos format and print" {
+    assert combo(keys.Mods.of(keys.CTRL | keys.SHIFT), "a") == "ctrl+shift+a"
     assert pretty("alt+shift+tab") == "⌥⇧⇥"
     assert pretty("cmd+w") == "⌘W"
     assert pretty("`") == "`"
-    assert pretty("") == ""
+    assert pretty("") == "" && pretty("what+ever") == "what+ever"
 }
 
-test "typed characters name their key" {
-    assert key_of_char('W') == "w" && key_of_char('w') == "w"
-    assert key_of_char('~') == "`" && key_of_char('?') == "/" && key_of_char('1') == "1"
-    assert key_of_char(233) == ""
+test "typed characters name the key that types them" {
+    assert key_of_char('W', []) == "w" && key_of_char('w', []) == "w"
+    assert key_of_char('~', []) == "`" && key_of_char('?', []) == "/" && key_of_char('1', []) == "1"
+    assert key_of_char(233, []) == ""
+    // AZERTY: the key at the US `q` position types `a`.
+    let azerty = [Typed { char: 'a', code: 0x0C }]
+    assert key_of_char('A', azerty) == "q"
 }
 
 test "the defaults don't clash" {

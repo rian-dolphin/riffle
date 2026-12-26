@@ -21,16 +21,16 @@ test "shortcuts can be added up to nine and removed down to one" {
 test "recording writes the combo to the recorded slot" {
     let s = fresh()
     update(mut s, .Record { slot: .Hold, at: 1 })
-    update(mut s, .RecordMods(Held { cmd: true }))
+    update(mut s, .RecordMods(keys.Mods.of(keys.CMD)))
     assert s.recording.is_some()
-    update(mut s, .RecordMods(Held {}))
+    update(mut s, .RecordMods(keys.Mods.of(0)))
     assert s.recording.is_none() && s.prefs.shortcuts[1].hold == "cmd" && s.dirty
 }
 
 test "escape leaves the old keys" {
     let s = fresh()
     update(mut s, .Record { slot: .Search, at: 0 })
-    update(mut s, .RecordKey { key: "escape", held: Held {} })
+    update(mut s, .RecordKey { key: "escape", held: keys.Mods.of(0) })
     assert s.recording.is_none() && s.prefs.controls.search == "s" && !s.dirty
 }
 

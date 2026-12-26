@@ -1,0 +1,124 @@
+/// The window driven headlessly: real `draw`, real input routing, the pure `update`.
+namespace settings
+
+priv fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    let record = msg is .Record { .. }
+    update(mut s, msg)
+    if record { cmds.focus(capture_id()) }
+    cmds
+}
+
+priv struct Harness { w: ui.Scene<Msg>, sh: ui.FakeShell }
+
+priv fn harness(s: State) -> Harness {
+    let h = Harness { w: ui.Scene.open<Msg>(4096, WINDOW_W, WINDOW_H), sh: ui.FakeShell {} }
+    frame(mut h, s)
+    h
+}
+
+priv fn frame(mut h: Harness, s: State) {
+    let _ = h.w.step_with(s, mut h.sh, ui.OutlineText {}, draw)
+}
+
+priv fn send(mut h: Harness, mut s: State, move input: ui.Input) {
+    h.w.input_with(mut s, input, draw, on)
+    frame(mut h, s)
+}
+
+priv fn click(mut h: Harness, mut s: State, x: f32, y: f32) {
+    send(mut h, mut s, .Down { x, y })
+    send(mut h, mut s, .Up { x, y })
+}
+
+priv fn press(mut h: Harness, mut s: State, key: ui.KeyIn, mods: ui.Mods = ui.Mods {}) {
+    send(mut h, mut s, .Key { key, mods })
+}
+
+// The first switch on the General page, and the menu bar icon pop-up below it.
+priv const SWITCH_X: f32 = 808.0
+priv const SWITCH_Y: f32 = 89.0
+priv const POPUP_X: f32 = 800.0
+priv const POPUP_Y: f32 = 255.0
+
+test "clicking a switch changes its setting" {
+    let s = State.new(prefs.Prefs.new())
+    let h = harness(s)
+    assert s.prefs.general.start_at_login
+    click(mut h, mut s, SWITCH_X, SWITCH_Y)
+    assert !s.prefs.general.start_at_login && s.dirty
+}
+
+test "the sidebar switches pages" {
+    let s = State.new(prefs.Prefs.new())
+    let h = harness(s)
+    click(mut h, mut s, 80.0, 178.0)
+    assert s.page == .Appearance
+}
+
+test "a pop-up opens under its control, and picking an entry closes it" {
+    let s = State.new(prefs.Prefs.new())
+    let h = harness(s)
+    click(mut h, mut s, POPUP_X, POPUP_Y)
+    let .Some(p) = s.popup else {
+        assert false
+        return
+    }
+    assert p.kind == .Choice { field: .MenubarIcon, at: 0 }
+    assert p.anchor.y < POPUP_Y && p.anchor.y + p.anchor.h > POPUP_Y && p.anchor.w > 0.0
+    // The first entry of a menu below the control.
+    click(mut h, mut s, p.anchor.x + 10.0, p.anchor.y + p.anchor.h + 22.0)
+    assert s.popup.is_none() && s.prefs.general.menubar_icon == .Outlined
+}
+
+test "escape closes a pop-up" {
+    let s = State.new(prefs.Prefs.new())
+    let h = harness(s)
+    click(mut h, mut s, POPUP_X, POPUP_Y)
+    assert s.popup.is_some()
+    press(mut h, mut s, .Escape)
+    assert s.popup.is_none() && !s.dirty
+}
+
+priv fn recording(slot: Slot) -> (State, Harness) {
+    let s = State.new(prefs.Prefs.new())
+    s.page = .Shortcuts
+    let h = harness(s)
+    h.w.input_with(mut s, .Tick { now_ns: 1 }, draw, on)
+    update(mut s, .Record { slot, at: 0 })
+    frame(mut h, s)
+    send(mut h, mut s, .Focus { id: capture_id() })
+    (s, h)
+}
+
+test "a key pressed while recording becomes the shortcut" {
+    let (s, h) = recording(.Next)
+    press(mut h, mut s, .Char { ch: 'j' }, ui.Mods { opt: true })
+    assert s.recording.is_none() && s.prefs.shortcuts[0].next == "j" && s.dirty
+}
+
+test "tab records instead of moving focus, and delete clears" {
+    let (s, h) = recording(.Search)
+    press(mut h, mut s, .Tab)
+    assert s.prefs.controls.search == "tab"
+    let (t, g) = recording(.Search)
+    press(mut g, mut t, .Backspace)
+    assert t.recording.is_none() && t.prefs.controls.search == ""
+}
+
+priv fn modifiers(mut h: Harness, mut s: State, bits: u32) {
+    let ev = ui.engine.HostEvent { kind: ui.engine.EV_MODS, mods: bits, a: 0, b: 0, t_ns: 1 }
+    let _ = ui.engine.dispatch_host_event_with(ev, mut h.w, mut s, draw, on)
+    frame(mut h, s)
+}
+
+test "clicking a recorder focuses it, and held modifiers are recorded on release" {
+    let s = State.new(prefs.Prefs.new())
+    s.page = .Shortcuts
+    let h = harness(s)
+    click(mut h, mut s, 732.0, 158.0)
+    assert s.recording is .Some(r) && r.slot == .Hold
+    modifiers(mut h, mut s, ui.engine.mac_mod_bits(ui.Mods { cmd: true, opt: true }))
+    assert s.recording.is_some()
+    modifiers(mut h, mut s, 0)
+    assert s.recording.is_none() && s.prefs.shortcuts[0].hold == "alt+cmd"
+}
