@@ -67,3 +67,15 @@ test "clicks right after the switch are the app's, though the panel is still up"
     let _ = on_input(mut b, .Flags { code: 58, flags: 0, at: 6 * MS })
     assert on_input(mut b, .Button { down: true, x: 5.0, y: 5.0, at: 7 * MS }) is .Pass
 }
+
+test "new settings drop an opening the main thread hasn't seen, whose shortcut may be gone" {
+    let b = new_board()
+    let _ = on_input(mut b, key(50, true, ALT_FLAG, '`'))
+    assert b.orders[0].what == .Key(.Open { shortcut: 1, search: false, reverse: false })
+    let p = prefs.Prefs.new()
+    let _ = p.shortcuts.pop() ?? prefs.Shortcut {}
+    rebind(mut b, keys.Bindings.from_prefs(p))
+    assert b.orders.is_empty() && b.machine.session() is .None
+    // The key is still down, and its release still ours.
+    assert on_input(mut b, key(50, false, ALT_FLAG, '`')) is .Swallow
+}

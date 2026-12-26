@@ -236,7 +236,7 @@ priv fn Daemon.apply_prefs(mut d: Daemon) needs { World, std.sys.Stdio, std.sys.
     d.end_session()
     d.bindings = bindings_of(d.prefs)
     let b = d.bindings
-    Shared.with_mutex(d.board) { mut x => x.bindings = b }
+    Shared.with_mutex(d.board) { mut x => rebind(mut x, b) }
     d.lang = l10n.choose(d.prefs.general.language, mac.languages())
     d.app.set_language(d.lang)
     d.app.set_menu_icon(if d.prefs.general.menubar_icon_shown { .Some(d.prefs.general.menubar_icon) } else { .None })

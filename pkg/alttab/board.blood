@@ -125,6 +125,14 @@ priv fn swallowed_keys(b: Board) -> Vec<u16> {
     out
 }
 
+/// New settings. Whatever the tap decided by the old ones is dropped: an opening may name a shortcut that is
+/// gone.
+priv fn rebind(mut b: Board, to: keys.Bindings) {
+    b.bindings = to
+    b.orders = []
+    close_session(mut b, b.serial)
+}
+
 /// The main thread closed session `serial` for its own reasons.
 priv fn close_session(mut b: Board, serial: u64) {
     if b.serial != serial { return }
