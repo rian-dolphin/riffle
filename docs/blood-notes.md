@@ -41,3 +41,7 @@ loop {
 ```
 
 `panel` should therefore call `finishLaunching`, never `[NSApp run]`. Mouse and key events for our windows come back from `panel.pump()` as values.
+
+## A `for` binder of a `std.Copy` type parameter isn't copied
+
+In `fn pick<T: std.Copy>(all: Vec<T>, mut out: T)`, `for c in all { out = c }` is refused with `unsupported ownership: a value that is kept ... must be owned`. Write `out = c.clone()` (seen in 0.0.23).
