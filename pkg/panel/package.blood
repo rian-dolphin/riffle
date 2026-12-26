@@ -10,7 +10,7 @@ Package {
         Dep { name: "model" }
         Dep { name: "prefs" }
         Dep { name: "layout" }
-        Dep { name: "objc", source: .Blood, allow_ffi: true }
+        Dep { name: "l10n" }
     ]
     ffi: Ffi {
         // Some two hundred AppKit selectors, all declared in `appkit.blood` (the demo's in `demo.blood`).

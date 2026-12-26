@@ -18,9 +18,9 @@ priv extern service Draw {
     fn shoot(move r: Box4, ids: Obj, options: u32) -> Option<Obj> = "CGWindowListCreateImageFromArray"
     @objc("keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:")
     fn key(c: Obj, kind: u64, move at: Point, flags: u64, time: f64, window: i64, context: Option<Obj>, text: Obj, plain: Obj, again: bool, code: u16) -> Obj
-    @c_symbol("panel_demo_location") fn location_imp() -> std.ffi.CFn<fn(Obj, objc.ObjcSel) -> Point>
-    @c_symbol("panel_demo_pasteboard") fn pasteboard_imp() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Option<Obj>) -> i64>
-    fn add_point_method(c: Obj, sel: objc.ObjcSel, imp: std.ffi.CFn<fn(Obj, objc.ObjcSel) -> Point>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    @c_symbol("panel_demo_location") fn location_imp() -> std.ffi.CFn<fn(Obj, Sel) -> Point>
+    @c_symbol("panel_demo_pasteboard") fn pasteboard_imp() -> std.ffi.CFn<fn(Obj, Sel, Option<Obj>) -> i64>
+    fn add_point_method(c: Obj, sel: Sel, imp: std.ffi.CFn<fn(Obj, Sel) -> Point>, types: std.ffi.CStr) -> bool = "class_addMethod"
     @objc("pasteboardWithUniqueName") fn new_pasteboard(c: Obj) -> Obj
     @objc("fileURLWithPath:") fn file_url(c: Obj, path: Obj) -> Obj
     @objc("writeObjects:") fn write_objects(p: Obj, all: Obj) -> bool
@@ -181,10 +181,10 @@ priv fn drag_class() -> Obj needs { Kit, Draw } {
 }
 
 @c_fn("panel_demo_location")
-priv fn demo_location(this: Obj, cmd: objc.ObjcSel) -> Point { Point { x: 60.0, y: 100.0 } }
+priv fn demo_location(this: Obj, cmd: Sel) -> Point { Point { x: 60.0, y: 100.0 } }
 
 @c_fn("panel_demo_pasteboard")
-priv fn demo_pasteboard(this: Obj, cmd: objc.ObjcSel, arg: Option<Obj>) -> i64 {
+priv fn demo_pasteboard(this: Obj, cmd: Sel, arg: Option<Obj>) -> i64 {
     provide { Kit, Draw } {
         let p = Draw.new_pasteboard(class(c"NSPasteboard"))
         let urls = Kit.new_array(class(c"NSMutableArray"))

@@ -82,7 +82,7 @@ pub struct Scene {
     /// Pixels per point of the screen the panel is on.
     pub scale: f64 = 2.0
     /// Shown in place of the grid when there are no tiles.
-    pub empty: str = "No Window"
+    pub empty: str = ""
 }
 
 priv const SEARCH_W: f64 = 320.0
@@ -210,19 +210,19 @@ priv fn scroll_bar(s: Scene, scroll: f64) -> Option<model.Rect> {
 }
 
 /// What VoiceOver says for a tile: title, app, state.
-priv fn spoken(t: Tile) -> str {
+priv fn spoken(t: Tile, lang: l10n.Lang) -> str {
     let out = t.title.clone()
     if t.app != "" && t.app != t.title { out.push(if out == "" { t.app } else { ", ${t.app}" }) }
-    if t.windowless { out.push(", no open window") }
-    if t.minimized { out.push(", minimized") }
-    if t.hidden { out.push(", hidden") }
-    if t.fullscreen { out.push(", fullscreen") }
+    let states: [(bool, l10n.Key); 4] = [
+        (t.windowless, .AppHasNoWindow), (t.minimized, .WindowIsMinimized), (t.hidden, .AppIsHidden), (t.fullscreen, .WindowIsFullscreen),
+    ]
+    for (on, key) in states { if on { out.push(", ${l10n.text(lang, key)}") } }
     match t.space {
-        .Number(n) => out.push(", Space $n")
-        .All => out.push(", on every Space")
+        .Number(n) => out.push(", ${l10n.fill(lang, .WindowOnSpace, [("number", "$n")])}")
+        .All => out.push(", ${l10n.text(lang, .WindowOnEverySpace)}")
         .None => {}
     }
-    if t.badge != "" { out.push(", badge ${t.badge}") }
+    if t.badge != "" { out.push(", ${l10n.fill(lang, .RedBadgeNumber, [("number", t.badge.clone())])}") }
     out
 }
 

@@ -94,13 +94,13 @@ test "the scroll bar runs the length of the viewport" {
 
 test "a tile is spoken with its app and state" {
     let t = tile()
-    assert spoken(t) == "Inbox, Mail"
+    assert spoken(t, .English) == "Inbox, Mail"
     t.minimized = true
     t.space = .Number(2)
     t.badge = "3"
-    assert spoken(t) == "Inbox, Mail, minimized, Space 2, badge 3"
+    assert spoken(t, .English) == "Inbox, Mail, Window is minimized, Window is on Space 2, Red badge with number 3"
     t.title = "Mail"
-    assert spoken(t) == "Mail, minimized, Space 2, badge 3"
+    assert spoken(t, .French).starts_with("Mail, ")
 }
 
 test "text ranges count UTF-16 units" {

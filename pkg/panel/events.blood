@@ -1,8 +1,8 @@
 /// Everything that comes back to the caller, and how it gets here.
 ///
 /// The loop pulls: `App.next` takes one `NSEvent` off the queue and answers at most one `Event`. AppKit
-/// callbacks can't reach Blood state, so the few there are (menu and button actions, drags, clicks in
-/// other apps) each post an application-defined `NSEvent` to that same queue and return.
+/// callbacks can't reach Blood state, so the few there are (menu and button actions, drags, reopening the
+/// app) each post an application-defined `NSEvent` to that same queue and return.
 namespace panel
 
 /// Tile numbers index the `tiles` of the scene on screen.
@@ -14,8 +14,6 @@ pub enum Event {
     MiddleClick(u64)
     /// One of the buttons over the hovered thumbnail.
     Action { tile: u64, action: model.WindowAction }
-    /// A click on another app's window. That app gets the click too.
-    ClickOutside
     /// A file is being dragged over this tile. Not repeated while it stays there.
     DragOver(u64)
     Drop { tile: u64, urls: Vec<str> }
@@ -40,7 +38,6 @@ pub enum Permission { Accessibility, ScreenRecording }
 // `NSEvent.subtype` of the events we post.
 priv const WAKE: i16 = 0x4154
 priv const PICK: i16 = 0x4155
-priv const OUTSIDE: i16 = 0x4156
 priv const DRAG: i16 = 0x4157
 priv const DRAG_EXIT: i16 = 0x4158
 priv const DROP: i16 = 0x4159
@@ -75,8 +72,8 @@ priv fn post(sub: i16, at: Point, data: i64) needs { Kit } {
 
 /// Makes `App.next` return `.Woken(code)`. Safe from any thread: `postEvent:atStart:` is one of the few
 /// AppKit calls that are.
-pub fn wake(code: i64) needs { Kit, objc.AutoreleasePool } {
-    objc.with_autorelease_pool() { post(WAKE, Point { x: 0.0, y: 0.0 }, code) }
+pub fn wake(code: i64) needs { Kit } {
+    pooled() { post(WAKE, Point { x: 0.0, y: 0.0 }, code) }
 }
 
 priv fn picked(tag: i64) -> Option<Event> {
@@ -96,20 +93,28 @@ priv fn picked(tag: i64) -> Option<Event> {
 
 /// `isFlipped`, and `canBecomeKeyWindow`: a borderless window can't be, and then the search field gets no keys.
 @c_fn("panel_yes")
-priv fn yes(this: Obj, cmd: objc.ObjcSel, arg: Option<Obj>) -> i64 { 1 }
+priv fn yes(this: Obj, cmd: Sel, arg: Option<Obj>) -> i64 { 1 }
 
 /// `pick:`, the action of every menu item and button.
 @c_fn("panel_pick")
-priv fn pick(this: Obj, cmd: objc.ObjcSel, sender: Option<Obj>) -> i64 {
+priv fn pick(this: Obj, cmd: Sel, sender: Option<Obj>) -> i64 {
     provide { Kit } {
         if sender is .Some(s) { post(PICK, Point { x: 0.0, y: 0.0 }, Kit.tag(s)) }
     }
     0
 }
 
+/// `applicationShouldHandleReopen:hasVisibleWindows:`: the app was opened again while running. With the
+/// menu-bar item hidden this is the only way to the settings.
+@c_fn("panel_reopen")
+priv fn reopened(this: Obj, cmd: Sel, app: Option<Obj>) -> i64 {
+    provide { Kit } { post(PICK, Point { x: 0.0, y: 0.0 }, TAG_SETTINGS) }
+    0
+}
+
 /// `draggingEntered:` and `draggingUpdated:`. Answers `NSDragOperationLink`.
 @c_fn("panel_drag_over")
-priv fn drag_over(this: Obj, cmd: objc.ObjcSel, info: Option<Obj>) -> i64 {
+priv fn drag_over(this: Obj, cmd: Sel, info: Option<Obj>) -> i64 {
     provide { Kit } {
         if info is .Some(d) { post(DRAG, Kit.drag_location(d), 0) }
     }
@@ -117,14 +122,14 @@ priv fn drag_over(this: Obj, cmd: objc.ObjcSel, info: Option<Obj>) -> i64 {
 }
 
 @c_fn("panel_drag_exit")
-priv fn drag_exit(this: Obj, cmd: objc.ObjcSel, info: Option<Obj>) -> i64 {
+priv fn drag_exit(this: Obj, cmd: Sel, info: Option<Obj>) -> i64 {
     provide { Kit } { post(DRAG_EXIT, Point { x: 0.0, y: 0.0 }, 0) }
     0
 }
 
 /// `performDragOperation:`. Hands over the URLs as one retained string, a line each.
 @c_fn("panel_drop")
-priv fn drop(this: Obj, cmd: objc.ObjcSel, info: Option<Obj>) -> i64 {
+priv fn drop(this: Obj, cmd: Sel, info: Option<Obj>) -> i64 {
     provide { Kit } {
         let .Some(d) = info else { return 0 }
         let kinds = Kit.array_of(class(c"NSArray"), class(c"NSURL"))
@@ -143,6 +148,7 @@ priv fn register_classes() needs { Kit } {
     Kit.register_class(window)
     let target = Kit.allocate_class(class(c"NSObject"), c"AltTabTarget", 0)
     let _ = Kit.add_method(target, Kit.selector(c"pick:"), Kit.pick_imp(), c"v@:@")
+    let _ = Kit.add_method(target, Kit.selector(c"applicationShouldHandleReopen:hasVisibleWindows:"), Kit.reopen_imp(), c"B@:@B")
     Kit.register_class(target)
     let view = Kit.allocate_class(class(c"NSView"), c"AltTabView", 0)
     // Top-left origin, for the view and the layers in it.

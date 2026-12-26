@@ -321,7 +321,7 @@ pub fn measure(style: prefs.Style, sizes: layout.Sizes, searching: bool) -> layo
 
 /// How wide `title` is when nothing cuts it.
 pub fn title_width(title: str, style: prefs.Style, sizes: layout.Sizes) -> f64 needs { Native } {
-    objc.with_autorelease_pool() {
+    pooled() {
         // CATextLayer cuts text that fits exactly, hence the slack.
         Kit.text_size(ns(title), text_attributes(title_font(style, sizes.font), Kit.label_color(class(c"NSColor")))).w.ceil() + 4.0
     }

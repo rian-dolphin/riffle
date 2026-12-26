@@ -10,7 +10,7 @@ priv fn symbol_image(name: str, size: f64, weight: f64) -> Option<Obj> needs { K
 
 /// Shows the menu-bar item, changes its icon, or removes it with `None`.
 pub fn App.set_menu_icon(mut a: App, icon: Option<prefs.MenubarIcon>) needs { Native } {
-    objc.with_autorelease_pool() {
+    pooled() {
         let bar = Kit.status_bar(class(c"NSStatusBar"))
         match icon {
             .None => {
@@ -24,7 +24,7 @@ pub fn App.set_menu_icon(mut a: App, icon: Option<prefs.MenubarIcon>) needs { Na
                 if a.status_item.is_none() {
                     // Square.
                     let item = Kit.retain(Kit.status_item(bar, -2.0))
-                    Kit.set_menu(item, make_menu(a.target))
+                    Kit.set_menu(item, make_menu(a.target, a.lang))
                     a.status_item = .Some(item)
                 }
                 let filled = match kind {
@@ -46,13 +46,13 @@ pub fn App.set_menu_icon(mut a: App, icon: Option<prefs.MenubarIcon>) needs { Na
     }
 }
 
-priv fn make_menu(target: Obj) -> Obj needs { Kit } {
+priv fn make_menu(target: Obj, lang: l10n.Lang) -> Obj needs { Kit } {
     let menu = Kit.autorelease(Kit.new(class(c"NSMenu")))
     let items: [(str, str, i64); 4] = [
-        ("Show", "", TAG_SHOW),
-        ("Settings…", ",", TAG_SETTINGS),
-        ("Check permissions…", "", TAG_PERMISSIONS),
-        ("Quit AltTab", "q", TAG_QUIT),
+        (l10n.text(lang, .MenuShow), "", TAG_SHOW),
+        (l10n.text(lang, .MenuSettings), ",", TAG_SETTINGS),
+        (l10n.text(lang, .MenuCheckPermissions), "", TAG_PERMISSIONS),
+        (l10n.fill(lang, .QuitAlttab, [("app", "AltTab")]), "q", TAG_QUIT),
     ]
     for i in items {
         if i.2 == TAG_SETTINGS || i.2 == TAG_QUIT { Kit.add_item(menu, Kit.separator(class(c"NSMenuItem"))) }
@@ -73,13 +73,13 @@ pub struct Granted { pub accessibility: bool, pub screen_recording: bool }
 /// Shows what AltTab may and may not do, with a button for each permission that is missing. Call again
 /// when one changes. Never activates this app; the user's click does.
 pub fn App.show_permissions(mut a: App, granted: Granted) needs { Native } {
-    objc.with_autorelease_pool() {
+    pooled() {
         let h = 74.0 + ROW * 2.0 + 20.0
         let view = Kit.autorelease(Kit.init_view(Kit.alloc(class(c"NSView")), Box4 { x: 0.0, y: 0.0, w: WIDTH, h }))
-        put_text(view, "AltTab needs your permission", 17.0, 0.3, false, Box4 { x: 24.0, y: h - 40.0, w: WIDTH - 48.0, h: 24.0 })
-        put_text(view, "Turn these on in System Settings > Privacy & Security.", 12.0, 0.0, true, Box4 { x: 24.0, y: h - 62.0, w: WIDTH - 48.0, h: 18.0 })
-        permission_row(view, a.target, h - 74.0 - ROW, "accessibility", "Accessibility", "To focus, close and minimize windows, and to see the shortcut's keys. AltTab can't work without it.", granted.accessibility, TAG_ACCESSIBILITY)
-        permission_row(view, a.target, h - 74.0 - ROW * 2.0, "rectangle.dashed.badge.record", "Screen Recording", "To show a picture of each window. Without it you see app icons.", granted.screen_recording, TAG_RECORDING)
+        put_text(view, l10n.text(a.lang, .PermissionsTitle), 17.0, 0.3, false, Box4 { x: 24.0, y: h - 40.0, w: WIDTH - 48.0, h: 24.0 })
+        put_text(view, l10n.text(a.lang, .PermissionsGuide), 12.0, 0.0, true, Box4 { x: 24.0, y: h - 62.0, w: WIDTH - 48.0, h: 18.0 })
+        permission_row(view, a.target, h - 74.0 - ROW, a.lang, "accessibility", .Accessibility, .AccessibilityWhy, granted.accessibility, TAG_ACCESSIBILITY)
+        permission_row(view, a.target, h - 74.0 - ROW * 2.0, a.lang, "rectangle.dashed.badge.record", .ScreenRecording, .ScreenRecordingWhy, granted.screen_recording, TAG_RECORDING)
 
         let window = match a.permissions {
             .Some(w) => w
@@ -105,7 +105,7 @@ pub fn App.show_permissions(mut a: App, granted: Granted) needs { Native } {
 
 pub fn App.hide_permissions(a: App) needs { Native } {
     if a.permissions is .Some(w) {
-        objc.with_autorelease_pool() { Kit.order_out(w, .None) }
+        pooled() { Kit.order_out(w, .None) }
     }
 }
 
@@ -118,19 +118,19 @@ priv fn put_text(view: Obj, text: str, size: f64, weight: f64, faint: bool, at: 
     Kit.add_subview(view, l)
 }
 
-priv fn permission_row(view: Obj, target: Obj, y: f64, symbol: str, name: str, why: str, granted: bool, tag: i64) needs { Kit } {
+priv fn permission_row(view: Obj, target: Obj, y: f64, lang: l10n.Lang, symbol: str, name: l10n.Key, why: l10n.Key, granted: bool, tag: i64) needs { Kit } {
     if symbol_image(symbol, 24.0, 0.0) is .Some(i) {
         let v = Kit.new_image_view(class(c"NSImageView"), i)
         Kit.set_tint(v, Kit.accent(class(c"NSColor")))
         Kit.set_frame(v, Box4 { x: 22.0, y: y + 26.0, w: 36.0, h: 36.0 })
         Kit.add_subview(view, v)
     }
-    put_text(view, name, 13.0, 0.3, false, Box4 { x: 70.0, y: y + 52.0, w: 230.0, h: 18.0 })
-    put_text(view, why, 11.0, 0.0, true, Box4 { x: 70.0, y: y + 4.0, w: 240.0, h: 46.0 })
+    put_text(view, l10n.text(lang, name), 13.0, 0.3, false, Box4 { x: 70.0, y: y + 52.0, w: 230.0, h: 18.0 })
+    put_text(view, l10n.text(lang, why), 11.0, 0.0, true, Box4 { x: 70.0, y: y + 4.0, w: 240.0, h: 46.0 })
     if granted {
-        put_text(view, "Allowed ✓", 12.0, 0.23, true, Box4 { x: WIDTH - 130.0, y: y + 34.0, w: 106.0, h: 18.0 })
+        put_text(view, "${l10n.text(lang, .PermissionAllowed)} ✓", 12.0, 0.23, true, Box4 { x: WIDTH - 130.0, y: y + 34.0, w: 106.0, h: 18.0 })
     } else {
-        let b = Kit.new_button(class(c"NSButton"), ns("Grant…"), target, Kit.selector(c"pick:"))
+        let b = Kit.new_button(class(c"NSButton"), ns(l10n.text(lang, .GrantPermission)), target, Kit.selector(c"pick:"))
         Kit.set_tag(b, tag)
         Kit.set_frame(b, Box4 { x: WIDTH - 130.0, y: y + 28.0, w: 106.0, h: 30.0 })
         Kit.add_subview(view, b)

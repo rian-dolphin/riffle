@@ -7,6 +7,10 @@ namespace panel
 @derive(Copy)
 @repr(transparent) pub struct Obj { priv raw: u64 }
 
+/// An Objective-C selector.
+@derive(Copy)
+@repr(transparent) priv struct Sel { priv raw: u64 }
+
 @derive(Copy)
 @repr(C) priv struct Point { x: f64, y: f64 }
 
@@ -27,14 +31,17 @@ pub shareable extern service Kit {
     priv fn class_named(name: std.ffi.CStr) -> Option<Obj> = "objc_getClass"
     priv fn allocate_class(base: Obj, name: std.ffi.CStr, extra: u64) -> Obj = "objc_allocateClassPair"
     priv fn register_class(c: Obj) = "objc_registerClassPair"
-    priv fn add_method(c: Obj, sel: objc.ObjcSel, imp: std.ffi.CFn<fn(Obj, objc.ObjcSel, Option<Obj>) -> i64>, types: std.ffi.CStr) -> bool = "class_addMethod"
-    priv fn selector(name: std.ffi.CStr) -> objc.ObjcSel = "sel_registerName"
-    @c_symbol("panel_yes") priv fn yes_imp() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Option<Obj>) -> i64>
-    @c_symbol("panel_pick") priv fn pick_imp() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Option<Obj>) -> i64>
-    @c_symbol("panel_drag_over") priv fn drag_over_imp() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Option<Obj>) -> i64>
-    @c_symbol("panel_drag_exit") priv fn drag_exit_imp() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Option<Obj>) -> i64>
-    @c_symbol("panel_drop") priv fn drop_imp() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Option<Obj>) -> i64>
-    @objc_block("repeatable") priv fn event_block(f: Obj -> ()) -> objc.ObjcBlock<fn(Obj) -> ()>
+    priv fn add_method(c: Obj, sel: Sel, imp: std.ffi.CFn<fn(Obj, Sel, Option<Obj>) -> i64>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    priv fn selector(name: std.ffi.CStr) -> Sel = "sel_registerName"
+    @c_symbol("panel_yes") priv fn yes_imp() -> std.ffi.CFn<fn(Obj, Sel, Option<Obj>) -> i64>
+    @c_symbol("panel_pick") priv fn pick_imp() -> std.ffi.CFn<fn(Obj, Sel, Option<Obj>) -> i64>
+    @c_symbol("panel_reopen") priv fn reopen_imp() -> std.ffi.CFn<fn(Obj, Sel, Option<Obj>) -> i64>
+    @c_symbol("panel_drag_over") priv fn drag_over_imp() -> std.ffi.CFn<fn(Obj, Sel, Option<Obj>) -> i64>
+    @c_symbol("panel_drag_exit") priv fn drag_exit_imp() -> std.ffi.CFn<fn(Obj, Sel, Option<Obj>) -> i64>
+    @c_symbol("panel_drop") priv fn drop_imp() -> std.ffi.CFn<fn(Obj, Sel, Option<Obj>) -> i64>
+
+    priv fn pool_push() -> u64 = "objc_autoreleasePoolPush"
+    priv fn pool_pop(token: u64) = "objc_autoreleasePoolPop"
 
     // Foundation
     @objc("alloc") priv fn alloc(c: Obj) -> Obj
@@ -69,13 +76,11 @@ pub shareable extern service Kit {
     @objc("nextEventMatchingMask:untilDate:inMode:dequeue:") priv fn next_event(a: Obj, mask: u64, until: Obj, mode: Obj, dequeue: bool) -> Option<Obj>
     @objc("sendEvent:") priv fn send_event(a: Obj, e: Obj)
     @objc("postEvent:atStart:") priv fn post_event(a: Obj, e: Obj, start: bool)
-    @objc("sendAction:to:from:") priv fn send_action(a: Obj, sel: objc.ObjcSel, to: Option<Obj>, from: Option<Obj>) -> bool
+    @objc("sendAction:to:from:") priv fn send_action(a: Obj, sel: Sel, to: Option<Obj>, from: Option<Obj>) -> bool
     @objc("otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:")
     priv fn other_event(c: Obj, kind: u64, move at: Point, flags: u64, time: f64, window: i64, context: Option<Obj>, sub: i16, a: i64, b: i64) -> Obj
     @objc("mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:")
     priv fn mouse_event(c: Obj, kind: u64, move at: Point, flags: u64, time: f64, window: i64, context: Option<Obj>, number: i64, clicks: i64, pressure: f32) -> Obj
-    @objc("addGlobalMonitorForEventsMatchingMask:handler:") priv fn add_monitor(c: Obj, mask: u64, handler: objc.ObjcBlock<fn(Obj) -> ()>) -> Option<Obj>
-    @objc("removeMonitor:") priv fn remove_monitor(c: Obj, m: Obj)
     @objc("mouseLocation") priv fn mouse_location(c: Obj) -> Point
     @objc("type") priv fn event_type(e: Obj) -> u64
     @objc("subtype") priv fn subtype(e: Obj) -> i16
@@ -88,6 +93,12 @@ pub shareable extern service Kit {
     @objc("scrollingDeltaX") priv fn scroll_x(e: Obj) -> f64
     @objc("scrollingDeltaY") priv fn scroll_y(e: Obj) -> f64
     @objc("hasPreciseScrollingDeltas") priv fn precise_scroll(e: Obj) -> bool
+
+    @objc("setDelegate:") priv fn set_delegate(a: Obj, d: Option<Obj>)
+    @objc("processInfo") priv fn process_info(c: Obj) -> Obj
+    @objc("beginActivityWithOptions:reason:") priv fn begin_activity(p: Obj, options: u64, why: Obj) -> Obj
+    @objc("defaultPerformer") priv fn haptics(c: Obj) -> Obj
+    @objc("performFeedbackPattern:performanceTime:") priv fn tick(p: Obj, pattern: i64, time: u64)
 
     // Windows
     @objc("initWithContentRect:styleMask:backing:defer:") priv fn init_window(w: Obj, move r: Box4, style: u64, backing: u64, lazy: bool) -> Obj
@@ -148,6 +159,7 @@ pub shareable extern service Kit {
     @objc("setRefusesFirstResponder:") priv fn set_refuses_focus(f: Obj, on: bool)
     @objc("currentEditor") priv fn current_editor(f: Obj) -> Option<Obj>
     @objc("setSelectedRange:") priv fn select_range(t: Obj, move r: Range)
+    @objc("hasMarkedText") priv fn has_marked_text(t: Obj) -> bool
     @objc("stringValue") priv fn string_value(f: Obj) -> Obj
     @objc("setStringValue:") priv fn set_string_value(f: Obj, s: Obj)
     @objc("setPlaceholderString:") priv fn set_placeholder(f: Obj, s: Obj)
@@ -155,7 +167,7 @@ pub shareable extern service Kit {
     @objc("setFont:") priv fn set_font(v: Obj, f: Obj)
     @objc("setTextColor:") priv fn set_text_color(v: Obj, c: Obj)
     @objc("setTarget:") priv fn set_target(v: Obj, t: Obj)
-    @objc("setAction:") priv fn set_action(v: Obj, sel: objc.ObjcSel)
+    @objc("setAction:") priv fn set_action(v: Obj, sel: Sel)
     @objc("setTag:") priv fn set_tag(v: Obj, tag: i64)
     @objc("tag") priv fn tag(v: Obj) -> i64
     @objc("setImage:") priv fn set_image(v: Obj, i: Obj)
@@ -166,7 +178,7 @@ pub shareable extern service Kit {
     @objc("labelWithString:") priv fn new_label(c: Obj, s: Obj) -> Obj
     @objc("wrappingLabelWithString:") priv fn new_paragraph(c: Obj, s: Obj) -> Obj
     @objc("imageViewWithImage:") priv fn new_image_view(c: Obj, i: Obj) -> Obj
-    @objc("buttonWithTitle:target:action:") priv fn new_button(c: Obj, title: Obj, target: Obj, sel: objc.ObjcSel) -> Obj
+    @objc("buttonWithTitle:target:action:") priv fn new_button(c: Obj, title: Obj, target: Obj, sel: Sel) -> Obj
 
     // Menu bar
     @objc("systemStatusBar") priv fn status_bar(c: Obj) -> Obj
@@ -175,7 +187,7 @@ pub shareable extern service Kit {
     @objc("button") priv fn item_button(i: Obj) -> Obj
     @objc("setMenu:") priv fn set_menu(i: Obj, m: Obj)
     @objc("addItem:") priv fn add_item(m: Obj, i: Obj)
-    @objc("addItemWithTitle:action:keyEquivalent:") priv fn add_menu_item(m: Obj, title: Obj, sel: objc.ObjcSel, key: Obj) -> Obj
+    @objc("addItemWithTitle:action:keyEquivalent:") priv fn add_menu_item(m: Obj, title: Obj, sel: Sel, key: Obj) -> Obj
     @objc("separatorItem") priv fn separator(c: Obj) -> Obj
 
     // Layers, text, colours, images
@@ -238,7 +250,15 @@ pub shareable extern service Kit {
 }
 
 /// What `App` runs on. `main` provides it.
-pub bundle Native = { Kit, objc.Runtime, objc.DarwinAutoreleasePool, objc.BlockSys, objc.DarwinBlockRuntime }
+pub bundle Native = { Kit }
+
+/// Runs `f` inside an autorelease pool.
+@inline
+priv fn pooled<R>(f: () -> R) -> R needs { Kit } {
+    let token = Kit.pool_push()
+    defer Kit.pool_pop(token)
+    f()
+}
 
 /// The class called `name`; traps when this macOS doesn't have it.
 priv fn class(name: std.ffi.CStr) -> Obj needs { Kit } {
