@@ -1,0 +1,43 @@
+# Blood on macOS: what works
+
+Measured with Blood 0.0.23 on macOS 26.6, arm64. No C or Objective-C shim has been needed.
+
+## Calling the OS
+
+- Declare what you call in a `shareable extern service` and list every symbol, selector and class in `package.blood`'s `ffi.symbols` (prefix globs work: `"CF*"`, `"NS*"`). `shareable` is what lets worker threads use it.
+- Only `main`, a test or a `@c_fn` can `provide` an extern service. Every other function says `needs { Sys }`, all the way up. `Thread.spawn`'s closure uses the service from outside it; it can't `provide` one.
+- A handle is `@derive(Copy) @repr(transparent) struct Obj { priv raw: u64 }`. A `NULL`/`nil` result traps unless the return type is `Option<Obj>`; same for passing `nil`. Plain `u64` also works for C pointers, and doesn't trap.
+- Messages: `@objc("frame") fn frame(o: Obj) -> CgRect;`, `@objc_class("NSScreen") fn screen_class() -> Obj;`. A flat `@repr(C)` struct returns by value, and passes by value with `move r: CgRect`. No `objc_msgSend` casts needed.
+- C constants such as `NSWorkspaceDidActivateApplicationNotification` are addresses: `@c_symbol("X") fn x() -> std.ffi.Ptr<Obj>;`, then read the pointer.
+- Reading C memory without `std.Unsafe`: bind `memcpy` once per type, `fn peek_obj(mut dst: Obj, src: std.ffi.Ptr<Obj>, n: u64) = "memcpy";`. `mut dst` passes its address.
+- C strings: `c"note:"` literals; `std.ffi.CStr.from_str(s)?` inside `provide { std.mem.Arena } { .. }`.
+- `@indirect` (calls through an address) forces `std.Unsafe` onto every `main` above it, so prefer real symbols.
+
+## Private frameworks
+
+SkyLight has no linkable stub in Command Line Tools' search path. A hand-written `vendor/lib/libSkyLight.tbd` naming the framework's install path and the symbols we use links it like any library (`libs: ["SkyLight"], lib_dirs: ["vendor/lib"]`), without `dlopen`. `CGS*` names, `_AXUIElementGetWindow`, `_AXUIElementCreateWithRemoteToken` and `GetProcessForPID` come from public frameworks' stubs.
+
+## Callbacks
+
+- `@c_fn("name") priv fn f(..)` is a C function. Its address: `@c_symbol("name") fn f_ptr() -> std.ffi.CFn<fn(u64, u64) -> ()>;`. It works as an Objective-C method: `objc_allocateClassPair` + `class_addMethod` + `objc_registerClassPair`.
+- It runs on any thread C calls it from, and may allocate. It has no way to reach Blood state: there are no globals, and `Shared`/`Channel` handles can't be stored in C memory.
+- **A closure can be a C callback, with `mut` captures, for the length of one C call:** an op parameter of closure type taking a trailing `std.ffi.Ctx`, next to an op parameter `ctx: std.ffi.Ctx`. If that "C function" is your own `@c_fn`, it can install the callback, run the run loop, and return when it ends. That is how the event tap's callback runs the key state machine directly:
+
+```blood
+fn with_tap(cb: (u64, u32, u64, std.ffi.Ctx) -> u64, ctx: std.ffi.Ctx, mask: u64) -> u64 = "my_tap_body";
+@c_fn("my_tap_body") priv fn body(cb: u64, ctx: u64, mask: u64) -> u64 { /* CGEventTapCreate(.., cb, ctx), CFRunLoopRun */ }
+```
+
+## Run loop
+
+The main loop pulls instead of being called back, so app state stays an ordinary local:
+
+```blood
+loop {
+    mac.wait(hub, seconds)          // CFRunLoopRunInMode, returns after a source fires or `hub` is woken
+    panel.pump()                    // nextEventMatchingMask:untilDate:nil + sendEvent: until it answers nil
+    while mac.next(mut hub) is .Some(n) { .. }
+}
+```
+
+`panel` should therefore call `finishLaunching`, never `[NSApp run]`. Mouse and key events for our windows come back from `panel.pump()` as values.
