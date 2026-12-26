@@ -26,26 +26,26 @@ priv fn read_disk(path: str) -> Option<str> needs { std.sys.Fs } {
     }
 }
 
-priv fn warning_notice(warnings: Vec<prefs.Warning>) -> str {
+/// The first problem found in the file. `prefs` words its problems in English, for whoever edits it.
+priv fn warning_notice(warnings: Vec<prefs.Warning>, lang: l10n.Lang) -> str {
     if warnings.is_empty() { return "" }
-    let line = warnings[0].line
+    let line = "${warnings[0].line}"
     let message = warnings[0].message.clone()
     let more = warnings.len() - 1
-    let tail: str = if more == 0 { "" } else { " (and $more more)" }
-    "Config line $line: $message$tail"
+    l10n.fill(lang, if more == 0 { .ConfigProblem } else { .ConfigProblems }, [("line", line), ("message", message), ("count", "$more")])
 }
 
 /// Loads the file into `s` when it differs from what was last seen. The first call always loads.
 pub fn ConfigFile.sync(mut file: ConfigFile, mut s: State, first: bool) needs { std.sys.Fs } {
     let disk = read_disk(file.path)
     let .Some(text) = disk else {
-        s.notice = "The config file can't be read, so changes here won't be saved."
+        s.notice = l10n.text(s.lang, .ConfigUnreadable)
         return
     }
     if !first && text == file.seen { return }
     let (p, warnings) = prefs.parse(text)
     s.reload(p)
-    s.notice = warning_notice(warnings)
+    s.notice = warning_notice(warnings, s.lang)
     file.seen = text
 }
 
@@ -57,7 +57,7 @@ priv fn parent_of(path: str) -> str {
 pub fn ConfigFile.save(mut file: ConfigFile, mut s: State) needs { std.sys.Fs } {
     s.dirty = false
     let .Some(text) = read_disk(file.path) else {
-        s.notice = "Not saved: the config file can't be read."
+        s.notice = l10n.text(s.lang, .NotSavedUnreadable)
         return
     }
     let next = prefs.update_toml(text, savable(s.prefs))
@@ -68,7 +68,7 @@ pub fn ConfigFile.save(mut file: ConfigFile, mut s: State) needs { std.sys.Fs } 
         file.seen = next.clone()
         s.notice = ""
     } catch {
-        std.sys.IoError { kind, .. } => s.notice = "Not saved: $kind"
+        std.sys.IoError { kind, .. } => s.notice = l10n.fill(s.lang, .NotSaved, [("reason", "$kind")])
     }
 }
 

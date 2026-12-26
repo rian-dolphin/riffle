@@ -28,7 +28,8 @@ priv fn sidebar(mut v: ui.View<Msg>, s: State, c: Palette) {
             bg: .Some(c.card), border: .Some(c.line), border_w: 1.0, radius: 7.0,
             color: .Some(c.text), caret_ink: .Some(c.accent), pad: ui.Insets.xy(8.0, 4.0), font: ui.Font.sized(13.0, 0),
         })
-        v.field("search", "Search", s.search, ui.FieldSpec { h: .Fixed(28.0), style: field }) { move t => Msg.Search(t) }
+        let hint = l10n.text(s.lang, .SearchPlaceholder)
+        v.field("search", hint, s.search, ui.FieldSpec { h: .Fixed(28.0), style: field }) { move t => Msg.Search(t) }
         gap(mut v, "below-search", 0.0, 8.0)
         for page in all_pages() {
             let on = s.page == page && s.search.trim().is_empty()
@@ -45,7 +46,7 @@ priv fn sidebar(mut v: ui.View<Msg>, s: State, c: Palette) {
                 v.col("tile", ui.Box { style: tile, w: .Fixed(21.0), h: .Fixed(21.0), align: .Center, justify: .Center }) { mut v =>
                     v.system_symbol("icon", page_symbol(page), 15.0, 12.0, 2, .Color(ui.Color.from_rgb(0xffffff, 1.0)))
                 }
-                label(mut v, "name", page_title(page), if on { c.on_accent } else { c.text })
+                label(mut v, "name", l10n.text(s.lang, page_title(page)), if on { c.on_accent } else { c.text })
             }
         }
     }
@@ -55,7 +56,7 @@ priv fn content(mut v: ui.View<Msg>, s: State, c: Palette) {
     v.col("content", ui.Box { h: .Fill }) { mut v =>
         let head = v.style(ui.Style { pad: ui.Insets { left: 32.0 } })
         v.row("header", ui.Box { style: head, h: .Fixed(TITLE_BAR), align: .Center }) { mut v =>
-            let title: str = if s.search.trim().is_empty() { page_title(s.page) } else { "Search results" }
+            let title = l10n.text(s.lang, if s.search.trim().is_empty() { page_title(s.page) } else { .SearchResults })
             label(mut v, "title", title, c.text, 15.0, ui.FACE_SEMIBOLD)
         }
         let line = v.style(ui.Style { bg: .Some(c.line) })
@@ -80,7 +81,7 @@ priv fn popup_entries(s: State, kind: MenuKind) -> Vec<(str, bool, Msg)> {
     match kind {
         .Choice { field, at } => {
             let value = get(s.prefs, field, at)
-            let options = options_of(s.prefs, field)
+            let options = options_of(s.prefs, field, s.lang)
             for i in 0..options.len() {
                 out.push((options[i].clone(), i == value, Msg.Set { field, at, value: i }))
             }
@@ -96,7 +97,7 @@ priv fn popup_entries(s: State, kind: MenuKind) -> Vec<(str, bool, Msg)> {
                 let name: str = if app.name.is_empty() { app.bundle_id.clone() } else { app.name.clone() }
                 out.push((name, false, Msg.AddException(app.bundle_id.clone())))
             }
-            out.push(("Other (type a bundle ID)…", false, Msg.AddException("")))
+            out.push((l10n.text(s.lang, .OtherApp), false, Msg.AddException("")))
         }
     }
     out

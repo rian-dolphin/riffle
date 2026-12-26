@@ -6,22 +6,26 @@ fn setting_row(mut v: ui.View<Msg>, s: State, f: Field, at: u64, c: Palette) {
     let i = info(f)
     let value = get(s.prefs, f, at)
     let key = "$f"
-    let title = i.title.clone()
-    let help = i.help.clone()
+    let title = l10n.text(s.lang, i.title)
+    let help: str = if i.help is .Some(k) { l10n.text(s.lang, k) } else { "" }
     form_row(mut v, key, title, help, c) { mut v =>
         match i.control {
             .Switch => {
                 let next: u64 = if value == 0 { 1 } else { 0 }
                 switch_control(mut v, "control", title, value != 0, c, .Set { field: f, at, value: next })
             }
-            .Segmented => segmented(mut v, "control", i.options, value, c) { n => Msg.Set { field: f, at, value: n } }
+            .Segmented => {
+                let options = options_of(s.prefs, f, s.lang)
+                segmented(mut v, "control", options, value, c) { n => Msg.Set { field: f, at, value: n } }
+            }
             .Menu => {
-                let options = options_of(s.prefs, f)
+                let options = options_of(s.prefs, f, s.lang)
                 let current: str = if value < options.len() { options[value].clone() } else { "" }
                 popup_button(mut v, "control", current, .Choice { field: f, at }, c)
             }
             .Slider => {
-                label(mut v, "value", "$value ms", c.muted, 12.0)
+                let shown = l10n.fill(s.lang, .Milliseconds, [("count", "$value")])
+                label(mut v, "value", shown, c.muted, 12.0)
                 slider(mut v, "control", title, value, DELAY_SLIDER_MAX_MS, 10, c) { x => Msg.Set { field: f, at, value: x } }
             }
         }
@@ -35,10 +39,10 @@ fn recorder(mut v: ui.View<Msg>, s: State, slot: Slot, at: u64, c: Palette) {
     let shown: str = if recording {
         let held: str = if s.recording is .Some(r) { pretty_mods(r.peak) } else { "" }
         if held.is_empty() {
-            if slot == .Hold { "Press modifiers…" } else { "Type shortcut…" }
+            l10n.text(s.lang, if slot == .Hold { .PressModifiers } else { .TypeShortcut })
         } else { "$held…" }
     } else if keys.is_empty() {
-        "Record"
+        l10n.text(s.lang, .Record)
     } else {
         pretty(keys)
     }
@@ -72,7 +76,7 @@ fn keys_row(mut v: ui.View<Msg>, s: State, slot: Slot, at: u64, c: Palette, foun
     let key = "$slot"
     v.row(key, ui.Box { style: v.style(ui.Style { pad: ui.Insets.xy(12.0, 7.0) }), align: .Center, gap: 8.0, min_h: 38.0 }) { mut v =>
         v.col("labels", ui.Box { gap: 3.0 }) { mut v =>
-            label(mut v, "title", slot.title(), c.text)
+            label(mut v, "title", l10n.text(s.lang, slot.title()), c.text)
             if !help.is_empty() { label(mut v, "clash", help, c.warning, 11.0) }
         }
         recorder(mut v, s, slot, at, c)

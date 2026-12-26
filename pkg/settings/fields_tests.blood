@@ -4,7 +4,7 @@ test "every field reads back what it is given" {
     for f in all_fields() {
         let p = prefs.Prefs.new()
         let i = info(f)
-        let n = options_of(p, f).len()
+        let n = options_of(p, f, .English).len()
         if i.control == .Switch {
             assert access(mut p, f, 0, .Some(1)) == 1 && access(mut p, f, 0, .Some(0)) == 0
         } else if i.control == .Slider {
@@ -40,7 +40,7 @@ test "per-shortcut fields act on the chosen shortcut or the gesture" {
 test "an override offers the global value first" {
     let p = prefs.Prefs.new()
     p.appearance.style = .Titles
-    assert options_of(p, .StyleOverride)[0] == "Same as global (Titles)"
+    assert options_of(p, .StyleOverride, .English)[0] == "Same as global (Titles)"
     assert access(mut p, .StyleOverride, 0, .Some(2)) == 2
     assert p.shortcuts[0].style == .Some(.AppIcons)
     assert access(mut p, .StyleOverride, 0, .Some(0)) == 0

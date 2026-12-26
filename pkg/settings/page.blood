@@ -5,13 +5,13 @@ pub enum Page { General, Shortcuts, Appearance, Exceptions, About }
 
 pub fn all_pages() -> Vec<Page> { [.General, .Shortcuts, .Appearance, .Exceptions, .About] }
 
-pub fn page_title(p: Page) -> str {
+pub fn page_title(p: Page) -> l10n.Key {
     match p {
-        .General => "General"
-        .Shortcuts => "Shortcuts"
-        .Appearance => "Appearance"
-        .Exceptions => "Exceptions"
-        .About => "About"
+        .General => .PageGeneral
+        .Shortcuts => .PageShortcuts
+        .Appearance => .PageAppearance
+        .Exceptions => .PageExceptions
+        .About => .PageAbout
     }
 }
 

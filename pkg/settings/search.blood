@@ -9,16 +9,17 @@ pub enum Target {
     Exceptions
 }
 
+/// Lowercases ASCII, Latin-1 and Cyrillic, which covers the capitals our languages start words with.
 priv fn lower(s: str) -> str {
-    let out = std.bytes.Bytes.with_capacity(s.len())
-    for i in 0..s.len() {
-        let c = s.byte(i)
-        out.push_byte(if c >= 'A' && c <= 'Z' { c + 32 } else { c })
+    let out = ""
+    for c in s.chars() {
+        let upper = c >= 'A' && c <= 'Z' || c >= 0xC0 && c <= 0xDE && c != 0xD7 || c >= 0x410 && c <= 0x42F
+        std.text.push_scalar(mut out, if upper { c + 32 } else { c })
     }
-    out.to_str() ?? ""
+    out
 }
 
-/// Every word of `query` appears somewhere in `text`, ignoring ASCII case.
+/// Every word of `query` appears somewhere in `text`, ignoring case.
 pub fn matches(text: str, query: str) -> bool {
     let hay = lower(text)
     for word in lower(query).split(" ") {
@@ -27,24 +28,31 @@ pub fn matches(text: str, query: str) -> bool {
     true
 }
 
-priv fn haystack(t: Target) -> str {
+priv fn haystack(t: Target, lang: l10n.Lang) -> str {
     match t {
         .Setting(f) => {
             let i = info(f)
-            let text = "${i.title} ${i.help} ${page_title(i.page)}"
-            for o in i.options {
+            let text = l10n.text(lang, i.title)
+            let words: Vec<l10n.Key> = [page_title(i.page)]
+            if i.help is .Some(help) { words.push(help) }
+            for o in i.options { words.push(o) }
+            for k in words {
                 text.push(" ")
-                text.push(o)
+                text.push(l10n.text(lang, k))
             }
             text
         }
-        .Keys(slot) => "${slot.title()} shortcut key keyboard hotkey"
-        .Exceptions => "Exceptions blacklist ignore hide application app bundle id window title"
+        .Keys(slot) => {
+            let title = l10n.text(lang, slot.title())
+            let words = l10n.text(lang, .SearchWordsKeys)
+            "$title $words"
+        }
+        .Exceptions => l10n.text(lang, .SearchWordsExceptions)
     }
 }
 
 /// What `query` finds, in page order. An empty query finds nothing.
-pub fn search(query: str) -> Vec<Target> {
+pub fn search(query: str, lang: l10n.Lang) -> Vec<Target> {
     let out: Vec<Target> = []
     if query.trim().is_empty() { return out }
     let all: Vec<Target> = []
@@ -57,7 +65,7 @@ pub fn search(query: str) -> Vec<Target> {
     for slot in control_slots() { all.push(.Keys(slot)) }
     all.push(.Exceptions)
     for t in all {
-        if matches(haystack(t), query) { out.push(t) }
+        if matches(haystack(t, lang), query) { out.push(t) }
     }
     out
 }

@@ -23,19 +23,19 @@ pub fn control_slots() -> Vec<Slot> {
      .QuitApp, .HideApp, .Search]
 }
 
-pub fn Slot.title(s: Slot) -> str {
+pub fn Slot.title(s: Slot) -> l10n.Key {
     match s {
-        .Hold => "Hold"
-        .Next => "and press"
-        .FocusWindow => "Focus selected window"
-        .PreviousWindow => "Select previous window"
-        .Cancel => "Cancel"
-        .CloseWindow => "Close window"
-        .MinimizeWindow => "Minimize or deminimize window"
-        .FullscreenWindow => "Fullscreen or defullscreen window"
-        .QuitApp => "Quit app"
-        .HideApp => "Hide or show app"
-        .Search => "Search"
+        .Hold => .HoldKey
+        .Next => .AndPress
+        .FocusWindow => .FocusSelected
+        .PreviousWindow => .SelectPrevious
+        .Cancel => .CancelKey
+        .CloseWindow => .CloseWindow
+        .MinimizeWindow => .MinimizeWindow
+        .FullscreenWindow => .FullscreenWindow
+        .QuitApp => .QuitApp
+        .HideApp => .HideApp
+        .Search => .SearchAction
     }
 }
 
@@ -173,15 +173,15 @@ priv fn same(a: str, b: str) -> bool {
     keys.Combo.parse(a) is .Some(x) && keys.Combo.parse(b) is .Some(y) && x == y
 }
 
-pub fn clashes(p: prefs.Prefs) -> Vec<Clash> {
+pub fn clashes(p: prefs.Prefs, lang: l10n.Lang) -> Vec<Clash> {
     let out: Vec<Clash> = []
     for i in 0..p.shortcuts.len() {
         if p.shortcuts[i].next.is_empty() { continue }
         let mine = trigger_of(p.shortcuts[i])
         for j in 0..i {
             if !p.shortcuts[j].next.is_empty() && trigger_of(p.shortcuts[j]) == mine {
-                let what = mine.symbols()
-                out.push(Clash { message: "$what opens both Shortcut ${j + 1} and Shortcut ${i + 1}.", slot: .Next, shortcut: i })
+                let message = l10n.fill(lang, .ClashShortcuts, [("keys", mine.symbols()), ("first", "${j + 1}"), ("second", "${i + 1}")])
+                out.push(Clash { message, slot: .Next, shortcut: i })
             }
         }
     }
@@ -192,24 +192,32 @@ pub fn clashes(p: prefs.Prefs) -> Vec<Clash> {
         let key = string_of(p, slots[a], 0)
         if key.is_empty() { continue }
         let shown = pretty(key)
+        let action = l10n.text(lang, slots[a].title())
         for b in 0..a {
             if same(string_of(p, slots[b], 0), key) {
-                out.push(Clash { message: "$shown is used by both “${slots[b].title()}” and “${slots[a].title()}”.", slot: slots[a] })
+                let first = l10n.text(lang, slots[b].title())
+                let message = l10n.fill(lang, .ClashActions, [("keys", shown.clone()), ("first", first), ("second", action.clone())])
+                out.push(Clash { message, slot: slots[a] })
             }
         }
         for i in 0..p.shortcuts.len() {
             if same(p.shortcuts[i].next, key) {
-                out.push(Clash { message: "$shown is used by both Shortcut ${i + 1} and “${slots[a].title()}”.", slot: slots[a] })
+                let message = l10n.fill(lang, .ClashShortcutAction, [("keys", shown.clone()), ("number", "${i + 1}"), ("action", action.clone())])
+                out.push(Clash { message, slot: slots[a] })
             }
         }
         if p.controls.arrow_keys {
             for k in arrows {
-                if same(key, k) { out.push(Clash { message: "$shown for “${slots[a].title()}” is already an arrow key.", slot: slots[a] }) }
+                if same(key, k) {
+                    out.push(Clash { message: l10n.fill(lang, .ClashArrow, [("keys", shown.clone()), ("action", action.clone())]), slot: slots[a] })
+                }
             }
         }
         if p.controls.vim_keys {
             for k in vim {
-                if same(key, k) { out.push(Clash { message: "$shown for “${slots[a].title()}” is already a vim key.", slot: slots[a] }) }
+                if same(key, k) {
+                    out.push(Clash { message: l10n.fill(lang, .ClashVim, [("keys", shown.clone()), ("action", action.clone())]), slot: slots[a] })
+                }
             }
         }
     }

@@ -48,6 +48,10 @@ pub struct State {
     pub dirty: bool = false
     pub open: Option<Link> = .None
     pub dark: bool = false
+    /// The language on screen.
+    pub lang: l10n.Lang = .English
+    /// The system's preferred languages, most wanted first.
+    pub preferred: Vec<str> = []
     /// A load or save problem, shown above the page.
     pub notice: str = ""
     pub version: str = ""
@@ -93,6 +97,7 @@ pub fn State.new(move p: prefs.Prefs) -> State { State { prefs: p } }
 /// Takes settings read from disk, keeping the selection where it still exists.
 pub fn State.reload(mut s: State, move p: prefs.Prefs) {
     s.prefs = p
+    s.lang = l10n.choose(.None, s.preferred.view_of())
     s.dirty = false
     s.popup = .None
     s.recording = .None

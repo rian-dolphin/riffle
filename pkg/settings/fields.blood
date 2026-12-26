@@ -75,90 +75,79 @@ pub enum Control { Switch, Segmented, Menu, Slider }
 
 @derive(Eq, Show)
 pub struct Info {
-    pub title: str
-    pub help: str = ""
+    pub title: l10n.Key
+    pub help: Option<l10n.Key> = .None
     pub control: Control = .Menu
     /// The choices of a `Segmented` or `Menu` field, in value order.
-    pub options: Vec<str> = []
+    pub options: Vec<l10n.Key> = []
     pub page: Page
 }
 
-priv fn info_switch(page: Page, title: str, help: str) -> Info {
-    Info { title: title.clone(), help: help.clone(), control: .Switch, page }
+priv fn info_switch(page: Page, title: l10n.Key, help: Option<l10n.Key> = .None) -> Info {
+    Info { title, help, control: .Switch, page }
 }
 
-priv fn info_choice(page: Page, control: Control, title: str, options: [str]) -> Info {
-    let list: Vec<str> = []
-    for o in options { list.push(o.clone()) }
-    Info { title: title.clone(), control, options: list, page }
+priv fn info_choice(page: Page, control: Control, title: l10n.Key, options: [l10n.Key]) -> Info {
+    let list: Vec<l10n.Key> = []
+    for o in options { list.push(o) }
+    Info { title, control, options: list, page }
 }
 
 pub fn info(f: Field) -> Info {
-    let show = ["Show", "Hide", "Show at the end"]
-    let styles = ["Thumbnails", "App Icons", "Titles"]
-    let sizes = ["Small", "Medium", "Large", "Auto"]
-    let themes = ["Light", "Dark", "System"]
-    let releases = ["Focus window", "Do nothing", "Search"]
+    let show: [l10n.Key; 3] = [.Show, .Hide, .ShowAtEnd]
+    let styles: [l10n.Key; 3] = [.Thumbnails, .AppIcons, .Titles]
+    let sizes: [l10n.Key; 4] = [.Small, .Medium, .Large, .Auto]
+    let themes: [l10n.Key; 3] = [.Light, .Dark, .System]
+    let releases: [l10n.Key; 3] = [.FocusWindow, .DoNothing, .SearchAction]
     match f {
-        .StartAtLogin => info_switch(.General, "Start at login", "")
-        .MenubarShown => info_switch(.General, "Show menu bar icon", "")
-        .MenubarIcon => info_choice(.General, .Menu, "Menu bar icon",
-            ["Outlined", "Filled", "Colored", "Classic outlined", "Classic filled", "Classic colored"])
-        .CaptureInBackground => info_switch(.General, "Capture windows in the background",
-            "Turn off to avoid the screen-recording indicator; thumbnails get staler.")
-        .Style => info_choice(.Appearance, .Segmented, "Style", styles)
-        .Size => info_choice(.Appearance, .Segmented, "Size", sizes)
-        .Theme => info_choice(.Appearance, .Segmented, "Theme", themes)
-        .ShowOnScreen => info_choice(.Appearance, .Menu, "Show on",
-            ["Active screen", "Screen including mouse", "Screen including menu bar"])
-        .ShowTitles => info_choice(.Appearance, .Menu, "Show titles",
-            ["Window title", "Application name", "Application name - Window title"])
-        .TitleTruncation => info_choice(.Appearance, .Segmented, "Title truncation",
-            ["Start", "Middle", "End"])
-        .DisplayDelay => Info { title: "Delay before the switcher appears", control: .Slider, page: .Appearance }
-        .PreviewSelected => info_switch(.Appearance, "Preview selected window", "")
-        .PreviewFadeIn => info_switch(.Appearance, "Fade in the preview", "")
-        .FadeOut => info_switch(.Appearance, "Fade out the switcher", "")
-        .HideColoredCircles => info_switch(.Appearance, "Hide colored circles on mouse hover", "")
-        .HideSpaceNumbers => info_switch(.Appearance, "Hide Space number labels", "")
-        .HideStatusIcons => info_switch(.Appearance, "Hide status icons",
-            "The marks for minimized, hidden and fullscreen windows.")
-        .OnRelease => info_choice(.Shortcuts, .Menu, "After keys are released", releases)
-        .ShowSearchHint => info_switch(.Shortcuts, "Show the search hint", "")
-        .ArrowKeys => info_switch(.Shortcuts, "Select windows using arrow keys", "")
-        .VimKeys => info_switch(.Shortcuts, "Select windows using vim keys", "")
-        .MouseHover => info_switch(.Shortcuts, "Select windows on mouse hover", "")
-        .CursorFollow => info_choice(.Shortcuts, .Menu, "Cursor follows focus",
-            ["Never", "Always", "Only on a different screen"])
-        .Haptic => info_switch(.Shortcuts, "Trackpad haptic feedback", "")
-        .Gesture => info_choice(.Shortcuts, .Menu, "Trackpad gesture",
-            ["Disabled", "3-finger horizontal swipe", "3-finger vertical swipe",
-             "4-finger horizontal swipe", "4-finger vertical swipe"])
-        .Apps => info_choice(.Shortcuts, .Menu, "Show windows from applications",
-            ["All apps", "Active app", "Non-active apps", "Windows under the cursor", "App under the cursor"])
-        .Spaces => info_choice(.Shortcuts, .Menu, "Show windows from Spaces",
-            ["All Spaces", "Visible Spaces", "Non-visible Spaces"])
-        .Screens => info_choice(.Shortcuts, .Menu, "Show windows from screens",
-            ["All screens", "Screen showing the switcher"])
-        .Minimized => info_choice(.Shortcuts, .Menu, "Minimized windows", show)
-        .Hidden => info_choice(.Shortcuts, .Menu, "Hidden windows", show)
-        .Fullscreen => info_choice(.Shortcuts, .Menu, "Fullscreen windows", show)
-        .Windowless => info_choice(.Shortcuts, .Menu, "Apps with no open window", show)
-        .Order => info_choice(.Shortcuts, .Menu, "Order windows by",
-            ["Recently focused first", "Recently created first", "Alphabetical order", "Space order"])
-        .GroupApps => info_choice(.Shortcuts, .Menu, "Group apps",
-            ["One window per app", "All windows"])
-        .GroupTabs => info_choice(.Shortcuts, .Menu, "Group tabs",
-            ["One window for all tabs", "One window per tab"])
-        .StyleOverride => info_choice(.Shortcuts, .Menu, "Style", styles)
-        .SizeOverride => info_choice(.Shortcuts, .Menu, "Size", sizes)
-        .ThemeOverride => info_choice(.Shortcuts, .Menu, "Theme", themes)
-        .OnReleaseOverride => info_choice(.Shortcuts, .Menu, "After keys are released", releases)
-        .PreviewOverride => info_choice(.Shortcuts, .Menu, "Preview selected window", ["Off", "On"])
-        .ExceptionHide => info_choice(.Exceptions, .Menu, "Hide windows",
-            ["Never", "Always", "When no open window", "When the title contains", "When the title does not contain"])
-        .ExceptionIgnore => info_choice(.Exceptions, .Menu, "Ignore shortcuts",
-            ["Never", "Always", "When fullscreen"])
+        .StartAtLogin => info_switch(.General, .StartAtLogin)
+        .MenubarShown => info_switch(.General, .MenubarShown)
+        .MenubarIcon => info_choice(.General, .Menu, .MenubarIcon,
+            [.IconOutlined, .IconFilled, .IconColored, .IconClassicOutlined, .IconClassicFilled, .IconClassicColored])
+        .CaptureInBackground => info_switch(.General, .CaptureInBackground, .Some(.CaptureInBackgroundHelp))
+        .Style => info_choice(.Appearance, .Segmented, .Style, styles)
+        .Size => info_choice(.Appearance, .Segmented, .Size, sizes)
+        .Theme => info_choice(.Appearance, .Segmented, .Theme, themes)
+        .ShowOnScreen => info_choice(.Appearance, .Menu, .ShowOn, [.ActiveScreen, .ScreenWithMouse, .ScreenWithMenubar])
+        .ShowTitles => info_choice(.Appearance, .Menu, .ShowTitles, [.WindowTitle, .AppName, .AppNameAndWindowTitle])
+        .TitleTruncation => info_choice(.Appearance, .Segmented, .TitleTruncation,
+            [.TruncateStart, .TruncateMiddle, .TruncateEnd])
+        .DisplayDelay => Info { title: .DisplayDelay, control: .Slider, page: .Appearance }
+        .PreviewSelected => info_switch(.Appearance, .PreviewSelected)
+        .PreviewFadeIn => info_switch(.Appearance, .PreviewFadeIn)
+        .FadeOut => info_switch(.Appearance, .FadeOut)
+        .HideColoredCircles => info_switch(.Appearance, .HideColoredCircles)
+        .HideSpaceNumbers => info_switch(.Appearance, .HideSpaceNumbers)
+        .HideStatusIcons => info_switch(.Appearance, .HideStatusIcons, .Some(.HideStatusIconsHelp))
+        .OnRelease => info_choice(.Shortcuts, .Menu, .AfterRelease, releases)
+        .ShowSearchHint => info_switch(.Shortcuts, .ShowSearchHint)
+        .ArrowKeys => info_switch(.Shortcuts, .ArrowKeys)
+        .VimKeys => info_switch(.Shortcuts, .VimKeys)
+        .MouseHover => info_switch(.Shortcuts, .MouseHover)
+        .CursorFollow => info_choice(.Shortcuts, .Menu, .CursorFollows, [.Never, .Always, .OnlyDifferentScreen])
+        .Haptic => info_switch(.Shortcuts, .Haptic)
+        .Gesture => info_choice(.Shortcuts, .Menu, .TrackpadGesture,
+            [.Disabled, .ThreeFingerHorizontal, .ThreeFingerVertical, .FourFingerHorizontal, .FourFingerVertical])
+        .Apps => info_choice(.Shortcuts, .Menu, .AppsToShow,
+            [.AllApps, .ActiveApp, .NonActiveApps, .WindowsUnderCursor, .AppUnderCursor])
+        .Spaces => info_choice(.Shortcuts, .Menu, .SpacesToShow, [.AllSpaces, .VisibleSpaces, .NonVisibleSpaces])
+        .Screens => info_choice(.Shortcuts, .Menu, .ScreensToShow, [.AllScreens, .ScreenShowingSwitcher])
+        .Minimized => info_choice(.Shortcuts, .Menu, .MinimizedWindows, show)
+        .Hidden => info_choice(.Shortcuts, .Menu, .HiddenWindows, show)
+        .Fullscreen => info_choice(.Shortcuts, .Menu, .FullscreenWindows, show)
+        .Windowless => info_choice(.Shortcuts, .Menu, .WindowlessApps, show)
+        .Order => info_choice(.Shortcuts, .Menu, .OrderBy,
+            [.RecentlyFocused, .RecentlyCreated, .AlphabeticalOrder, .SpaceOrder])
+        .GroupApps => info_choice(.Shortcuts, .Menu, .GroupApps, [.OneWindowPerApp, .AllWindows])
+        .GroupTabs => info_choice(.Shortcuts, .Menu, .GroupTabs, [.SingleWindowForTabs, .SeparateWindowForTabs])
+        .StyleOverride => info_choice(.Shortcuts, .Menu, .Style, styles)
+        .SizeOverride => info_choice(.Shortcuts, .Menu, .Size, sizes)
+        .ThemeOverride => info_choice(.Shortcuts, .Menu, .Theme, themes)
+        .OnReleaseOverride => info_choice(.Shortcuts, .Menu, .AfterRelease, releases)
+        .PreviewOverride => info_choice(.Shortcuts, .Menu, .PreviewSelected, [.Off, .On])
+        .ExceptionHide => info_choice(.Exceptions, .Menu, .HideWindows,
+            [.Never, .Always, .WhenNoOpenWindow, .TitleContains, .TitleDoesNotContain])
+        .ExceptionIgnore => info_choice(.Exceptions, .Menu, .IgnoreShortcuts, [.Never, .Always, .WhenFullscreen])
     }
 }
 
@@ -185,16 +174,15 @@ pub fn override_of(f: Field) -> Option<Field> {
 }
 
 /// The choices a control for `f` shows, the override's "same as" entry naming the global value.
-pub fn options_of(p: prefs.Prefs, f: Field) -> Vec<str> {
-    let i = info(f)
+pub fn options_of(p: prefs.Prefs, f: Field, lang: l10n.Lang) -> Vec<str> {
     let list: Vec<str> = []
     if override_of(f) is .Some(global) {
         let current = get(p, global, 0)
-        let names = info(f).options
-        let name: str = if current < names.len() { names[current].clone() } else { "" }
-        list.push("Same as global ($name)")
+        let names = info(global).options
+        let name: str = if current < names.len() { l10n.text(lang, names[current]) } else { "" }
+        list.push(l10n.fill(lang, .SameAsGlobal, [("value", name)]))
     }
-    for o in i.options { list.push(o.clone()) }
+    for o in info(f).options { list.push(l10n.text(lang, o)) }
     list
 }
 

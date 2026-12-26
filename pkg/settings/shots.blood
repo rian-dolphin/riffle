@@ -37,9 +37,9 @@ pub fn main() -> u8 {
             let s = settings.State { prefs: p.clone(), dark, version: "0.1.0", config_path: "~/.config/alttab/config.toml" }
             for page in settings.all_pages() {
                 settings.update(mut s, .Show(page))
-                if !shoot(mut s, "$dir/${settings.page_title(page)}-$mode.png") { return 1 }
+                if !shoot(mut s, "$dir/${l10n.text(.English, settings.page_title(page))}-$mode.png") { return 1 }
                 // Tall enough to show everything that scrolls.
-                if !shoot(mut s, "$dir/${settings.page_title(page)}-full-$mode.png", 1900.0) { return 1 }
+                if !shoot(mut s, "$dir/${l10n.text(.English, settings.page_title(page))}-full-$mode.png", 1900.0) { return 1 }
             }
             settings.update(mut s, .Show(.Appearance))
             let anchor = settings.Anchor { x: 660.0, y: 328.0, w: 160.0, h: 24.0 }

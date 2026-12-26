@@ -50,8 +50,9 @@ priv fn window_spec(dark: bool) -> ui.app.WindowSpec {
 }
 
 /// The state the window starts with: the file loaded, the appearance read.
-priv fn start(move options: Options, mut file: ConfigFile, dark: bool, move layout: Vec<Typed>) -> State needs { std.sys.Fs } {
-    let s = State { prefs: prefs.Prefs.new(), dark, layout, version: options.version.clone(), config_path: file.path.clone(), running: options.running.clone() }
+priv fn start(move options: Options, mut file: ConfigFile, dark: bool, move layout: Vec<Typed>, move preferred: Vec<str>) -> State needs { std.sys.Fs } {
+    let lang = l10n.choose(.None, preferred.view_of())
+    let s = State { prefs: prefs.Prefs.new(), dark, layout, lang, preferred, version: options.version.clone(), config_path: file.path.clone(), running: options.running.clone() }
     // A missing file must show as such in the About and General pages, not stop the window.
     file.sync(mut s, true)
     s
@@ -61,13 +62,13 @@ priv fn start(move options: Options, mut file: ConfigFile, dark: bool, move layo
 pub fn run(move options: Options) -> u8 needs { ui.WindowHost, MacSys, std.sys.Fs, std.sys.Process } {
     let quit_after = options.quit_after_ms
     let file = ConfigFile.at(options.config_path)
-    let state = start(move options, mut file, system_is_dark(), keyboard_layout())
+    let state = start(move options, mut file, system_is_dark(), keyboard_layout(), preferred_languages())
     let runner = ui.app.Runner.open<ui.app.Main, Msg>()
     defer runner.close()
     let opened = false
     while runner.next(mut state,
         { s, mut shell =>
-            shell.window_with(ui.app.MAIN, "AltTab Settings", window_spec(s.dark))
+            shell.window_with(ui.app.MAIN, l10n.text(s.lang, .SettingsWindowTitle), window_spec(s.dark))
             shell.every("poll", std.time.millis(POLL_MS), .Tick)
             if quit_after > 0 { shell.every("quit", std.time.millis(quit_after.to_i64()), .Quit) }
         },

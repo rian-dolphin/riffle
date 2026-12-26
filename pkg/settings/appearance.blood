@@ -13,6 +13,10 @@ pub extern service MacSys {
     fn source_property(source: u64, key: u64) -> u64 = "TISGetInputSourceProperty";
     fn data_bytes(data: u64) -> u64 = "CFDataGetBytePtr";
     fn keyboard_type() -> u8 = "LMGetKbdType";
+    fn copy_preferred_languages() -> u64 = "CFLocaleCopyPreferredLanguages";
+    fn array_count(array: u64) -> i64 = "CFArrayGetCount";
+    fn array_value(array: u64, at: i64) -> u64 = "CFArrayGetValueAtIndex";
+    fn string_bytes(text: u64, @ptr mut out: [u8], max: i64, encoding: u32) -> u8 = "CFStringGetCString";
     fn translate(layout: u64, code: u16, action: u16, mods: u32, kind: u32, options: u32,
         @ptr mut dead: [u32], max: u64, @ptr mut len: [u64], @ptr mut out: [u16]) -> i32 = "UCKeyTranslate";
 }
@@ -58,5 +62,24 @@ pub fn keyboard_layout() -> Vec<Typed> needs { MacSys } {
     }
     MacSys.release(property)
     MacSys.release(source)
+    out
+}
+
+/// The languages the user asked for in System Settings, such as `de-DE`, most wanted first.
+pub fn preferred_languages() -> Vec<str> needs { MacSys } {
+    let out: Vec<str> = []
+    let list = MacSys.copy_preferred_languages()
+    if list == 0 { return out }
+    for i in 0..MacSys.array_count(list) {
+        let bytes = std.bytes.Bytes.new()
+        let buf: [u8; 64] = [0; 64]
+        if MacSys.string_bytes(MacSys.array_value(list, i), mut buf, 64, UTF8) == 0 { continue }
+        for b in buf {
+            if b == 0 { break }
+            bytes.push_byte(b)
+        }
+        if (try bytes.to_str()) is .Ok(tag) { out.push(tag.clone()) }
+    }
+    MacSys.release(list)
     out
 }
