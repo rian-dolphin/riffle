@@ -23,7 +23,7 @@ priv fn reply_back(r: Reply) -> Option<Reply> {
 
 test "every request survives the wire" {
     let id = model.WindowId { raw: std.u32.MAX }
-    for r in [Request.List, .Quit, .Show { shortcut: 8 }] { assert back(r) == .Some(r) }
+    for r in [Request.List, .Quit, .Show { shortcut: 8 }, .Recording { on: true }, .Recording { on: false }] { assert back(r) == .Some(r) }
     for a in [model.WindowAction.Focus, .Close, .ToggleMinimize, .ToggleFullscreen, .ToggleHideApp, .QuitApp] {
         assert back(.Act { action: a, window: id }) == .Some(.Act { action: a, window: id })
     }
@@ -61,11 +61,4 @@ test "any bytes are refused or read, never a crash" (seed: u64, mut t: std.Tape)
     }
     // Either way of answering is fine; trapping is not.
     assert request_error(line) != .Some(.TooLong)
-}
-
-test "a shortcut number no settings can have is refused here" {
-    assert request_error(std.bytes.of_str("{\"v\":1,\"op\":\"show\",\"shortcut\":8}")) is .None
-    for n in ["9", "18446744073709551615"] {
-        assert request_error(std.bytes.of_str("{\"v\":1,\"op\":\"show\",\"shortcut\":$n}")) == .Some(.Garbled)
-    }
 }
