@@ -55,6 +55,8 @@ priv linear struct Tapping { tap: mac.Tap, thread: std.sys.Thread<bool>, gesture
 
 /// How often to look at what macOS doesn't announce: the config file, permissions, secure input.
 priv const POLL_NS: u64 = 1_000_000_000
+/// Longer than a tap takes to start.
+priv const TAP_START_NS: u64 = 50_000_000
 /// How often to check that the hold key is still down.
 priv const HOLD_NS: u64 = 250_000_000
 /// macOS ignores a minimize or close during the way out of fullscreen.
@@ -182,7 +184,11 @@ priv fn Daemon.start_tap(mut d: Daemon) needs { mac.Sys, std.sys.Threads, std.sy
     let gestures = !(d.bindings.gesture is .Disabled)
     let start = Listener { board: d.board.share(), tap, bell: d.hub.bell(), gestures }
     match move std.sys.Thread.spawn(move start, std.sys.Thread.Options { name: .Some("alttab.input") }, { move l => listen(move l) }) {
-        .Ok(thread) => if move std.mem.replace(mut d.tap, .Some(Tapping { tap, thread, gestures })) is .Some(old) { old.stop() }
+        .Ok(thread) => {
+            if move std.mem.replace(mut d.tap, .Some(Tapping { tap, thread, gestures })) is .Some(old) { old.stop() }
+            // It takes a moment to run, and Command-Tab waits for that.
+            d.next_poll = mac.now() + TAP_START_NS
+        }
         .Err(e) => {
             let std.sys.Thread.SpawnError { arg, .. } = e
             let Listener { board, .. } = arg
@@ -238,6 +244,16 @@ priv fn Daemon.stop_tap(mut d: Daemon) needs { mac.Sys } {
     if move std.mem.replace(mut d.tap, .None) is .Some(t) { t.stop() }
 }
 
+/// macOS can refuse a tap in spite of the permission, or end one. Until a new one runs no key is ours.
+priv fn Daemon.revive_tap(mut d: Daemon) needs { mac.Sys, std.sys.Threads, std.sys.Stdio } {
+    let ended = d.tap is .Some(t) && std.sys.Thread.is_finished(t.thread)
+    if !ended { return }
+    d.stop_tap()
+    d.start_tap()
+    // Not at once: it may be refused again.
+    d.next_poll = mac.now() + POLL_NS
+}
+
 /// Puts `d.prefs` in force.
 priv fn Daemon.apply_prefs(mut d: Daemon) needs { World, std.sys.Stdio, std.sys.Threads, std.sys.Process } {
     d.end_session()
@@ -276,7 +292,7 @@ priv fn wants_command_tab(b: keys.Bindings) -> bool {
 
 /// Has the system's Command-Tab off exactly while ours works: password fields hide the keys from us.
 priv fn Daemon.take_command_tab(mut d: Daemon) needs { mac.Sys, std.sys.Process, std.sys.Stdio } {
-    let wanted = d.tap is .Some(_) && wants_command_tab(d.bindings) && !mac.secure_input()
+    let wanted = d.tap is .Some(t) && t.tap.is_running() && wants_command_tab(d.bindings) && !mac.secure_input()
     if wanted == (d.command_tab is .Some(_)) {
         // The tap switched it on while this thread was stuck.
         if wanted && mac.system_command_tab() { mac.set_system_command_tab(false) }
@@ -405,6 +421,7 @@ priv fn Daemon.on_time(mut d: Daemon) needs { World, std.sys.Stdio, std.sys.Fs, 
 
 priv fn Daemon.poll(mut d: Daemon) needs { World, std.sys.Stdio, std.sys.Fs, std.sys.Threads, std.sys.Process } {
     d.check_permissions()
+    d.revive_tap()
     d.take_command_tab()
     if changed_config(mut d.file) is .Some(p) && p != d.prefs {
         d.prefs = p
