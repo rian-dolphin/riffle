@@ -98,3 +98,11 @@ It fetches at the toolchain's tag and builds first time (`Dep { name: "ui", sour
   A press the tap swallows never becomes a hot key.
 - The system's Command-Tab panel is a Dock window at level 20 that is on no Space: `CGWindowListCreate` has it, a survey of Spaces
   does not.
+- A click in a non-activating panel makes it the key window. If the event is taken off the queue and not passed to `sendEvent:`,
+  AppKit doesn't learn of it, and `makeKeyWindow` does nothing from then on. So the panel answers `canBecomeKeyWindow` with yes only
+  while it searches.
+- A menu-bar item whose button gets a right click through its own action stops reacting to later ones. Take the clicks off the queue,
+  and for the menu lend the item one for the length of `performClick:`.
+- `std.sys.Signals` isn't shareable, so a thread can't wait on it: `mac.SignalQueue` is a `kqueue` of our own.
+- `ui` reports no function key above F12, so the settings can't record one.
+- A synthetic mouse event with no modifier flags tells macOS that the held modifiers are up.

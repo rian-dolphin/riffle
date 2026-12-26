@@ -113,8 +113,12 @@ will miss the keys. Quit AltTab first (or quit this app) before you test.
 ## Tests
 
 `blood check`, `blood lint` and `blood test` cover the whole workspace. `scripts/e2e.sh` drives the real app with
-synthetic keys against windows of its own. It takes over the keyboard for two minutes, so it refuses to start while
-someone is using the Mac. Its shortcuts are ones nothing else uses, and it never touches Command-Tab.
+synthetic keys against windows of its own. It takes over the keyboard and mouse for about five minutes, so it refuses to start while
+someone is using the Mac, stops when someone touches it, and sends no input unless a test window is in front. It switches
+the system's Command-Tab off for a few seconds at a time and checks that it is on again.
+
+Never tried: trackpad swipes, input methods such as Japanese or Chinese, more than one display, and pasting into the
+search field.
 
 ## Licence
 

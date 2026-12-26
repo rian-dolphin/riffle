@@ -73,19 +73,25 @@ OS notices -> mac.Notice -> track.Event -> track.reduce -> effects, run after th
 - **If main gets stuck,** the tap notices after three seconds that nobody takes its orders: it cancels the session, lets
   every key and click through and switches the system's Command-Tab on, until main is back.
 - **Once a second** main looks at what macOS doesn't announce: the config file, permissions, secure input.
-- While the settings window is in front the shortcuts are off, so that it can record them.
+- The shortcuts are off only while the settings window records one: it says so over the socket.
+- **Secure input** keeps key presses from the tap, not modifier changes. Until it ends, Carbon hot keys stand in for the
+  chords that open and step, and feed the same state machine.
+- **Quitting** goes through the main loop however it is asked for, so no capture is cut off (see blood-notes). A thread
+  waits for SIGTERM, SIGINT and SIGHUP, and ends the process itself when the main one doesn't react in 1.5 s.
 - Coordinates are global, top-left origin, in points everywhere except inside `panel`.
 
 Measured on an M4 Pro, macOS 26.6, without a display delay. Key press to panel shown: 20 to 30 ms after a rest, 2 ms
 when opened again within a second. Release to the focus request being sent: 2 to 10 ms; to the other app saying it has
-the keyboard, 18 ms on average. Turning search on can stall the main thread while macOS starts its text input services
-(once 0.5 s, usually about 20 ms); keys typed meanwhile are kept in order. Idle: under 0.1% of a core, 25 to 35 MB.
+the keyboard, 18 ms on average. Turning search on takes 10 to 70 ms, and at times 0.5 s, before
+the field has the keyboard: AppKit waits on the main thread for `CursorUIViewService`, which draws the badge at the text cursor.
+Keys typed meanwhile are kept in order. Idle: under 0.1% of a core, 25 to 35 MB.
 
 ## Environment
 
 For tests: `ALTTAB_CONFIG` names the config file; the socket moves beside it and login items are left alone.
 `ALTTAB_SECONDS` makes the daemon quit by itself. `ALTTAB_TRACE` prints openings, switches and their timings.
-`FILE.no-control` and `FILE.no-record` beside that config act as a missing permission.
+`FILE.no-control` and `FILE.no-record` beside that config act as a missing permission, `FILE.no-tap` as a refused event
+tap, and `FILE.stall` makes the main thread hang while it exists, for 30 s at most.
 
 ## Differences from AltTab
 
