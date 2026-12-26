@@ -136,6 +136,7 @@ pub fn decode_request(line: [u8]) -> Request fails { ProtocolError } {
         "quit" => .Quit
         "show" => {
             let .Some(shortcut) = wire.shortcut else { fail ProtocolError.Garbled }
+            if shortcut >= prefs.MAX_SHORTCUTS { fail ProtocolError.Garbled }
             .Show { shortcut }
         }
         _ => {
