@@ -123,7 +123,6 @@ priv fn work(move start: Start) needs { Sys } {
     }
     for pid in desk.watched.keys_view().to_vec() { desk.unwatch(pid) }
     desk.hear(out, hub)
-    bell_free(bell)
     std.sync.Channel.release(move jobs)
     std.sync.Sink.release(move out)
 }

@@ -62,6 +62,8 @@ pub fn Hub.close(move h: Hub) needs { Sys } {
         bell.ring()
         std.sync.Sink.release(move jobs)
         if move thread is .Some(t) { std.sys.Thread.join(move t) }
+        // Not by the worker: it can be done before the ring above.
+        bell_free(bell)
     }
     std.sync.Channel.release(move inbox)
     bell_free(bell)
