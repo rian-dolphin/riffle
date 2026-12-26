@@ -73,6 +73,7 @@ priv fn prune(mut m: Images, ids: Vec<model.WindowId>, pids: Vec<i32>) needs { m
     for pid in m.icons.keys_view().to_vec() {
         if pids.contains(pid) { continue }
         if m.icons.remove(pid) is .Some(old) { old.release() }
-        let _ = m.icons_asked.remove(pid)
     }
+    // Those without an icon too: the next app may get the same pid.
+    for pid in m.icons_asked.items_view().to_vec() { if !pids.contains(pid) { let _ = m.icons_asked.remove(pid) } }
 }
