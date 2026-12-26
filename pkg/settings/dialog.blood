@@ -1,0 +1,40 @@
+/// The question in front of the window: confirm a reset or an import, or settle a shortcut clash.
+namespace settings
+
+priv fn dialog_text(s: State, d: Dialog) -> (str, str, str) {
+    match d {
+        .Reset => (l10n.text(s.lang, .ResetConfirm), l10n.text(s.lang, .CantUndo), l10n.text(s.lang, .ResetSettings))
+        .ImportAltTab => (l10n.text(s.lang, .ImportConfirm), l10n.text(s.lang, .CantUndo), l10n.text(s.lang, .ImportAction))
+        .Conflict { other, .. } => {
+            let name = binding_name(other, s.lang)
+            let body = l10n.fill(s.lang, .ConflictMessage, [("name", name)])
+            (l10n.text(s.lang, .ConflictTitle), body, l10n.text(s.lang, .UnassignAndContinue))
+        }
+    }
+}
+
+fn dialog_box(mut v: ui.View<Msg>, s: State, d: Dialog, c: Palette) {
+    let (title, body, action) = dialog_text(s, d)
+    let scrim = v.style(ui.Style { overlay: true, bg: .Some(ui.Color.from_rgb(0x000000, 0.35)), direction: direction_of(s.lang) })
+    v.col("dialog", ui.Box { style: scrim, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        v.on_click(.Ignore)
+        v.key(.Escape, ui.Mods {}, .CancelDialog)
+        let panel = v.style(ui.Style {
+            bg: .Some(c.card), border: .Some(c.line), border_w: 1.0, radius: 12.0,
+            pad: ui.Insets.all(20.0), shadow_blur: 30.0, shadow_dy: 10.0, shadow_alpha: 0.35,
+        })
+        v.col("panel", ui.Box { style: panel, w: .Fixed(420.0), gap: 10.0 }) { mut v =>
+            label(mut v, "title", title, c.text, 14.0, ui.FACE_SEMIBOLD)
+            label(mut v, "body", body, c.muted, 12.0)
+            gap(mut v, "space", 0.0, 4.0)
+            v.row("confirm", ui.Box { align: .Center }) { mut v =>
+                flex(mut v, "lead")
+                danger_button(mut v, "yes", action, c, .Confirm)
+            }
+            v.row("cancel", ui.Box { align: .Center }) { mut v =>
+                flex(mut v, "lead")
+                push_button(mut v, "no", l10n.text(s.lang, .Cancel), c, .CancelDialog)
+            }
+        }
+    }
+}

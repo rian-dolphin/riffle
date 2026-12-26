@@ -1,0 +1,63 @@
+namespace settings
+
+priv fn no_alttab() -> Option<str> { .None }
+
+priv fn read(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) ?? "" }
+
+priv fn opened(path: str) -> (ConfigFile, State) needs { std.sys.Fs } {
+    let file = ConfigFile.at(path)
+    let s = State.new(prefs.Prefs.new())
+    file.sync(mut s, true)
+    (file, s)
+}
+
+test "export writes the file the user names, comments and all" {
+    provide { std.sys.MemFs, ui.desktop.Host.Memory } {
+        std.sys.write_text("config.toml", "# mine\n[controls]\nvim_keys = true\n")?
+        let (file, s) = opened("config.toml")
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some("copy.toml"))
+        file.handle(mut s, .Export, no_alttab)
+        assert read("copy.toml") == read("config.toml") && s.message == "Settings exported"
+    }
+}
+
+test "a cancelled dialog changes nothing" {
+    provide { std.sys.MemFs, ui.desktop.Host.Memory } {
+        let (file, s) = opened("config.toml")
+        file.handle(mut s, .Export, no_alttab)
+        file.handle(mut s, .ImportFile, no_alttab)
+        assert s.message == "" && s.notice == "" && !(std.sys.Fs.exists("config.toml") ?? true)
+    }
+}
+
+test "import replaces the settings file, and refuses one that isn't ours" {
+    provide { std.sys.MemFs, ui.desktop.Host.Memory } {
+        std.sys.write_text("config.toml", "[controls]\nvim_keys = true\n")?
+        std.sys.write_text("other.toml", "# theirs\n[controls]\nmouse_hover = true\n")?
+        std.sys.write_text("junk.toml", "[package]\nname = \"x\"\n")?
+        let (file, s) = opened("config.toml")
+        ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some(["junk.toml"]))
+        file.handle(mut s, .ImportFile, no_alttab)
+        assert s.notice == "Failed to import settings" && s.prefs.controls.vim_keys
+        ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some(["other.toml"]))
+        file.handle(mut s, .ImportFile, no_alttab)
+        assert s.prefs.controls.mouse_hover && !s.prefs.controls.vim_keys && s.message == "Settings imported"
+        assert read("config.toml") == read("other.toml")
+    }
+}
+
+test "confirming the AltTab import asks the importer and saves" {
+    provide { std.sys.MemFs, ui.desktop.Host.Memory } {
+        let (file, s) = opened("config.toml")
+        file.handle(mut s, .AskImportAltTab, no_alttab)
+        let plist = "<plist version=\"1.0\"><dict><key>vimKeysEnabled</key><string>true</string></dict></plist>"
+        file.handle(mut s, .Confirm) { => .Some(plist.clone()) }
+        assert s.prefs.controls.vim_keys && read("config.toml").contains("vim_keys = true")
+    }
+}
+
+test "a file that is empty or broken can't be imported" {
+    assert !importable("") && !importable("nonsense =\n") && !importable("[general]\nstart_at_login = false\nx =\n")
+    assert importable(prefs.to_toml(prefs.Prefs.new()))
+    assert importable("[general]\nstart_at_login = false\nunknown = 1\n")
+}

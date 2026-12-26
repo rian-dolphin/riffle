@@ -60,3 +60,59 @@ test "reloading keeps the selection only where it exists" {
     s.reload(p)
     assert s.shortcut == 0 && !s.dirty
 }
+
+priv fn record_keys(mut s: State, slot: Slot, at: u64, key: str) {
+    update(mut s, .Record { slot, at })
+    update(mut s, .RecordKey { key: key.clone(), held: keys.Mods.of(0) })
+}
+
+test "recording keys that are taken offers to unassign them" {
+    let s = fresh()
+    record_keys(mut s, .CloseWindow, 0, "m")
+    let mine = Binding { slot: .CloseWindow }
+    let other = Binding { slot: .MinimizeWindow }
+    assert s.dialog == .Some(.Conflict { mine, other, previous: "w" })
+    update(mut s, .Confirm)
+    assert s.dialog.is_none() && s.prefs.controls.close_window == "m" && s.prefs.controls.minimize_window == ""
+}
+
+test "cancelling a clash puts the old keys back" {
+    let s = fresh()
+    record_keys(mut s, .Next, 1, "tab")
+    assert s.dialog is .Some(.Conflict { other, .. }) && other == Binding { slot: .Next }
+    update(mut s, .CancelDialog)
+    assert s.dialog.is_none() && s.prefs.shortcuts[1].next == "`" && s.prefs.shortcuts[0].next == "tab"
+}
+
+test "keys taken twice are asked about one at a time" {
+    let s = fresh()
+    s.prefs.controls.minimize_window = "j"
+    s.prefs.controls.quit_app = "j"
+    record_keys(mut s, .CloseWindow, 0, "j")
+    update(mut s, .Confirm)
+    assert s.dialog.is_some()
+    update(mut s, .Confirm)
+    assert s.dialog.is_none() && s.prefs.controls.minimize_window == "" && s.prefs.controls.quit_app == ""
+}
+
+test "a reset asks first" {
+    let s = fresh()
+    update(mut s, .Set { field: .VimKeys, at: 0, value: 1 })
+    s.dirty = false
+    update(mut s, .AskReset)
+    update(mut s, .CancelDialog)
+    assert s.prefs.controls.vim_keys && !s.dirty
+    update(mut s, .AskReset)
+    update(mut s, .Confirm)
+    assert s.prefs == prefs.Prefs.new() && s.dirty && s.message == "Settings reset"
+}
+
+test "AltTab's settings are converted, or nothing changes" {
+    let s = fresh()
+    update(mut s, .Imported(.None))
+    assert !s.dirty && !s.notice.is_empty()
+    update(mut s, .Imported(.Some("not a plist")))
+    assert !s.dirty && s.notice == "Failed to import settings"
+    update(mut s, .Imported(.Some("<plist version=\"1.0\"><dict><key>vimKeysEnabled</key><string>true</string></dict></plist>")))
+    assert s.dirty && s.prefs.controls.vim_keys && s.message == "Settings imported" && s.notice == ""
+}

@@ -10,7 +10,7 @@ priv const TITLE_BAR: f32 = 52.0
 /// The node the recorder focuses to receive keys.
 pub fn capture_id() -> ui.Id { ui.key("root").child("capture") }
 
-priv fn direction_of(lang: l10n.Lang) -> ui.Direction {
+fn direction_of(lang: l10n.Lang) -> ui.Direction {
     if lang.rtl() { .RightToLeft } else { .LeftToRight }
 }
 
@@ -72,6 +72,10 @@ priv fn content(mut v: ui.View<Msg>, s: State, c: Palette) {
                 if !s.notice.is_empty() {
                     let st = v.style(ui.Style { bg: .Some(c.card), border: .Some(c.warning), border_w: 1.0, radius: 8.0, pad: ui.Insets.xy(12.0, 8.0) })
                     v.row("notice", ui.Box { style: st }) { mut v => label(mut v, "text", s.notice, c.warning, 12.0) }
+                }
+                if !s.message.is_empty() {
+                    let st = v.style(ui.Style { bg: .Some(c.card), border: .Some(c.accent), border_w: 1.0, radius: 8.0, pad: ui.Insets.xy(12.0, 8.0) })
+                    v.row("message", ui.Box { style: st }) { mut v => label(mut v, "text", s.message, c.text, 12.0) }
                 }
                 page_body(mut v, s, c)
             }
@@ -179,5 +183,6 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         v.spacer("capture", .Fixed(1.0), .Fixed(1.0))
         v.on_input { move e => recorder_reply(move e, s.layout) }
         if s.popup is .Some(p) { popup_menu(mut v, s, p, c) }
+        if s.dialog is .Some(d) { dialog_box(mut v, s, d.clone(), c) }
     }
 }

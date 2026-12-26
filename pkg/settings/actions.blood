@@ -1,0 +1,104 @@
+/// What needs the system: the file dialogs behind export and import, and asking AltTab for its settings.
+namespace settings
+
+/// AltTab's preferences as `prefs.from_alttab` reads them, or `.None` when this user has none. An
+/// importer for `run`.
+pub fn alttab_export() -> Option<str> needs { std.sys.Process } {
+    let cmd = std.sys.command("/usr/bin/defaults")
+    for a in ["export", "com.lwouis.alt-tab-macos", "-"] { cmd.args.push(a.clone()) }
+    try {
+        let out = std.sys.Process.run(cmd)?
+        // A domain that was never written exports as an empty dictionary, not as an error.
+        if out.stdout.contains("<key>") { .Some(out.stdout.clone()) } else { .None }
+    } catch {
+        std.sys.IoError { .. } => .None
+        std.sys.Nonzero { .. } => .None
+    }
+}
+
+/// Whether `text` can replace the settings. A file that is empty, or that sets nothing we know and has
+/// problems, or that has a syntax error, is more likely the wrong file than a wish for the defaults.
+pub fn importable(text: str) -> bool {
+    if text.trim().is_empty() { return false }
+    let (p, warnings) = prefs.parse(text)
+    for w in warnings {
+        if w.message.starts_with("syntax error") { return false }
+    }
+    warnings.is_empty() || p != prefs.Prefs.new()
+}
+
+priv fn write_file(path: str, text: str) -> bool needs { std.sys.Fs } {
+    try {
+        let dir = parent_of(path)
+        if !dir.is_empty() { std.sys.Fs.make_dir_all(dir)? }
+        std.sys.Fs.write_atomic(path, std.bytes.of_str(text))?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+/// Saves a copy of the settings where the user says, comments included.
+priv fn export_file(mut file: ConfigFile, mut s: State) needs { std.sys.Fs, ui.desktop.Host } {
+    file.sync(mut s, false)
+    let options = ui.desktop.SaveFileOptions { default_name: .Some("alttab.toml"), allowed_extensions: ["toml"] }
+    try {
+        let .Some(path) = ui.desktop.save_file(options)? else { return }
+        if write_file(path, prefs.update_toml(file.seen, savable(s.prefs))) {
+            s.message = l10n.text(s.lang, .SettingsExported)
+        } else {
+            s.notice = l10n.text(s.lang, .ExportFailed)
+        }
+    } catch {
+        ui.desktop.Error.Unsupported => s.notice = l10n.text(s.lang, .ExportFailed)
+        ui.desktop.Error.InvalidUrl { .. } => s.notice = l10n.text(s.lang, .ExportFailed)
+        ui.desktop.Error.InvalidInput { .. } => s.notice = l10n.text(s.lang, .ExportFailed)
+        ui.desktop.Error.Failed { .. } => s.notice = l10n.text(s.lang, .ExportFailed)
+    }
+}
+
+/// The text of the file the user picks, `.None` when they cancel. `""` when it can't be read.
+priv fn pick_file() -> Option<str> needs { std.sys.Fs, ui.desktop.Host } {
+    let options = ui.desktop.OpenFileOptions { allowed_extensions: ["toml"] }
+    try {
+        let .Some(paths) = ui.desktop.open_files(options)? else { return .None }
+        if paths.is_empty() { return .None }
+        .Some(std.sys.Fs.read_text(paths[0])?)
+    } catch {
+        ui.desktop.Error.Unsupported => .Some("")
+        ui.desktop.Error.InvalidUrl { .. } => .Some("")
+        ui.desktop.Error.InvalidInput { .. } => .Some("")
+        ui.desktop.Error.Failed { .. } => .Some("")
+        std.sys.IoError { .. } => .Some("")
+        std.Malformed { .. } => .Some("")
+    }
+}
+
+/// Replaces the config file with the one the user picks, and loads it.
+priv fn import_file(mut file: ConfigFile, mut s: State) needs { std.sys.Fs, ui.desktop.Host } {
+    let .Some(text) = pick_file() else { return }
+    if !importable(text) || !write_file(file.path, text) {
+        s.notice = l10n.text(s.lang, .ImportFailed)
+        return
+    }
+    file.sync(mut s, true)
+    s.message = l10n.text(s.lang, .SettingsImported)
+}
+
+/// `apply`, for every message the window can send: the ones that need a dialog or AltTab do that
+/// first. `alttab` answers with AltTab's preferences, as `alttab_export` does.
+pub fn ConfigFile.handle(mut file: ConfigFile, mut s: State, move msg: Msg, alttab: () -> Option<str>) needs { std.sys.Fs, ui.desktop.Host } {
+    match msg {
+        .Export => export_file(mut file, mut s)
+        .ImportFile => import_file(mut file, mut s)
+        .Confirm => {
+            if s.dialog is .Some(.ImportAltTab) {
+                let xml = alttab()
+                file.apply(mut s, .Imported(xml))
+            } else {
+                file.apply(mut s, .Confirm)
+            }
+        }
+        _ => file.apply(mut s, move msg)
+    }
+}

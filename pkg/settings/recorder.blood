@@ -154,6 +154,18 @@ pub fn set_string(mut p: prefs.Prefs, slot: Slot, shortcut: u64, value: str) {
     }
 }
 
+/// One recorder: a slot, and the shortcut it belongs to (`0` for a control).
+@derive(Copy, Eq, Show)
+pub struct Binding {
+    pub slot: Slot
+    pub at: u64 = 0
+}
+
+pub fn binding_name(b: Binding, lang: l10n.Lang) -> str {
+    if b.slot == .Hold || b.slot == .Next { return l10n.fill(lang, .ShortcutNumber, [("number", "${b.at + 1}")]) }
+    l10n.text(lang, b.slot.title())
+}
+
 /// Two bindings that the same key press would reach.
 @derive(Eq, Show)
 pub struct Clash {
@@ -161,6 +173,8 @@ pub struct Clash {
     pub slot: Slot
     /// The shortcut for `Hold`/`Next`; `0` for a control.
     pub shortcut: u64 = 0
+    /// The binding that could be unassigned to settle it; arrow and vim keys can't be.
+    pub other: Option<Binding> = .None
 }
 
 priv fn trigger_of(s: prefs.Shortcut) -> keys.Combo {
@@ -181,7 +195,7 @@ pub fn clashes(p: prefs.Prefs, lang: l10n.Lang) -> Vec<Clash> {
         for j in 0..i {
             if !p.shortcuts[j].next.is_empty() && trigger_of(p.shortcuts[j]) == mine {
                 let message = l10n.fill(lang, .ClashShortcuts, [("keys", mine.symbols()), ("first", "${j + 1}"), ("second", "${i + 1}")])
-                out.push(Clash { message, slot: .Next, shortcut: i })
+                out.push(Clash { message, slot: .Next, shortcut: i, other: .Some(Binding { slot: .Next, at: j }) })
             }
         }
     }
@@ -197,13 +211,13 @@ pub fn clashes(p: prefs.Prefs, lang: l10n.Lang) -> Vec<Clash> {
             if same(string_of(p, slots[b], 0), key) {
                 let first = l10n.text(lang, slots[b].title())
                 let message = l10n.fill(lang, .ClashActions, [("keys", shown.clone()), ("first", first), ("second", action.clone())])
-                out.push(Clash { message, slot: slots[a] })
+                out.push(Clash { message, slot: slots[a], other: .Some(Binding { slot: slots[b] }) })
             }
         }
         for i in 0..p.shortcuts.len() {
             if same(p.shortcuts[i].next, key) {
                 let message = l10n.fill(lang, .ClashShortcutAction, [("keys", shown.clone()), ("number", "${i + 1}"), ("action", action.clone())])
-                out.push(Clash { message, slot: slots[a] })
+                out.push(Clash { message, slot: slots[a], other: .Some(Binding { slot: .Next, at: i }) })
             }
         }
         if p.controls.arrow_keys {
@@ -222,4 +236,32 @@ pub fn clashes(p: prefs.Prefs, lang: l10n.Lang) -> Vec<Clash> {
         }
     }
     out
+}
+
+/// The binding that the keys now in `b` take from, if any.
+pub fn conflict_of(p: prefs.Prefs, b: Binding) -> Option<Binding> {
+    let slots = control_slots()
+    if b.slot == .Hold || b.slot == .Next {
+        if b.at >= p.shortcuts.len() || p.shortcuts[b.at].next.is_empty() { return .None }
+        let mine = trigger_of(p.shortcuts[b.at])
+        for j in 0..p.shortcuts.len() {
+            if j != b.at && !p.shortcuts[j].next.is_empty() && trigger_of(p.shortcuts[j]) == mine {
+                return .Some(Binding { slot: .Next, at: j })
+            }
+        }
+        if b.slot == .Next {
+            for slot in slots {
+                if same(p.shortcuts[b.at].next, string_of(p, slot, 0)) { return .Some(Binding { slot }) }
+            }
+        }
+        return .None
+    }
+    let key = string_of(p, b.slot, 0)
+    for slot in slots {
+        if slot != b.slot && same(string_of(p, slot, 0), key) { return .Some(Binding { slot }) }
+    }
+    for i in 0..p.shortcuts.len() {
+        if same(p.shortcuts[i].next, key) { return .Some(Binding { slot: .Next, at: i }) }
+    }
+    .None
 }

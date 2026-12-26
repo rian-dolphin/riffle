@@ -68,16 +68,26 @@ fn recorder(mut v: ui.View<Msg>, s: State, slot: Slot, at: u64, c: Palette) {
 
 fn keys_row(mut v: ui.View<Msg>, s: State, slot: Slot, at: u64, c: Palette, found: Vec<Clash>) {
     let help: str = ""
+    let other: Option<Binding> = .None
     for clash in found {
         let same = clash.slot == slot || (slot == .Hold && clash.slot == .Next)
         let mine = slot != .Hold && slot != .Next || clash.shortcut == at
-        if same && mine && slot != .Hold { help = clash.message.clone() }
+        if same && mine && slot != .Hold {
+            help = clash.message.clone()
+            other = clash.other
+        }
     }
     let key = "$slot"
     v.row(key, ui.Box { style: v.style(ui.Style { pad: ui.Insets.xy(12.0, 7.0) }), align: .Center, gap: 8.0, min_h: 38.0 }) { mut v =>
         v.col("labels", ui.Box { gap: 3.0 }) { mut v =>
             label(mut v, "title", l10n.text(s.lang, slot.title()), c.text)
             if !help.is_empty() { label(mut v, "clash", help, c.warning, 11.0) }
+            if other is .Some(b) {
+                v.row("settle", ui.Box { align: .Center }) { mut v =>
+                    let title = l10n.fill(s.lang, .UnassignOther, [("name", binding_name(b, s.lang))])
+                    push_button(mut v, "unassign", title, c, .SetKeys { slot: b.slot, at: b.at, keys: "" })
+                }
+            }
         }
         recorder(mut v, s, slot, at, c)
     }

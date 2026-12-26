@@ -30,6 +30,15 @@ pub struct Recording {
     pub peak: keys.Mods = keys.Mods {}
 }
 
+/// A question the window asks before going on.
+@derive(Eq, Show)
+pub enum Dialog {
+    Reset
+    ImportAltTab
+    /// The keys just recorded in `mine` were already `other`'s. `previous` is what `mine` held.
+    Conflict { mine: Binding, other: Binding, previous: str }
+}
+
 /// Something the window asks the system to open.
 @derive(Copy, Eq, Show)
 pub enum Link { SourceCode, AltTab, Blood, ConfigInEditor, ConfigInFinder }
@@ -43,6 +52,7 @@ pub struct State {
     pub shortcut: u64 = 0
     pub exception: u64 = 0
     pub popup: Option<Popup> = .None
+    pub dialog: Option<Dialog> = .None
     pub recording: Option<Recording> = .None
     /// `prefs` changed and hasn't been written.
     pub dirty: bool = false
@@ -54,6 +64,8 @@ pub struct State {
     pub preferred: Vec<str> = []
     /// A load or save problem, shown above the page.
     pub notice: str = ""
+    /// What the last import, export or reset did, shown until the next change.
+    pub message: str = ""
     pub version: str = ""
     pub config_path: str = ""
     /// Running applications, offered when adding an exception.
@@ -87,6 +99,14 @@ pub enum Msg {
     Title { at: u64, ix: u64, text: str }
     RemoveTitle { at: u64, ix: u64 }
     Open(Link)
+    AskReset
+    AskImportAltTab
+    Confirm
+    CancelDialog
+    /// AltTab's preferences, `.None` when it has none.
+    Imported(Option<str>)
+    Export
+    ImportFile
     Tick
     Quit
     Ignore
@@ -106,8 +126,66 @@ pub fn State.reload(mut s: State, move p: prefs.Prefs) {
     s.dirty = false
     s.popup = .None
     s.recording = .None
+    s.dialog = .None
+    s.keep_selection()
+}
+
+priv fn State.keep_selection(mut s: State) {
     if s.shortcut != GESTURE && s.shortcut >= s.prefs.shortcuts.len() { s.shortcut = 0 }
     if s.exception >= s.prefs.exceptions.len() { s.exception = 0 }
+}
+
+/// Asks about the keys now in `mine` when they are also something else's.
+priv fn State.check_conflict(mut s: State, mine: Binding, move previous: str) {
+    s.dialog = .None
+    if conflict_of(s.prefs, mine) is .Some(other) {
+        s.dialog = .Some(.Conflict { mine, other, previous })
+    }
+}
+
+priv fn confirm(mut s: State) {
+    let .Some(d) = s.dialog else { return }
+    match d.clone() {
+        .Reset => {
+            s.prefs = prefs.Prefs.new()
+            s.relang()
+            s.keep_selection()
+            s.dirty = true
+            s.dialog = .None
+            s.message = l10n.text(s.lang, .SettingsReset)
+        }
+        // The host answers this one with `Imported`.
+        .ImportAltTab => {}
+        .Conflict { mine, other, previous } => {
+            set_string(mut s.prefs, other.slot, other.at, "")
+            s.dirty = true
+            s.check_conflict(mine, previous)
+        }
+    }
+}
+
+priv fn imported(mut s: State, xml: Option<str>) {
+    s.dialog = .None
+    let .Some(text) = xml else {
+        s.notice = l10n.text(s.lang, .NothingToImport)
+        return
+    }
+    try {
+        let (p, warnings) = prefs.from_alttab(text)?
+        s.prefs = p
+        s.relang()
+        s.keep_selection()
+        s.dirty = true
+        s.notice = ""
+        let count = warnings.len()
+        s.message = if count == 0 {
+            l10n.text(s.lang, .SettingsImported)
+        } else {
+            l10n.fill(s.lang, .ImportedWithProblems, [("count", "$count")])
+        }
+    } catch {
+        prefs.BadExport { .. } => s.notice = l10n.text(s.lang, .ImportFailed)
+    }
 }
 
 priv fn record(mut s: State, r: Recording, result: Recorded) {
@@ -115,9 +193,12 @@ priv fn record(mut s: State, r: Recording, result: Recorded) {
         .Pending(peak) => s.recording = .Some(Recording { slot: r.slot, at: r.at, peak })
         .Abort => s.recording = .None
         .Commit(keys) => {
+            let previous = string_of(s.prefs, r.slot, r.at)
+            let cleared = keys.is_empty()
             set_string(mut s.prefs, r.slot, r.at, keys)
             s.recording = .None
             s.dirty = true
+            if !cleared { s.check_conflict(Binding { slot: r.slot, at: r.at }, previous) }
         }
     }
 }
@@ -125,6 +206,7 @@ priv fn record(mut s: State, r: Recording, result: Recorded) {
 pub fn update(mut s: State, move msg: Msg) {
     match msg {
         .Show(page) => {
+            s.message = ""
             s.page = page
             s.search = ""
             s.popup = .None
@@ -136,6 +218,7 @@ pub fn update(mut s: State, move msg: Msg) {
             s.recording = .None
         }
         .Set { field, at, value } => {
+            s.message = ""
             let before = get(s.prefs, field, at)
             if access(mut s.prefs, field, at, .Some(value)) != before { s.dirty = true }
             if field == .Language { s.relang() }
@@ -147,6 +230,7 @@ pub fn update(mut s: State, move msg: Msg) {
         }
         .CloseMenu => s.popup = .None
         .Record { slot, at } => {
+            s.message = ""
             s.popup = .None
             s.recording = .Some(Recording { slot, at })
         }
@@ -245,7 +329,27 @@ pub fn update(mut s: State, move msg: Msg) {
             }
         }
         .Open(link) => s.open = .Some(link)
-        .Tick | .Ignore | .Quit => {}
+        .AskReset => {
+            s.popup = .None
+            s.recording = .None
+            s.dialog = .Some(.Reset)
+        }
+        .AskImportAltTab => {
+            s.popup = .None
+            s.recording = .None
+            s.dialog = .Some(.ImportAltTab)
+        }
+        .Confirm => confirm(mut s)
+        .CancelDialog => {
+            if s.dialog is .Some(.Conflict { mine, previous, .. }) {
+                set_string(mut s.prefs, mine.slot, mine.at, previous)
+                s.dirty = true
+            }
+            s.dialog = .None
+        }
+        .Imported(xml) => imported(mut s, xml)
+        // The host shows the file dialogs.
+        .Export | .ImportFile | .Tick | .Ignore | .Quit => {}
     }
 }
 

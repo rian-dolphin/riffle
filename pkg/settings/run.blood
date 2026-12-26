@@ -59,41 +59,45 @@ priv fn start(move options: Options, mut file: ConfigFile, dark: bool, move layo
 }
 
 /// Runs the settings window until it is closed. `0`, or `2` when no window could be opened.
-pub fn run(move options: Options) -> u8 needs { ui.WindowHost, MacSys, std.sys.Fs, std.sys.Process } {
-    let quit_after = options.quit_after_ms
-    let file = ConfigFile.at(options.config_path)
-    let state = start(move options, mut file, system_is_dark(), keyboard_layout(), preferred_languages())
-    let runner = ui.app.Runner.open<ui.app.Main, Msg>()
-    defer runner.close()
-    let opened = false
-    while runner.next(mut state,
-        { s, mut shell =>
-            shell.window_with(ui.app.MAIN, l10n.text(s.lang, .SettingsWindowTitle), window_spec(s.dark))
-            shell.every("poll", std.time.millis(POLL_MS), .Tick)
-            if quit_after > 0 { shell.every("quit", std.time.millis(quit_after.to_i64()), .Quit) }
-        },
-        { _, s, mut v => draw(s, mut v) },
-        { mut s, move msg, mut cmds =>
-            match msg {
-                .Quit => cmds.quit()
-                .Tick => {
-                    s.dark = system_is_dark()
-                    file.sync(mut s, false)
+/// `alttab` is the importer behind "Import from AltTab": AltTab's preferences as XML, or `.None`
+/// when there are none. `alttab_export` is the real one.
+pub fn run(move options: Options, alttab: () -> Option<str>) -> u8 needs { ui.WindowHost, MacSys, std.sys.Fs, std.sys.Process, ui.desktop.DesktopSys } {
+    provide { ui.desktop.Host.Live } {
+        let quit_after = options.quit_after_ms
+        let file = ConfigFile.at(options.config_path)
+        let state = start(move options, mut file, system_is_dark(), keyboard_layout(), preferred_languages())
+        let runner = ui.app.Runner.open<ui.app.Main, Msg>()
+        defer runner.close()
+        let opened = false
+        while runner.next(mut state,
+            { s, mut shell =>
+                shell.window_with(ui.app.MAIN, l10n.text(s.lang, .SettingsWindowTitle), window_spec(s.dark))
+                shell.every("poll", std.time.millis(POLL_MS), .Tick)
+                if quit_after > 0 { shell.every("quit", std.time.millis(quit_after.to_i64()), .Quit) }
+            },
+            { _, s, mut v => draw(s, mut v) },
+            { mut s, move msg, mut cmds =>
+                match msg {
+                    .Quit => cmds.quit()
+                    .Tick => {
+                        s.dark = system_is_dark()
+                        file.sync(mut s, false)
+                    }
+                    .Record { slot, at } => {
+                        s.layout = keyboard_layout()
+                        file.handle(mut s, .Record { slot, at }, alttab)
+                        cmds.focus(capture_id())
+                    }
+                    _ => file.handle(mut s, move msg, alttab)
                 }
-                .Record { slot, at } => {
-                    s.layout = keyboard_layout()
-                    file.apply(mut s, .Record { slot, at })
-                    cmds.focus(capture_id())
+                if s.open is .Some(link) {
+                    s.open = .None
+                    open_target(file.path, link)
                 }
-                _ => file.apply(mut s, move msg)
-            }
-            if s.open is .Some(link) {
-                s.open = .None
-                open_target(file.path, link)
-            }
-        })
-    {
-        opened = true
+            })
+        {
+            opened = true
+        }
+        if !opened && runner.open_error_count() > 0 { 2 } else { 0 }
     }
-    if !opened && runner.open_error_count() > 0 { 2 } else { 0 }
 }

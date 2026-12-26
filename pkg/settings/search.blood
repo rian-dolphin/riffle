@@ -7,6 +7,8 @@ pub enum Target {
     Setting(Field)
     Keys(Slot)
     Exceptions
+    /// Export, import and reset.
+    Backup
 }
 
 /// Lowercases ASCII, Latin-1 and Cyrillic, which covers the capitals our languages start words with.
@@ -54,6 +56,15 @@ priv fn haystack(t: Target, lang: l10n.Lang) -> str {
             "$title $words"
         }
         .Exceptions => l10n.text(lang, .SearchWordsExceptions)
+        .Backup => {
+            let text = ""
+            let words: [l10n.Key; 5] = [.BackupSection, .ExportSettings, .ImportSettings, .ImportFromAltTab, .ResetSettings]
+            for k in words {
+                text.push(" ")
+                text.push(l10n.text(lang, k))
+            }
+            text
+        }
     }
 }
 
@@ -70,6 +81,7 @@ pub fn search(query: str, lang: l10n.Lang) -> Vec<Target> {
     all.push(.Keys(.Next))
     for slot in control_slots() { all.push(.Keys(slot)) }
     all.push(.Exceptions)
+    all.push(.Backup)
     for t in all {
         if matches(haystack(t, lang), query) { out.push(t) }
     }
@@ -81,5 +93,6 @@ pub fn page_of(t: Target) -> Page {
         .Setting(f) => info(f).page
         .Keys(_) => .Shortcuts
         .Exceptions => .Exceptions
+        .Backup => .General
     }
 }

@@ -21,12 +21,13 @@ priv fn shoot(mut s: settings.State, path: str, h: f32 = settings.WINDOW_H) -> b
 }
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, settings.MacSys, std.sys.Host } {
+    provide { ui.WindowHost, ui.desktop.DesktopSys, settings.MacSys, std.sys.Host } {
         let args = std.os.args()
         if args.is_empty() { return 2 }
         if args[0] == "--window" {
             if args.len() < 2 { return 2 }
-            return settings.run(settings.Options { config_path: args[1].clone(), version: "dev", quit_after_ms: 3000 })
+            let options = settings.Options { config_path: args[1].clone(), version: "dev", quit_after_ms: 3000 }
+            return settings.run(move options) { => settings.alttab_export() }
         }
         let dir = args[0].clone()
         let p = if args.len() > 1 {
@@ -68,6 +69,16 @@ pub fn main() -> u8 {
             settings.update(mut s, .AddTitle(0))
             settings.update(mut s, .OpenMenu { kind: .AddException, anchor: settings.Anchor { x: if lang.rtl() { 20.0 } else { 747.0 }, y: 69.0, w: 93.0, h: 24.0 } })
             if !shoot(mut s, "$dir/add-$mode.png") { return 1 }
+            settings.update(mut s, .CloseMenu)
+            settings.update(mut s, .Show(.General))
+            settings.update(mut s, .AskReset)
+            if !shoot(mut s, "$dir/reset-$mode.png") { return 1 }
+            settings.update(mut s, .CancelDialog)
+            settings.update(mut s, .Show(.Shortcuts))
+            settings.update(mut s, .SelectShortcut(0))
+            settings.update(mut s, .Record { slot: .CloseWindow, at: 0 })
+            settings.update(mut s, .RecordKey { key: "m", held: keys.Mods {} })
+            if !shoot(mut s, "$dir/conflict-$mode.png") { return 1 }
         }
         0
     }

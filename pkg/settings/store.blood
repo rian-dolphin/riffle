@@ -49,7 +49,7 @@ pub fn ConfigFile.sync(mut file: ConfigFile, mut s: State, first: bool) needs { 
     file.seen = text
 }
 
-priv fn parent_of(path: str) -> str {
+fn parent_of(path: str) -> str {
     std.path.parent(path) ?? ""
 }
 

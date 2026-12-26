@@ -29,6 +29,25 @@ priv fn general_page(mut v: ui.View<Msg>, s: State, c: Palette) {
             push_button(mut v, "reveal", l10n.text(s.lang, .ShowInFinder), c, .Open(.ConfigInFinder))
         }
     }
+    section_title(mut v, "backup-title", l10n.text(s.lang, .BackupSection), c)
+    backup_card(mut v, s, c)
+}
+
+priv fn backup_card(mut v: ui.View<Msg>, s: State, c: Palette) {
+    card(mut v, "backup", c) { mut v =>
+        form_row(mut v, "file", l10n.text(s.lang, .BackupHelp), "", c) { mut v =>
+            push_button(mut v, "export", l10n.text(s.lang, .ExportSettings), c, .Export)
+            push_button(mut v, "import", l10n.text(s.lang, .ImportSettings), c, .ImportFile)
+        }
+        divider(mut v, "l1", c)
+        form_row(mut v, "alttab", l10n.text(s.lang, .ImportFromAltTab), l10n.text(s.lang, .ImportFromAltTabHelp), c) { mut v =>
+            push_button(mut v, "alttab", l10n.text(s.lang, .ImportAction), c, .AskImportAltTab)
+        }
+        divider(mut v, "l2", c)
+        form_row(mut v, "reset", l10n.text(s.lang, .ResetSettings), "", c) { mut v =>
+            danger_button(mut v, "reset", l10n.text(s.lang, .ResetAction), c, .AskReset)
+        }
+    }
 }
 
 priv fn appearance_page(mut v: ui.View<Msg>, s: State, c: Palette) {
@@ -311,6 +330,7 @@ priv fn results_page(mut v: ui.View<Msg>, s: State, c: Palette) {
                             .Exceptions => form_row(mut v, "exceptions", l10n.text(s.lang, .PageExceptions), l10n.text(s.lang, .ExceptionsSearchHelp), c) { mut v =>
                                 push_button(mut v, "open", l10n.text(s.lang, .EditEllipsis), c, .Show(.Exceptions))
                             }
+                            .Backup => backup_card(mut v, s, c)
                         }
                     }
                 }
