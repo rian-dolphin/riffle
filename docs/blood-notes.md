@@ -11,6 +11,7 @@ Measured with Blood 0.0.23 on macOS 26.6, arm64. No C or Objective-C shim has be
 - C constants such as `NSWorkspaceDidActivateApplicationNotification` are addresses: `@c_symbol("X") fn x() -> std.ffi.Ptr<Obj>;`, then read the pointer.
 - Reading C memory without `std.Unsafe`: bind `memcpy` once per type, `fn peek_obj(mut dst: Obj, src: std.ffi.Ptr<Obj>, n: u64) = "memcpy";`. `mut dst` passes its address.
 - C strings: `c"note:"` literals; `std.ffi.CStr.from_str(s)?` inside `provide { std.mem.Arena } { .. }`.
+- A C variadic argument must be marked: `fn fcntl(fd: i32, cmd: i32, ...arg: i32) -> i32`. Unmarked, arm64 passes it where C does not look, and nothing complains.
 - `@indirect` (calls through an address) forces `std.Unsafe` onto every `main` above it, so prefer real symbols.
 
 ## Private frameworks

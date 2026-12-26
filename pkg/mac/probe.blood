@@ -1,36 +1,163 @@
-/// `mac.probe`: prints what this Mac looks like through this package, with timings. Read-only.
+/// Prints what this Mac looks like through `mac`, with timings. Changes nothing.
+///
+/// - `probe`: apps, screens, Spaces and windows, then every regular app's own account of its windows.
+/// - `probe watch [seconds]`: notices as they arrive.
+/// - `probe soak [rounds]`: repeats every read, for a leak check from outside (`ps -o rss`, `leaks`).
 namespace mac.probe
 
+priv const MS: u64 = 1_000_000
+
+priv fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(line) }
+
 priv fn timed<R>(what: str, f: () -> R) -> R needs { std.sys.Stdio } {
-    let t0 = std.perf.now_ns()
+    let t0 = mac.now()
     let out = f()
-    std.sys.Stdio.eprintln("-- $what: ${(std.perf.now_ns() - t0) / 1000} us")
+    say("-- $what: ${(mac.now() - t0) / 1000} us")
     out
 }
 
-pub fn main() needs { std.sys.Stdio } {
-    provide { mac.Sys } { run() }
+pub fn main() needs { std.sys.Stdio, std.sys.Env, std.sys.Threads } {
+    let args = std.os.args()
+    let mode = if args.is_empty() { "" } else { args[0] }
+    let n = if args.len() > 1 { std.num.parse_u64(args[1]) catch { _ => 10 } } else { 10 }
+    provide { mac.Sys } {
+        let hub = mac.Hub.open()
+        if mode == "watch" {
+            watch(mut hub, n)
+        } else if mode == "soak" {
+            soak(mut hub, n)
+        } else {
+            facts()
+            ask_apps(mut hub)
+        }
+        let t0 = mac.now()
+        mac.Hub.close(move hub)
+        say("-- close: ${(mac.now() - t0) / 1000} us")
+    }
 }
 
-priv fn run() needs { mac.Sys, std.sys.Stdio } {
+priv fn facts() needs { mac.Sys, std.sys.Stdio } {
     let apps = timed("apps") { => mac.apps() }
-    for a in apps { if a.kind is .Regular { std.sys.Stdio.eprintln("${a.pid} ${a.bundle_id} ${a.name} hidden=${a.hidden}") } }
-    std.sys.Stdio.eprintln("${apps.len()} apps, front ${mac.frontmost()}")
+    for a in apps { if a.kind is .Regular { say("${a.pid} ${a.bundle_id} ${a.name} hidden=${a.hidden}") } }
+    say("${apps.len()} apps, front ${mac.frontmost()}")
     let screens = timed("screens") { => mac.screens() }
-    for s in screens { std.sys.Stdio.eprintln("$s") }
-    std.sys.Stdio.eprintln("active display ${mac.active_display()}")
-    let displays = timed("displays") { => mac.displays() }
-    let spaces: Vec<u64> = []
-    for d in displays {
-        std.sys.Stdio.eprintln("$d")
-        for s in d.spaces { spaces.push(s.id) }
-    }
-    let ids = timed("window ids") { => mac.window_ids(spaces) }
-    let rows = timed("surfaces") { => mac.surfaces(ids) }
-    std.sys.Stdio.eprintln("${ids.len()} ids, ${rows.len()} rows")
-    for r in rows {
+    for s in screens { say("$s") }
+    let all = timed("survey") { => mac.survey() }
+    for d in all.displays { say("$d") }
+    say("${all.surfaces.len()} surfaces")
+    for r in all.surfaces {
         if r.level == 0 && r.parent.raw == 0 {
-            std.sys.Stdio.eprintln("${r.id.raw} pid ${r.pid} ${r.frame} vis=${r.visible} min=${r.minimized} full=${r.fullscreen} spaces=${mac.spaces_of(r.id)} ${r.title}")
+            say("${r.id.raw} pid ${r.pid} ${r.frame} visible=${r.visible} min=${r.minimized} full=${r.fullscreen} spaces=${mac.spaces_of(r.id)} ${r.title}")
         }
+    }
+}
+
+priv fn regular() -> Vec<i32> needs { mac.Sys } { [a.pid for a in mac.apps() if a.kind is .Regular] }
+
+priv fn ask_apps(mut hub: mac.Hub) needs { mac.Sys, std.sys.Stdio } {
+    let waiting = regular().len()
+    let t0 = mac.now()
+    for pid in regular() { hub.ask(.ReadApp { pid }) }
+    hub.ask(.ReadBadges)
+    while waiting > 0 && mac.now() < t0 + 5000 * MS {
+        hub.wait(0.5)
+        while hub.next() is .Some(n) {
+            let ms = (n.at - t0) / MS
+            match n.news {
+                .AppWindows { pid, read } => {
+                    waiting -= 1
+                    if read is .Some(r) {
+                        say("+$ms ms: app $pid, focused ${r.focused}")
+                        for w in r.windows { say("    $w") }
+                    } else { say("+$ms ms: app $pid did not answer") }
+                }
+                .Badges { badges } => say("+$ms ms: badges $badges")
+                _ => {}
+            }
+        }
+    }
+}
+
+priv fn watch(mut hub: mac.Hub, seconds: u64) needs { mac.Sys, std.sys.Stdio } {
+    hub.watch_windows([s.id for s in mac.survey().surfaces if s.level == 0])
+    for a in mac.apps() { if a.kind is .Regular || a.bundle_id == "com.apple.dock" { hub.ask(.Watch { pid: a.pid }) } }
+    let stop = mac.now() + seconds * 1000 * MS
+    while mac.now() < stop {
+        hub.wait(0.5)
+        while hub.next() is .Some(n) { say("${(n.at / MS) % 1_000_000} ${describe(n.news)}") }
+    }
+}
+
+priv fn soak(mut hub: mac.Hub, rounds: u64) needs { mac.Sys, std.sys.Stdio } {
+    let pids = regular()
+    for i in 0..rounds {
+        let front = mac.survey().surfaces
+        let _ = mac.screens()
+        let waiting: u64 = pids.len()
+        for pid in pids { hub.ask(.ReadApp { pid }) }
+        for s in front {
+            if s.level != 0 || s.frame.w < 100.0 { continue }
+            hub.ask(.Capture { id: s.id, width: 400, height: 300 })
+            hub.ask(.Icon { pid: s.pid, px: 128 })
+            waiting += 2
+        }
+        let stop = mac.now() + 5000 * MS
+        while waiting > 0 && mac.now() < stop {
+            hub.wait(0.5)
+            while hub.next() is .Some(n) {
+                match n.news {
+                    .AppWindows { .. } => { waiting -= 1 }
+                    .Captured { image, .. } => {
+                        waiting -= 1
+                        if image is .Some(img) { img.release() }
+                    }
+                    .Icon { image, .. } => {
+                        waiting -= 1
+                        if image is .Some(img) { img.release() }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        say("round $i done, $waiting unanswered")
+    }
+}
+
+priv fn describe(news: mac.News) -> str {
+    match news {
+        .Apps => "apps changed"
+        .AppActivated { pid } => "activated $pid"
+        .AppHidden { pid } => "hidden $pid"
+        .AppShown { pid } => "shown $pid"
+        .WindowCreated { id } => "created ${id.raw}"
+        .WindowDestroyed { id } => "destroyed ${id.raw}"
+        .WindowMoved { id } => "moved ${id.raw}"
+        .WindowResized { id } => "resized ${id.raw}"
+        .WindowOrderedIn { id } => "ordered in ${id.raw}"
+        .WindowOrderedOut { id } => "ordered out ${id.raw}"
+        .WindowRaised { id } => "raised ${id.raw}"
+        .WindowJoinedSpace { id, space } => "${id.raw} joined space $space"
+        .WindowLeftSpace { id, space } => "${id.raw} left space $space"
+        .SpaceChanged => "space changed"
+        .Screens => "screens changed"
+        .Woke => "woke"
+        .Locked => "locked"
+        .Unlocked => "unlocked"
+        .KeyboardLayout => "keyboard layout changed"
+        .MissionControl { open } => "mission control open=$open"
+        .WindowFocused { pid, id } => "ax focused $pid ${id.raw}"
+        .WindowMain { pid, id } => "ax main $pid ${id.raw}"
+        .WindowTitled { pid, id, title } => "ax title $pid ${id.raw} $title"
+        .WindowAppeared { pid, id } => "ax appeared $pid ${id.raw}"
+        .WindowGone { pid, id } => "ax gone $pid ${id.raw}"
+        .AppWindows { pid, read } => "app $pid: ${if read is .Some(r) { r.windows.len() } else { 0 }} windows"
+        .WindowRead { id, .. } => "read ${id.raw}"
+        .WindowsFound { pid, windows } => "found ${windows.len()} in $pid"
+        .Badges { badges } => "$badges"
+        .Survey { .. } => "survey"
+        .Surfaces { rows, .. } => "${rows.len()} surfaces"
+        .Captured { id, .. } => "captured ${id.raw}"
+        .Icon { pid, .. } => "icon $pid"
+        .Lost => "lost events"
     }
 }

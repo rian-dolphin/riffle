@@ -26,7 +26,7 @@ pub shareable extern service Sys {
     priv fn alloc_c(n: u64) -> u64 = "malloc";
     priv fn free_c(p: u64) = "free";
     priv fn pipe(@ptr mut fds: [i32]) -> i32 = "pipe";
-    priv fn fcntl(fd: i32, cmd: i32, arg: i32) -> i32 = "fcntl";
+    priv fn fcntl(fd: i32, cmd: i32, ...arg: i32) -> i32 = "fcntl";
     priv fn close_fd(fd: i32) -> i32 = "close";
     priv fn read_record(fd: i32, mut s: Record, n: u64) -> i64 = "read";
     priv fn write_record(fd: i32, s: Record, n: u64) -> i64 = "write";
