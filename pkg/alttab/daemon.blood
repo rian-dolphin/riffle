@@ -379,7 +379,6 @@ priv fn Daemon.on_time(mut d: Daemon) needs { World, std.sys.Stdio, std.sys.Fs, 
         d.soon.retain { s => s.at > now / MS }
     }
     if d.session is .Some(s) {
-        if !d.app.is_visible() && s.show_at <= now { d.present() }
         d.watch_keys(now)
     }
     if now >= d.next_poll {
@@ -585,9 +584,16 @@ priv fn Daemon.on_picture(mut d: Daemon, id: model.WindowId, tag: u64, image: Op
 priv fn Daemon.take_orders(mut d: Daemon) needs { World, std.sys.Stdio } {
     loop {
         let orders = Shared.with_mutex(d.board) { mut b => std.mem.replace(mut b.orders, []) }
-        if orders.is_empty() { return }
+        if orders.is_empty() { break }
         for o in orders { d.carry_out(o) }
     }
+    d.show_when_due()
+}
+
+/// Shows the panel once its delay is over. Only called with every order carried out: when the release is
+/// already here, the panel never appears.
+priv fn Daemon.show_when_due(mut d: Daemon) needs { World, std.sys.Stdio } {
+    if d.session is .Some(s) && !d.app.is_visible() && s.show_at <= mac.now() { d.present() }
 }
 
 priv fn Daemon.carry_out(mut d: Daemon, o: Order) needs { World, std.sys.Stdio } {
@@ -717,7 +723,7 @@ priv fn Daemon.open(mut d: Daemon, o: Order, slot: u64, search: bool, reverse: b
         d.log("open $slot: $titles")
     }
     d.session = .Some(s)
-    if delay == 0 { d.present() }
+    if d.app.is_visible() { d.present() }
     // Behind the first frame: whatever changed unannounced shows a moment later.
     d.feed(.Refresh)
     d.hub.ask(.ReadBadges)
@@ -727,13 +733,15 @@ priv fn Daemon.open(mut d: Daemon, o: Order, slot: u64, search: bool, reverse: b
 priv fn Daemon.present(mut d: Daemon) needs { World, std.sys.Stdio } {
     let .Some(s) = std.mem.replace(mut d.session, .None) else { return }
     let first = !d.app.is_visible()
+    let t0 = mac.now()
     let scene = compose(mut s, d.prefs, d.spaces, d.lang, d.app.has_glass(), d.can_record, mut d.images)
     let at = scene.grid.panel
+    let t1 = mac.now()
     d.app.show(move scene)
     if first {
         let now = mac.now()
         Shared.with_mutex(d.board) { mut b => b.machine.shown(b.bindings, now / MS) }
-        d.log("shown ${(now - s.pressed_at) / 1000} us after the key, ${(now - std.num.max(s.show_at, s.pressed_at)) / 1000} us after it was due")
+        d.log("shown ${(now - s.pressed_at) / 1000} us after the key, ${(now - std.num.max(s.show_at, s.pressed_at)) / 1000} us after it was due: layout ${(t1 - t0) / 1000}, show ${(now - t1) / 1000}")
     }
     // The tap only swallows clicks while there is a panel for them to be outside of.
     Shared.with_mutex(d.board) { mut b => b.panel = .Some(at) }
@@ -786,12 +794,16 @@ priv fn Daemon.forget_session(mut d: Daemon, serial: u64) needs { World } {
 /// Switches to the selected window. `at` is when the key that asked for it moved.
 priv fn Daemon.commit(mut d: Daemon, at: u64) needs { World, std.sys.Stdio } {
     let .Some(s) = std.mem.replace(mut d.session, .None) else { return }
+    let t0 = mac.now()
     d.app.hide(d.prefs.appearance.fade_out_animation)
+    let t1 = mac.now()
     let chosen = s.selection.index()
     if chosen is .Some(i) && i < s.shown.rows.len() {
         let w = window_at(s, i)
         d.switch_to(w)
-        d.log("focused ${w.id.raw} ${w.title} ${(mac.now() - at) / 1000} us after the release")
+        let t2 = mac.now()
+        if !w.windowless { d.feed(.Chosen(w.id)) }
+        d.log("focused ${w.id.raw} ${w.title} ${(t2 - at) / 1000} us after the release: hide ${(t1 - t0) / 1000}, focus ${(t2 - t1) / 1000}")
         d.follow_with_cursor(w, s.screen)
     }
     d.forget_session(s.serial)
@@ -810,11 +822,11 @@ priv fn Daemon.follow_with_cursor(d: Daemon, w: model.Window, from: model.Screen
     if moves && w.frame.w > 0.0 { mac.move_cursor(w.frame.x + w.frame.w / 2.0, w.frame.y + w.frame.h / 2.0) }
 }
 
-priv fn Daemon.act_on_selected(mut d: Daemon, action: model.WindowAction) needs { World } {
+priv fn Daemon.act_on_selected(mut d: Daemon, action: model.WindowAction) needs { World, std.sys.Stdio } {
     if d.session is .Some(s) && s.selection.index() is .Some(i) { d.act_on_row(i, action) }
 }
 
-priv fn Daemon.act_on_row(mut d: Daemon, i: u64, action: model.WindowAction) needs { World } {
+priv fn Daemon.act_on_row(mut d: Daemon, i: u64, action: model.WindowAction) needs { World, std.sys.Stdio } {
     let .Some(s) = std.mem.replace(mut d.session, .None) else { return }
     if i < s.shown.rows.len() {
         if s.selection.index() == .Some(i) { s.selection.before_action(s.shown, []) }
@@ -823,11 +835,14 @@ priv fn Daemon.act_on_row(mut d: Daemon, i: u64, action: model.WindowAction) nee
     d.session = .Some(s)
 }
 
-priv fn Daemon.act(mut d: Daemon, w: model.Window, a: model.App, action: model.WindowAction) needs { World } {
+priv fn Daemon.act(mut d: Daemon, w: model.Window, a: model.App, action: model.WindowAction) needs { World, std.sys.Stdio } {
     let pid = w.pid
     let id = w.id
     match action {
-        .Focus => d.switch_to(w)
+        .Focus => {
+            d.switch_to(w)
+            if !w.windowless { d.feed(.Chosen(id)) }
+        }
         .QuitApp => if a.bundle_id != FINDER { mac.quit_app(pid) }
         .ToggleHideApp => mac.set_app_hidden(pid, !a.hidden)
         _ if w.windowless => {}

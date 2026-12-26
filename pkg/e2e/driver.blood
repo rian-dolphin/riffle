@@ -412,6 +412,7 @@ priv fn Rig.run(mut r: Rig, name: str) needs { World, std.sys.Stdio, std.sys.Uni
             r.visit([B, A])
             let lost: u64 = 0
             let worst: u64 = 0
+            let all: u64 = 0
             for i in 0..50u64 {
                 let want = if i % 2 == 0 { B } else { A }
                 let t0 = mac.now()
@@ -419,11 +420,13 @@ priv fn Rig.run(mut r: Rig, name: str) needs { World, std.sys.Stdio, std.sys.Uni
                 tap(F19, HOLD)
                 let_go()
                 let got = r.settle_on(want)
-                worst = std.num.max(worst, (mac.now() - t0) / MS)
+                let took = (mac.now() - t0) / MS
+                worst = std.num.max(worst, took)
+                all += took
                 if got != want { lost += 1 }
             }
             r.check("fifty switches in a row, none lost", lost == 0, "$lost lost")
-            say("     slowest $worst ms until the window's app said it has the keyboard")
+            say("     ${all / 50} ms on average and $worst ms at worst until the window's app said it has the keyboard")
             // No waiting for the app in between: an even number of switches ends where it began.
             r.pause(400)
             r.skip()
