@@ -9,7 +9,10 @@
 ///     tab TITLE     a new window as a tab of the one with the keyboard
 ///     close TITLE
 ///     secure MS     secure input on, as a password field has it, for that long
+///     hang MS       the app stops answering for that long
 ///     drag PATH     the next drag of the mouse in a window carries this file
+///
+/// With `E2E_STAYS` set it refuses to quit when asked, as an app with unsaved work does.
 namespace e2e.window
 
 @derive(Copy)
@@ -46,6 +49,9 @@ priv extern service Ui {
     @objc("close") fn close(w: Obj)
     @objc("setTabbingMode:") fn tabbing(w: Obj, mode: i64)
     @objc("addTabbedWindow:ordered:") fn add_tab(w: Obj, tab: Obj, place: i64)
+    fn usleep(us: u32) -> i32 = "usleep"
+    fn getenv(name: std.ffi.CStr) -> Option<str> = "getenv"
+    @c_symbol("e2e_may_quit") fn may_quit_imp() -> std.ffi.CFn<fn(Obj, Sel, Option<Obj>, Option<Obj>) -> i64>
     fn secure_on() -> i32 = "EnableSecureEventInput"
     fn secure_off() -> i32 = "DisableSecureEventInput"
 
@@ -103,6 +109,12 @@ priv fn reopened(this: Obj, cmd: Sel, app: Option<Obj>, visible: Option<Obj>) ->
     0
 }
 
+/// `applicationShouldTerminate:`
+@c_fn("e2e_may_quit")
+priv fn may_quit(this: Obj, cmd: Sel, app: Option<Obj>, none: Option<Obj>) -> i64 {
+    provide { Ui } { if Ui.getenv(c"E2E_STAYS") is .Some(_) { 0 } else { 1 } }
+}
+
 /// `application:openURLs:`
 @c_fn("e2e_files")
 priv fn files(this: Obj, cmd: Sel, app: Option<Obj>, urls: Option<Obj>) -> i64 {
@@ -119,6 +131,7 @@ priv fn drag_kinds(this: Obj, cmd: Sel, session: Option<Obj>, context: Option<Ob
 priv fn helper() -> Obj needs { Ui } {
     let c = Ui.new_class(Ui.class(c"NSObject"), c"E2eHelper", 0)
     let _ = Ui.method(c, Ui.selector(c"applicationShouldHandleReopen:hasVisibleWindows:"), Ui.reopened_imp(), c"B@:@B")
+    let _ = Ui.method(c, Ui.selector(c"applicationShouldTerminate:"), Ui.may_quit_imp(), c"Q@:@")
     let _ = Ui.method(c, Ui.selector(c"application:openURLs:"), Ui.files_imp(), c"v@:@@")
     let _ = Ui.method(c, Ui.selector(c"draggingSession:sourceOperationMaskForDraggingContext:"), Ui.drag_kinds_imp(), c"Q@:@q")
     Ui.add_class(c)
@@ -180,6 +193,11 @@ priv fn Desk.obey(mut d: Desk, line: str) needs { Ui, std.sys.Stdio } {
             if d.secure_until == 0 { let _ = Ui.secure_on() }
             d.secure_until = std.perf.now_ns() + std.num.min(std.num.parse_u64(rest) ?? 0, 5000) * 1_000_000
             say("secure on")
+        }
+        "hang" => {
+            say("hangs")
+            let end = std.perf.now_ns() + std.num.min(std.num.parse_u64(rest) ?? 0, 15_000) * 1_000_000
+            while std.perf.now_ns() < end { let _ = Ui.usleep(50_000) }
         }
         "drag" => { d.cargo = rest }
         _ => say("what is '$line'?")
