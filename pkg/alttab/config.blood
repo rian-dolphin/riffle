@@ -5,6 +5,9 @@ namespace alttab
 /// login items alone, so a test can't disturb the real one.
 priv const CONFIG_VAR: str = "ALTTAB_CONFIG"
 
+/// Makes the daemon quit by itself, so that a test that dies leaves nothing running.
+priv const SECONDS_VAR: str = "ALTTAB_SECONDS"
+
 priv struct Paths { config: str, socket: str, is_test: bool }
 
 priv fn find_paths() -> Paths needs { std.sys.Env } {

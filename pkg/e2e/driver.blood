@@ -1,0 +1,567 @@
+/// The driver: starts a daemon with a config of its own, two test apps, and checks what each gesture ends in.
+///
+///     e2e ALTTAB WINDOW_APP FOLDER [CASE...]
+///
+/// The shortcuts are ctrl+alt with F19 or F18, which nothing uses, and every other app is an exception, so
+/// only the test windows are listed. The app that was in front gets it back.
+namespace e2e
+
+priv const MS: u64 = 1_000_000
+priv const F19: u16 = 0x50
+priv const F18: u16 = 0x4F
+priv const CTRL: u64 = 0x4_0000
+priv const ALT: u64 = 0x8_0000
+priv const SHIFT: u64 = 0x2_0000
+priv const HOLD: u64 = 0xC_0000
+
+@derive(Copy)
+@repr(C) priv struct Point { x: f64, y: f64 }
+
+priv extern service Post {
+    fn key(source: u64, code: u16, down: bool) -> u64 = "CGEventCreateKeyboardEvent"
+    fn mouse(source: u64, kind: u32, move at: Point, button: u32) -> u64 = "CGEventCreateMouseEvent"
+    fn set_flags(e: u64, flags: u64) = "CGEventSetFlags"
+    fn set_text(e: u64, n: u64, @ptr chars: [u16]) = "CGEventKeyboardSetUnicodeString"
+    fn post(at: u32, e: u64) = "CGEventPost"
+    fn release(e: u64) = "CFRelease"
+    fn kill(pid: i32, signal: i32) -> i32 = "kill"
+    fn idle(state: i32, kind: u32) -> f64 = "CGEventSourceSecondsSinceLastEventType"
+}
+
+priv linear struct Rig {
+    hub: mac.Hub
+    folder: str
+    alttab: str
+    daemon: Option<std.sys.IoChild>
+    alpha: std.sys.IoChild
+    beta: std.sys.IoChild
+    /// How much of the daemon's log earlier checks have used up.
+    read: u64 = 0
+    failed: u64 = 0
+    passed: u64 = 0
+}
+
+priv bundle World = { mac.Sys, Post }
+
+priv fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(line) }
+
+priv fn send(code: u16, down: bool, flags: u64) needs { Post } {
+    let e = Post.key(0, code, down)
+    Post.set_flags(e, flags)
+    Post.post(0, e)
+    Post.release(e)
+}
+
+priv fn click(kind: u32, x: f64, y: f64) needs { Post } {
+    let e = Post.mouse(0, kind, Point { x, y }, 0)
+    Post.set_flags(e, 0)
+    Post.post(0, e)
+    Post.release(e)
+}
+
+priv fn hold() needs { Post } {
+    send(59, true, CTRL)
+    send(58, true, HOLD)
+}
+
+priv fn let_go() needs { Post } {
+    send(58, false, CTRL)
+    send(59, false, 0)
+}
+
+priv fn tap(code: u16, flags: u64) needs { Post } {
+    send(code, true, flags)
+    send(code, false, flags)
+}
+
+/// Lets the run loop turn, for macOS's news of the front app.
+priv fn Rig.pause(mut r: Rig, ms: u64) needs { mac.Sys } {
+    let end = mac.now() + ms * MS
+    while mac.now() < end {
+        r.hub.wait(0.01)
+        mac.pump_app_kit()
+        while r.hub.next() is .Some(_) {}
+    }
+}
+
+/// The title of the window with the keyboard, asked of its app.
+priv fn Rig.focused(mut r: Rig) -> str needs { mac.Sys } {
+    let pid = mac.frontmost()
+    if pid == 0 { return "" }
+    r.hub.ask(.ReadApp { pid, want: [], tabs: 0 })
+    let end = mac.now() + 500 * MS
+    while mac.now() < end {
+        r.hub.wait(0.01)
+        mac.pump_app_kit()
+        while r.hub.next() is .Some(n) {
+            if n.news is .AppWindows { pid: p, read } && p == pid && read is .Some(a) {
+                for w in a.windows { if a.focused == .Some(w.id) { return w.title.clone() } }
+                return ""
+            }
+        }
+    }
+    ""
+}
+
+/// Waits up to a second for `title` to have the keyboard; answers what does.
+priv fn Rig.settle_on(mut r: Rig, title: str) -> str needs { mac.Sys } {
+    let end = mac.now() + 1000 * MS
+    let now = ""
+    while mac.now() < end {
+        now = r.focused()
+        if now == title { return now }
+        r.pause(10)
+    }
+    now
+}
+
+priv fn Rig.check(mut r: Rig, what: str, ok: bool, detail: str) needs { std.sys.Stdio } {
+    if ok { r.passed += 1 } else { r.failed += 1 }
+    say("${if ok { "ok  " } else { "FAIL" }} $what${if ok { "" } else { ": $detail" }}")
+}
+
+priv fn Rig.expect_front(mut r: Rig, what: str, title: str) needs { mac.Sys, std.sys.Stdio } {
+    let got = r.settle_on(title)
+    r.check(what, got == title, "'$got' has the keyboard, not '$title'")
+}
+
+priv fn read_log(folder: str, name: str) -> str needs { std.sys.Fs } {
+    std.sys.Fs.read_text("$folder/$name") catch {
+        std.sys.IoError { .. } => ""
+        std.Malformed { .. } => ""
+    }
+}
+
+/// Waits for a line of the daemon's trace that holds `text`, after the last one found.
+priv fn Rig.heard(mut r: Rig, text: str, ms: u64) -> Option<str> needs { mac.Sys, std.sys.Fs } {
+    let end = mac.now() + ms * MS
+    loop {
+        let log = read_log(r.folder, "daemon.log")
+        if r.read <= log.len() {
+            let fresh = log[r.read..].clone()
+            let at: u64 = 0
+            for line in fresh.lines() {
+                at += line.len() + 1
+                if line.contains(text) {
+                    r.read += at
+                    return .Some(line.clone())
+                }
+            }
+        }
+        if mac.now() >= end { return .None }
+        r.pause(10)
+    }
+}
+
+/// Forgets the trace so far.
+priv fn Rig.skip(mut r: Rig) needs { mac.Sys, std.sys.Fs } { r.read = read_log(r.folder, "daemon.log").len() }
+
+priv fn child(program: str, args: [str], log: str, env: Option<Vec<str>>) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command(program)
+    for a in args { cmd.args.push(a.clone()) }
+    cmd.env = env.clone()
+    std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+        stdin: .Null, stdout: .File { path: log.clone(), append: true }, stderr: .File { path: log.clone(), append: true }, own_group: true, reset_sigpipe: true,
+    })?
+}
+
+priv const CONFIG: str = """
+[general]
+menubar_icon_shown = false
+start_at_login = false
+language = "en"
+
+[appearance]
+window_display_delay_ms = 0
+size = "medium"
+theme = "dark"
+
+[[shortcuts]]
+hold = "ctrl+alt"
+next = "f19"
+
+[[shortcuts]]
+hold = "ctrl+alt"
+next = "f18"
+apps = "active"
+
+"""
+
+/// The config text: `change` replaces a piece of the base, and every app but ours is left out.
+priv fn config(change: (str, str)) -> str needs { mac.Sys } {
+    let out = if change.0 == "" { CONFIG.clone() } else { CONFIG.replace(change.0, change.1) }
+    for a in mac.apps() {
+        if a.kind is .Prohibited || a.bundle_id == "" { continue }
+        out.push("[[exceptions]]\nbundle_id = \"${a.bundle_id}\"\nhide = \"always\"\n\n")
+    }
+    out
+}
+
+priv fn Rig.configure(mut r: Rig, change: (str, str)) needs { mac.Sys, std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write_atomic("${r.folder}/config.toml", std.bytes.of_str(config(change)))?
+}
+
+priv fn Rig.start_daemon(mut r: Rig) needs { mac.Sys, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    let env: Vec<str> = ["ALTTAB_CONFIG=${r.folder}/config.toml", "ALTTAB_TRACE=1", "ALTTAB_SECONDS=240"]
+    for name in ["HOME", "PATH", "TMPDIR", "USER"] { if std.sys.Env.var(name) is .Some(v) { env.push("$name=$v") } }
+    let started = child(r.alttab, [], "${r.folder}/daemon.log", .Some(env))?
+    if move std.mem.replace(mut r.daemon, .Some(started)) is .Some(old) { old.abort() }
+    // Up once it lists every test window.
+    let end = mac.now() + 5000 * MS
+    while mac.now() < end {
+        r.pause(50)
+        if r.listed().len() >= 4 { return }
+    }
+}
+
+/// The test windows as `alttab list` has them.
+priv fn Rig.listed(r: Rig) -> Vec<ipc.Row> needs { std.sys.Unix, std.sys.Net, std.sys.Poll } {
+    match (ipc.ask("${r.folder}/sock", .List, 3000) ?? .Done) {
+        .Windows { rows } => [w.clone() for w in rows if w.title.starts_with("e2e ")]
+        _ => []
+    }
+}
+
+priv fn Rig.row(r: Rig, title: str) -> Option<ipc.Row> needs { std.sys.Unix, std.sys.Net, std.sys.Poll } {
+    for w in r.listed() { if w.title == title { return .Some(w.clone()) } }
+    .None
+}
+
+priv fn Rig.act(r: Rig, title: str, action: model.WindowAction) needs { std.sys.Unix, std.sys.Net, std.sys.Poll } {
+    if r.row(title) is .Some(w) { let _ = ipc.ask("${r.folder}/sock", .Act { action, window: model.WindowId { raw: w.id } }, 3000) ?? .Done }
+}
+
+/// Puts the windows in a known order of use: the last title ends up in front.
+priv fn Rig.visit(mut r: Rig, titles: [str]) needs { World, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } {
+    for t in titles {
+        r.act(t, .Focus)
+        let _ = r.settle_on(t)
+        // Visits closer together than this count as one app raising all its windows.
+        r.pause(300)
+    }
+    r.skip()
+}
+
+priv const A: str = "e2e Apple"
+priv const B: str = "e2e Banana"
+priv const C: str = "e2e Cherry"
+priv const D: str = "e2e Damson"
+
+priv fn Rig.run(mut r: Rig, name: str) needs { World, std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Process, std.sys.Env } fails { std.sys.IoError } {
+    say("-- $name")
+    r.visit([C, D, B, A])
+    match name {
+        "quick" => {
+            hold()
+            tap(F19, HOLD)
+            let_go()
+            r.expect_front("a quick tap goes to the previous window of the same app", B)
+            r.visit([D, A])
+            hold()
+            tap(F19, HOLD)
+            let_go()
+            r.expect_front("and to one of another app", D)
+        }
+        "cycle" => {
+            hold()
+            for _ in 0..3 {
+                tap(F19, HOLD)
+                r.pause(60)
+            }
+            let_go()
+            r.expect_front("three taps go three windows back", C)
+        }
+        "back" => {
+            hold()
+            tap(F19, HOLD)
+            r.pause(40)
+            tap(F19, HOLD)
+            r.pause(40)
+            send(56, true, HOLD | SHIFT)
+            r.pause(40)
+            send(56, false, HOLD)
+            r.pause(40)
+            let_go()
+            r.expect_front("shift steps back", B)
+            r.visit([A])
+            hold()
+            send(56, true, HOLD | SHIFT)
+            tap(F19, HOLD | SHIFT)
+            send(56, false, HOLD)
+            let_go()
+            r.expect_front("opening with shift starts from the end", C)
+        }
+        "escape" => {
+            hold()
+            tap(F19, HOLD)
+            r.pause(80)
+            tap(53, HOLD)
+            r.check("Escape closes the panel", r.heard("cancelled", 500) is .Some(_), "no cancel in the trace")
+            let_go()
+            r.expect_front("and switches nothing", A)
+        }
+        "arrows" => {
+            hold()
+            tap(F19, HOLD)
+            r.pause(60)
+            tap(124, HOLD | 0x80_0000)
+            r.pause(40)
+            tap(124, HOLD | 0x80_0000)
+            r.pause(40)
+            tap(123, HOLD | 0x80_0000)
+            r.pause(40)
+            let_go()
+            r.expect_front("arrows move the selection", D)
+        }
+        "act" => {
+            hold()
+            tap(F19, HOLD)
+            r.pause(100)
+            tap(46, HOLD)
+            r.pause(900)
+            r.check("m minimizes the selected window", r.row(B) is .Some(w) && w.minimized, "${r.row(B)}")
+            tap(46, HOLD)
+            r.pause(900)
+            r.check("and m again brings it back", r.row(B) is .Some(w) && !w.minimized, "${r.row(B)}")
+            tap(53, HOLD)
+            let_go()
+            r.visit([D, A])
+            hold()
+            tap(F19, HOLD)
+            r.pause(100)
+            tap(13, HOLD)
+            r.pause(700)
+            r.check("w closes the selected window", r.row(D) is .None, "it is still listed")
+            let_go()
+            r.expect_front("and the next one is selected", B)
+        }
+        "search" => {
+            hold()
+            tap(F19, HOLD)
+            r.pause(80)
+            tap(1, HOLD)
+            let_go()
+            r.pause(150)
+            for code in [8u16, 4, 14] { tap(code, 0) }
+            r.pause(150)
+            tap(36, 0)
+            r.expect_front("typing 'che' and Return goes to Cherry", C)
+            r.visit([A])
+            hold()
+            tap(F19, HOLD)
+            tap(1, HOLD)
+            let_go()
+            for code in [2u16, 0, 46] { tap(code, 0) }
+            tap(36, 0)
+            r.expect_front("and so does typing without waiting for the panel", D)
+            r.pause(100)
+            let leaked = false
+            for log in ["alpha.log", "beta.log"] {
+                for line in read_log(r.folder, log).lines() { if line.contains(" key ") { leaked = true } }
+            }
+            r.check("no letter reached a window", !leaked, "see the test apps' logs")
+        }
+        "minimized" => {
+            r.act(B, .ToggleMinimize)
+            r.pause(900)
+            r.visit([D, A])
+            hold()
+            for _ in 0..2 {
+                tap(F19, HOLD)
+                r.pause(60)
+            }
+            let_go()
+            r.expect_front("a minimized window comes back", B)
+            r.pause(700)
+            r.check("and is no longer minimized", r.row(B) is .Some(w) && !w.minimized, "${r.row(B)}")
+            r.act(D, .ToggleHideApp)
+            r.pause(500)
+            r.visit([A])
+            r.check("a hidden app's window is listed as hidden", r.row(D) is .Some(w) && w.hidden, "${r.row(D)}")
+            hold()
+            tap(F19, HOLD)
+            r.pause(60)
+            tap(F19, HOLD)
+            r.pause(60)
+            let line = r.heard("open 0", 200) ?? ""
+            r.check("and shown", line.contains(D), line)
+            tap(53, HOLD)
+            let_go()
+            r.act(D, .Focus)
+            r.expect_front("and switching to it unhides the app", D)
+        }
+        "reload" => {
+            r.configure(("next = \"f19\"", "next = \"f20\""))?
+            let told = r.heard("config", 2500) is .Some(_)
+            r.check("a changed config is read while running", told, "not within 2.5 s")
+            hold()
+            tap(0x5A, HOLD)
+            let_go()
+            r.expect_front("and its new shortcut works", B)
+            std.sys.Fs.write_atomic("${r.folder}/config.toml", std.bytes.of_str("[[shortcuts]\nhold = "))?
+            r.pause(1500)
+            r.visit([A])
+            hold()
+            tap(0x5A, HOLD)
+            let_go()
+            r.expect_front("a broken file keeps the last good settings", B)
+            r.configure(("", ""))?
+            r.pause(1500)
+        }
+        "fifty" => {
+            r.visit([B, A])
+            let lost: u64 = 0
+            let worst: u64 = 0
+            for i in 0..50u64 {
+                let want = if i % 2 == 0 { B } else { A }
+                let t0 = mac.now()
+                hold()
+                tap(F19, HOLD)
+                let_go()
+                let got = r.settle_on(want)
+                worst = std.num.max(worst, (mac.now() - t0) / MS)
+                if got != want { lost += 1 }
+            }
+            r.check("fifty switches in a row, none lost", lost == 0, "$lost lost")
+            say("     slowest $worst ms until the window's app said it has the keyboard")
+            // No waiting for the app in between: an even number of switches ends where it began.
+            r.pause(400)
+            r.skip()
+            for _ in 0..50u64 {
+                hold()
+                tap(F19, HOLD)
+                let_go()
+                r.pause(30)
+            }
+            r.pause(500)
+            let seen: u64 = 0
+            while r.heard("focused", 0) is .Some(_) { seen += 1 }
+            r.check("fifty more, 30 ms apart, all acted on", seen == 50, "$seen of 50")
+        }
+        "outside" => {
+            let (x, y) = mac.cursor()
+            hold()
+            tap(F19, HOLD)
+            r.pause(150)
+            // On a test window's title bar, above the panel.
+            click(1, 330.0, 20.0)
+            click(2, 330.0, 20.0)
+            r.check("a click outside closes the panel", r.heard("dismissed", 500) is .Some(_), "not in the trace")
+            let_go()
+            r.pause(200)
+            mac.move_cursor(x, y)
+            r.expect_front("and switches nothing", A)
+        }
+        "lost" => {
+            hold()
+            tap(F19, HOLD)
+            r.pause(100)
+            // The release goes missing: only the flags of the next events tell.
+            let_go()
+            r.expect_front("the release commits", B)
+        }
+        "killed" => {
+            hold()
+            tap(F19, HOLD)
+            r.pause(150)
+            if move std.mem.replace(mut r.daemon, .None) is .Some(d) {
+                let _ = Post.kill(d.pid().to_i32(), 9)
+                let _ = d.close_exit() ?? .Unknown
+            }
+            tap(F18, HOLD)
+            let_go()
+            r.pause(300)
+            let log = read_log(r.folder, "alpha.log")
+            r.check("with the daemon killed, keys reach the window in front", log.contains("key $F18"), "F18 didn't arrive")
+            r.start_daemon()?
+        }
+        "shot" => {
+            hold()
+            tap(F19, HOLD)
+            r.pause(600)
+            let at = r.panel_frame()
+            r.check("the panel is on screen", at.w > 0.0, "no panel window")
+            let cmd = std.sys.command("/usr/sbin/screencapture")
+            for a in ["-x", "-R", "${at.x.to_u64()},${at.y.to_u64()},${at.w.to_u64()},${at.h.to_u64()}", "${r.folder}/panel.png"] { cmd.args.push(a.clone()) }
+            let _ = std.sys.Process.run(cmd) catch {
+                std.sys.IoError { .. } => return
+                std.sys.Nonzero { .. } => return
+            }
+            tap(53, HOLD)
+            let_go()
+        }
+        _ => r.check(name, false, "no such case")
+    }
+}
+
+/// Where the daemon's panel is.
+priv fn Rig.panel_frame(r: Rig) -> model.Rect needs { mac.Sys } {
+    let pid = if r.daemon is .Some(d) { d.pid().to_i32() } else { 0 }
+    for s in mac.survey([]).surfaces { if s.pid == pid && s.level == 101 && s.visible { return s.frame } }
+    model.Rect {}
+}
+
+priv const CASES: [str; 13] = ["quick", "cycle", "back", "escape", "arrows", "search", "minimized", "reload", "fifty", "outside", "killed", "shot", "act"]
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Threads } {
+    let args = std.os.args()
+    if args.len() < 3 {
+        say("usage: e2e ALTTAB WINDOW_APP FOLDER [CASE...]")
+        return 2
+    }
+    provide { mac.Sys, Post } {
+        if Post.idle(1, std.u32.MAX) < 20.0 && std.sys.Env.var("E2E_ANYWAY") is .None {
+            say("someone is using this Mac; not now")
+            return 3
+        }
+        try { drive(args)? } catch {
+            e => {
+                say("$e")
+                1
+            }
+        }
+    }
+}
+
+priv fn drive(args: Vec<str>) -> u8 needs { World, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Threads } fails { std.sys.IoError } {
+    mac.join_app_kit()
+    let before = mac.frontmost()
+    let folder = args[2].clone()
+    std.sys.Fs.make_dir_all(folder)?
+    for f in ["daemon.log", "alpha.log", "beta.log"] { std.sys.Fs.write_atomic("$folder/$f", [])? }
+    let life = "240"
+    let beta = child(args[1], [life.clone(), D], "$folder/beta.log", .None)?
+    let alpha = child(args[1], [life, A, B, C], "$folder/alpha.log", .None) catch {
+        e => {
+            beta.abort()
+            fail e
+        }
+    }
+    let hub = mac.Hub.open()
+    let r = Rig { hub, folder, alttab: args[0].clone(), daemon: .None, alpha, beta }
+    r.pause(800)
+    let outcome = try { r.all(args)? }
+    // Whatever happened, no modifier stays down.
+    let_go()
+    send(56, false, 0)
+    let Rig { hub, daemon, alpha, beta, failed, passed, .. } = r
+    if move daemon is .Some(d) { d.abort() }
+    alpha.abort()
+    beta.abort()
+    let end = mac.now() + 300 * MS
+    while mac.now() < end { hub.wait(0.01) }
+    // `focus` with no window brings the app itself forward.
+    if before != 0 { hub.focus(before, model.WindowId { raw: 0 }, false) }
+    mac.Hub.close(move hub)
+    say("$passed passed, $failed failed")
+    if outcome is .Err(e) { fail e }
+    if failed == 0 { 0 } else { 1 }
+}
+
+priv fn Rig.all(mut r: Rig, args: Vec<str>) needs { World, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    r.configure(("", ""))?
+    r.start_daemon()?
+    r.check("the daemon lists the test windows", r.listed().len() == 4, "${r.listed()}")
+    let cases: Vec<str> = if args.len() > 3 { args[3..].to_vec() } else { [c.clone() for c in CASES] }
+    for c in cases { r.run(c)? }
+}

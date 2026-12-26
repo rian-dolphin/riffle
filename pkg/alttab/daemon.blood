@@ -41,6 +41,8 @@ priv linear struct Daemon {
     can_record: bool
     permissions_shown: bool = false
     next_poll: u64 = 0
+    /// When to quit unasked; see `SECONDS_VAR`.
+    ends_at: u64
     /// The hold key was up at the last look, though the switcher is waiting for that.
     hold_was_up: bool = false
     next_hold_check: u64 = 0
@@ -88,6 +90,7 @@ priv fn daemon(paths: Paths) -> u8 needs { World, std.sys.Stdio, std.sys.Env, st
         board: Shared.new_mutex(Board { bindings }), tap: .None, command_tab: .None, settings_child: .None,
         lang: l10n.choose(p.general.language, mac.languages()), prefs: p,
         state: track.State.new(mac.own_pid()), own_exe: mac.exe_path(), can_control: mac.can_control(), can_record: mac.can_record(),
+        ends_at: if std.sys.Env.var(SECONDS_VAR) is .Some(n) { mac.now() + (std.num.parse_u64(n) ?? 0) * 1_000_000_000 } else { std.u64.MAX },
     }
     d.apply_prefs()
     d.start()
@@ -381,6 +384,7 @@ priv fn Daemon.on_time(mut d: Daemon) needs { World, std.sys.Stdio, std.sys.Fs, 
     }
     if now >= d.next_poll {
         d.next_poll = now + POLL_NS
+        if now >= d.ends_at { d.quitting = true }
         d.poll()
     }
 }

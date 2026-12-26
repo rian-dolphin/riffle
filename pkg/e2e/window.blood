@@ -1,0 +1,83 @@
+/// The test app: opens one window per argument, prints which one has the keyboard and every key and click
+/// it gets, and quits by itself.
+///
+///     e2e.window SECONDS TITLE...
+namespace e2e.window
+
+@derive(Copy)
+@repr(transparent) priv struct Obj { priv raw: u64 }
+
+@derive(Copy)
+@repr(C) priv struct Box4 { x: f64, y: f64, w: f64, h: f64 }
+
+priv extern service Ui {
+    fn class(name: std.ffi.CStr) -> Obj = "objc_getClass"
+    fn pool_push() -> u64 = "objc_autoreleasePoolPush"
+    fn pool_pop(t: u64) = "objc_autoreleasePoolPop"
+    @objc("alloc") fn alloc(c: Obj) -> Obj
+    @objc("initWithBytes:length:encoding:") fn text(s: Obj, @ptr b: [u8], n: u64, encoding: u64) -> Obj
+    @objc("UTF8String") fn utf8(s: Obj) -> Option<str>
+    @objc("sharedApplication") fn app(c: Obj) -> Obj
+    @objc("setActivationPolicy:") fn policy(a: Obj, p: i64) -> bool
+    @objc("finishLaunching") fn launch(a: Obj)
+    @objc("activateIgnoringOtherApps:") fn activate(a: Obj, on: bool)
+    @objc("keyWindow") fn key_window(a: Obj) -> Option<Obj>
+    @objc("isActive") fn is_active(a: Obj) -> bool
+    @objc("nextEventMatchingMask:untilDate:inMode:dequeue:") fn next(a: Obj, mask: u64, until: Obj, mode: Obj, take: bool) -> Option<Obj>
+    @objc("sendEvent:") fn send(a: Obj, e: Obj)
+    @objc("dateWithTimeIntervalSinceNow:") fn date(c: Obj, s: f64) -> Obj
+    @objc("type") fn kind(e: Obj) -> u64
+    @objc("keyCode") fn code(e: Obj) -> u16
+    @objc("initWithContentRect:styleMask:backing:defer:") fn window(w: Obj, move r: Box4, style: u64, backing: u64, lazy: bool) -> Obj
+    @objc("setReleasedWhenClosed:") fn keep(w: Obj, on: bool)
+    @objc("setTitle:") fn set_title(w: Obj, t: Obj)
+    @objc("title") fn title(w: Obj) -> Obj
+    @objc("setBackgroundColor:") fn paint(w: Obj, c: Obj)
+    @objc("colorWithSRGBRed:green:blue:alpha:") fn color(c: Obj, r: f64, g: f64, b: f64, a: f64) -> Obj
+    @objc("makeKeyAndOrderFront:") fn show(w: Obj, from: Option<Obj>)
+}
+
+priv fn ns(s: str) -> Obj needs { Ui } { Ui.text(Ui.alloc(Ui.class(c"NSString")), std.bytes.of_str(s), s.len(), 4) }
+
+priv fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("${std.perf.now_ns() / 1000} $line") }
+
+pub fn main() needs { std.sys.Stdio, std.sys.Env } {
+    let args = std.os.args()
+    provide { Ui } {
+        let app = Ui.app(Ui.class(c"NSApplication"))
+        let _ = Ui.policy(app, 0)
+        Ui.launch(app)
+        let end = std.perf.now_ns() + (std.num.parse_u64(args.get(0) ?? "5") ?? 5) * 1_000_000_000
+        for i in 1..args.len() {
+            let k = i.to_f64()
+            // Titled, closable, miniaturizable, resizable.
+            let w = Ui.window(Ui.alloc(Ui.class(c"NSWindow")), Box4 { x: 200.0 + k * 60.0, y: 420.0 - k * 50.0, w: 760.0, h: 460.0 }, 15, 2, false)
+            Ui.keep(w, false)
+            Ui.set_title(w, ns(args[i]))
+            Ui.paint(w, Ui.color(Ui.class(c"NSColor"), 0.25 * k, 0.75 - 0.15 * k, 0.9 - 0.2 * k, 1.0))
+            Ui.show(w, .None)
+        }
+        Ui.activate(app, true)
+        let mode = ns("kCFRunLoopDefaultMode")
+        let was = ""
+        while std.perf.now_ns() < end {
+            let token = Ui.pool_push()
+            if Ui.next(app, std.u64.MAX, Ui.date(Ui.class(c"NSDate"), 0.05), mode, true) is .Some(e) {
+                match Ui.kind(e) {
+                    10 => say("key ${Ui.code(e)}")
+                    11 => say("release ${Ui.code(e)}")
+                    1 => say("click")
+                    2 => say("click released")
+                    _ => {}
+                }
+                Ui.send(app, e)
+            }
+            let now = if Ui.is_active(app) && Ui.key_window(app) is .Some(w) { Ui.utf8(Ui.title(w)) ?? "" } else { "" }
+            if now != was {
+                say("keyboard in '$now'")
+                was = now
+            }
+            Ui.pool_pop(token)
+        }
+    }
+}

@@ -1,0 +1,16 @@
+/// `e2e`: drives a real daemon against windows of its own, with synthetic keys. Not part of the app.
+Package {
+    name: "e2e"
+    version: "0.1.0"
+    entry: "e2e.main"
+    deps: [
+        Dep { name: "model" }
+        Dep { name: "prefs" }
+        Dep { name: "ipc", allow_ffi: true, caps: [.Fs, .Net, .Clock] }
+        Dep { name: "mac", allow_ffi: true, caps: [.Stdio, .Env, .Clock, .Process, .Scheduler] }
+    ]
+    ffi: Ffi {
+        symbols: ["*"]
+        macos: Link { frameworks: ["AppKit", "CoreGraphics", "ApplicationServices"] }
+    }
+}
