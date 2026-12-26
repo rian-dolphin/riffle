@@ -46,3 +46,15 @@ loop {
 ## A `for` binder of a `std.Copy` type parameter isn't copied
 
 In `fn pick<T: std.Copy>(all: Vec<T>, mut out: T)`, `for c in all { out = c }` is refused with `unsupported ownership: a value that is kept ... must be owned`. Write `out = c.clone()` (seen in 0.0.23).
+
+## `ui` as an external dependency
+
+It fetches at the toolchain's tag and builds first time (`Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }`). Things that weren't obvious:
+
+- A program that depends on a workspace package using `ui` needs `ui` in its own `deps` too, with that `allow_ffi`/`allow_callbacks`, and `allow_ffi: true` on the package in between. Otherwise: `cannot provide ui.WindowHost: package does not declare capability .Ffi`.
+- No window is needed for screenshots: `ui.Window.open(.., .Headless {})`, `Scene.step_host_with`, `present_offscreen`, `screenshot(path)`. For tests, `ui.FakeShell` + `Scene.input_with` routes real clicks and keys. Modifier-only events go through `ui.engine.dispatch_host_event_with` with `EV_MODS`.
+- There is no query for the system's light/dark setting; `pkg/settings/appearance.blood` asks CoreFoundation.
+- `ui.InputEvent` has no hardware key code (the `HostEvent` does), only the character, so a shortcut recorder has to map characters back to keys with `UCKeyTranslate`.
+- Cmd chords owned by the menu bar (Q, W, H, M) never reach the app.
+- `ui.kit.slider` takes `ui.tokens` colors (its dark accent is red), so it doesn't fit a Mac-looking window.
+- `blood build -o DIR` where `DIR` is an existing directory fails with only `native link failed ... errno 21`.
