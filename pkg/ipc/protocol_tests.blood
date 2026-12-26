@@ -62,3 +62,10 @@ test "any bytes are refused or read, never a crash" (seed: u64, mut t: std.Tape)
     // Either way of answering is fine; trapping is not.
     assert request_error(line) != .Some(.TooLong)
 }
+
+test "a shortcut number no settings can have is refused here" {
+    assert request_error(std.bytes.of_str("{\"v\":1,\"op\":\"show\",\"shortcut\":8}")) is .None
+    for n in ["9", "18446744073709551615"] {
+        assert request_error(std.bytes.of_str("{\"v\":1,\"op\":\"show\",\"shortcut\":$n}")) == .Some(.Garbled)
+    }
+}
