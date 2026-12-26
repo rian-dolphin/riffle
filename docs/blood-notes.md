@@ -69,5 +69,5 @@ It fetches at the toolchain's tag and builds first time (`Dep { name: "ui", sour
 - A `@c_fn` can't be called from Blood except in `main`, a test or a library root. To exercise one, send its message.
 - A class with a non-object method (`CGPoint` result) needs its own `class_addMethod` binding: the `CFn<..>` type is part of the signature.
 - A `CATextLayer` given an `NSAttributedString` that doesn't fit draws *nothing* unless the string has a paragraph style with a truncating line break; `truncationMode` alone only works for plain strings.
-- `CGWindowListCreateImageFromArray` still works on macOS 26, takes window ids front to back, and needs no permission for our own windows. Put a window of our own behind glass to see it blur something.
+- `CGWindowListCreateImageFromArray` still works on macOS 26, and takes window ids front to back. (Tried only from a terminal that has Screen Recording permission.) Put a window of our own behind glass to see it blur something.
 - `[f(x) for ..]`, tuples and mixed literals often need a type on the binding (`untyped_literal`): annotate the `let`.
