@@ -18,6 +18,11 @@ pub struct Facts {
     pub search: bool = false
     /// The front app is an exception that ignores shortcuts.
     pub ignored: bool = false
+    /// A real text field has the keyboard while `search` is on: keys that edit text go on to it, so
+    /// input methods, dead keys and the caret work. Without it they become `Type`, `DeleteChar`, ...
+    pub field: bool = false
+    /// That field is halfway through a character, so every key is the input method's.
+    pub composing: bool = false
 }
 
 @derive(Copy, Eq, Show)
@@ -344,7 +349,9 @@ priv fn Machine.key_in_session(mut m: Machine, b: Bindings, key: u16, mods: Mods
             return
         }
     }
-    if facts.search {
+    if facts.search && facts.field {
+        r.swallow = false
+    } else if facts.search {
         if key == KEY_DELETE {
             r.push(if mods.has(Mods.of(CMD)) { .DeleteAll } else if mods.has(Mods.of(ALT)) { .DeleteWord } else { .DeleteChar })
         } else if mods.has(Mods.of(CMD)) {
@@ -361,7 +368,9 @@ priv fn Machine.key_down(mut m: Machine, b: Bindings, key: u16, mods: Mods, repe
     if !repeat && m.repeat.key != .Some(key) { m.stop_repeat() }
     // Codes past the table's range are never ours, since their release couldn't be tracked.
     if key >= 128 { return }
-    if m.open {
+    if m.open && facts.search && facts.field && facts.composing {
+        // Passed on, and its release too.
+    } else if m.open {
         r.swallow = true
         m.key_in_session(b, key, mods, repeat, ch, facts, mut r)
     } else if repeat {

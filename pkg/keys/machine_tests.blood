@@ -16,12 +16,14 @@ priv struct Rig {
     search: bool = false
     now: u64 = 0
     ignored: bool = false
+    field: bool = false
+    composing: bool = false
     log: Vec<Command> = []
 }
 
 priv fn Rig.new() -> Rig { Rig { m: Machine.new(), b: Bindings.from_prefs(prefs.Prefs.new()) } }
 
-priv fn Rig.facts(r: Rig) -> Facts { Facts { now_ms: r.now, search: r.search, ignored: r.ignored } }
+priv fn Rig.facts(r: Rig) -> Facts { Facts { now_ms: r.now, search: r.search, ignored: r.ignored, field: r.field, composing: r.composing } }
 
 /// Applies the commands as the app would: it owns the search field.
 priv fn Rig.apply(mut r: Rig, out: Reaction) -> bool {
@@ -484,4 +486,39 @@ test "events that are not ours pass without touching the heap" {
     let b = Bindings.from_prefs(prefs.Prefs.new())
     let m = Machine.new()
     assert !typing(mut m, b)
+}
+
+test "a text field with the keyboard gets the typing, and the switcher keeps its own keys" {
+    let r = Rig.new()
+    let _ = r.down(KEY_TAB, OPT)
+    let _ = r.type_key(KEY_S, OPT, 's')
+    // The field is not ready yet: the letter must not reach the app in front.
+    assert r.type_key(KEY_W, OFF, 'w')
+    assert r.log[r.log.len() - 1] == .Type { ch: 'w' }
+    let _ = r.up(KEY_W, OFF)
+    r.field = true
+    let n = r.log.len()
+    assert !r.type_key(KEY_W, OFF, 'w')
+    assert !r.up(KEY_W, OFF)
+    // A dead key types nothing by itself.
+    assert !r.type_key(KEY_GRAVE, OFF, 0)
+    assert !r.down(KEY_DELETE, OFF) && !r.type_key(KEY_V, COMMAND, 'v')
+    assert r.log.len() == n
+    assert r.down(KEY_DOWN, OFF) && r.down(KEY_RETURN, OFF)
+    assert r.log[r.log.len() - 1] == .Commit
+}
+
+test "while an input method composes, Return and the arrows are its own" {
+    let r = Rig.new()
+    let _ = r.down(KEY_TAB, OPT)
+    let _ = r.type_key(KEY_S, OPT, 's')
+    r.field = true
+    r.composing = true
+    let n = r.log.len()
+    for key in [KEY_RETURN, KEY_DOWN, KEY_ESCAPE, KEY_TAB] {
+        assert !r.down(key, OFF) && !r.up(key, OFF)
+    }
+    assert r.log.len() == n
+    r.composing = false
+    assert r.down(KEY_ESCAPE, OFF)
 }
