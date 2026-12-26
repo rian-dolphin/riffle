@@ -68,3 +68,15 @@ test "an event from the future happened now, so nothing measured from it can be 
         Sys.release(e)
     }
 }
+
+test "a tap stopped before it runs doesn't run" {
+    provide { Sys } {
+        if !can_control() { return }
+        let t = Tap.new()
+        t.stop()
+        let from = now()
+        assert t.run(false, 1.0) { _ => .Pass }
+        assert now() - from < 500_000_000
+        t.free()
+    }
+}

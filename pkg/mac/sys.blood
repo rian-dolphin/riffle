@@ -125,6 +125,7 @@ pub shareable extern service Sys {
     priv fn loop_wake(at: u64) = "CFRunLoopWakeUp";
     priv fn source_new(alloc: u64, order: i64, context: SourceContext) -> u64 = "CFRunLoopSourceCreate";
     @c_symbol("mac_on_bell") priv fn on_bell_fn() -> std.ffi.CFn<fn(u64) -> ()>;
+    @c_symbol("mac_on_quit") priv fn on_quit_fn() -> std.ffi.CFn<fn(u64) -> ()>;
     priv fn source_signal(source: u64) = "CFRunLoopSourceSignal";
     priv fn source_end(source: u64) = "CFRunLoopSourceInvalidate";
     priv fn release_raw(x: u64) = "CFRelease";

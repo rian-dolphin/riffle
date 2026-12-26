@@ -47,6 +47,9 @@ pub enum Verdict {
 @derive(Copy)
 @repr(C) priv struct TapMem { keys: u64, detect: u64, absorb: u64, at_loop: u64, armed: u64, swallow: u64, buttons: u64, watching: u64 }
 priv const TAP_BYTES: u64 = 64
+/// After `TapMem`, for as long as the `Tap`: the run-loop source that ends `run`. `CFRunLoopStop` alone is lost on a
+/// loop that isn't running yet, and a signalled source isn't.
+priv const AT_QUIT: u64 = 64
 priv const AT_ARMED: u64 = 32
 priv const AT_SWALLOW: u64 = 40
 priv const AT_WATCHING: u64 = 56
@@ -70,14 +73,29 @@ priv const FIELD_REPEAT: u32 = 8
 priv const FIELD_CODE: u32 = 9
 
 pub fn Tap.new() -> Tap needs { Sys } {
-    let addr = Sys.alloc_c(TAP_BYTES)
+    let addr = Sys.alloc_c(TAP_BYTES + 8)
     let t = Tap { addr }
+    tap_put(t, AT_QUIT, Sys.source_new(0, 0, SourceContext { head: [0; 9], perform: Sys.on_quit_fn() }))
     tap_save(t, TapMem { keys: 0, detect: 0, absorb: 0, at_loop: 0, armed: 0, swallow: 0, buttons: 0, watching: 0 })
     t
 }
 
 /// Only once `run` has returned.
-pub fn Tap.free(t: Tap) needs { Sys } { Sys.free_c(t.addr) }
+pub fn Tap.free(t: Tap) needs { Sys } {
+    let quit = tap_quit(t)
+    Sys.source_end(quit)
+    Sys.release_raw(quit)
+    Sys.free_c(t.addr)
+}
+
+priv fn tap_quit(t: Tap) -> u64 needs { Sys } {
+    let quit: u64 = 0
+    Sys.peek_u64(mut quit, t.addr + AT_QUIT, 8)
+    quit
+}
+
+@c_fn("mac_on_quit")
+priv fn on_quit(_info: u64) { provide { Sys } { Sys.loop_stop(Sys.loop_current()) } }
 
 priv fn tap_load(t: Tap) -> TapMem needs { Sys } {
     let m = TapMem { keys: 0, detect: 0, absorb: 0, at_loop: 0, armed: 0, swallow: 0, buttons: 0, watching: 0 }
@@ -109,6 +127,7 @@ pub fn Tap.run(t: Tap, gestures: bool, seconds: f64, f: (Input) -> Verdict) -> b
     Sys.tap_run({ _proxy, kind, event, _ctx =>
         if kind >= TYPE_OFF {
             t.enable()
+            gone = 0
             let _ = f(Input.Interrupted)
             event
         } else if among(BUTTON_DRAG, kind) {
@@ -126,10 +145,15 @@ pub fn Tap.run(t: Tap, gestures: bool, seconds: f64, f: (Input) -> Verdict) -> b
     }, std.ffi.Ctx.null(), t.addr, length, touchpad) != 0
 }
 
+/// Ends `run`, or the next one when none has started.
 pub fn Tap.stop(t: Tap) needs { Sys } {
+    Sys.source_signal(tap_quit(t))
     let m = tap_load(t)
-    if m.at_loop != 0 { Sys.loop_stop(m.at_loop) }
+    if m.at_loop != 0 { Sys.loop_wake(m.at_loop) }
 }
+
+/// Whether events reach `run` now. Not yet for its first moments, and never without permission.
+pub fn Tap.is_running(t: Tap) -> bool needs { Sys } { tap_load(t).at_loop != 0 }
 
 /// Switches the tap back on if macOS switched it off. Worth calling after waking or unlocking.
 pub fn Tap.enable(t: Tap) needs { Sys } {
@@ -250,6 +274,7 @@ priv fn tap_body(cb: u64, ctx: u64, addr: u64, seconds: f64, gestures: u8) -> u8
             sources.push(source)
         }
         tap_save(t, TapMem { keys, detect, absorb, at_loop: here, armed: 0, swallow: 0, buttons, watching: 0 })
+        Sys.loop_add(here, tap_quit(t), mode)
         let _ = Sys.loop_run(mode, seconds, 0)
         tap_save(t, TapMem { keys: 0, detect: 0, absorb: 0, at_loop: 0, armed: 0, swallow: 0, buttons: 0, watching: 0 })
         for port in [keys, absorb, detect, buttons] { if port != 0 { Sys.port_end(port) } }
