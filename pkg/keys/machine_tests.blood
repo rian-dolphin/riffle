@@ -1,0 +1,487 @@
+/// AltTab's `KeyboardEvents`, `ShortcutModifierResolver` and `KeyRepeatTimer` cases, as outcomes.
+namespace keys
+
+priv const OFF: Mods = Mods {}
+priv const OPT: Mods = Mods { bits: 2 }
+priv const OPT_SHIFT: Mods = Mods { bits: 6 }
+priv const COMMAND: Mods = Mods { bits: 8 }
+priv const KEY_W: u16 = 0x0D
+priv const KEY_Q: u16 = 0x0C
+priv const KEY_M: u16 = 0x2E
+priv const KEY_S: u16 = 0x01
+
+priv struct Rig {
+    m: Machine
+    b: Bindings
+    search: bool = false
+    now: u64 = 0
+    ignored: bool = false
+    log: Vec<Command> = []
+}
+
+priv fn Rig.new() -> Rig { Rig { m: Machine.new(), b: Bindings.from_prefs(prefs.Prefs.new()) } }
+
+priv fn Rig.facts(r: Rig) -> Facts { Facts { now_ms: r.now, search: r.search, ignored: r.ignored } }
+
+/// Applies the commands as the app would: it owns the search field.
+priv fn Rig.apply(mut r: Rig, out: Reaction) -> bool {
+    for c in [out.first, out.second] {
+        let .Some(command) = c else { continue }
+        match command {
+            .Open { search, .. } => { r.search = search }
+            .ToggleSearch => { r.search = !r.search }
+            .Commit | .Cancel => { r.search = false }
+            _ => {}
+        }
+        r.log.push(command)
+    }
+    out.swallow
+}
+
+priv fn Rig.send(mut r: Rig, input: Input) -> bool {
+    let out = r.m.handle(r.b, input, r.facts())
+    r.apply(out)
+}
+
+priv fn Rig.down(mut r: Rig, key: u16, mods: Mods) -> bool { r.send(.KeyDown { key, mods }) }
+
+priv fn Rig.again(mut r: Rig, key: u16, mods: Mods) -> bool { r.send(.KeyDown { key, mods, repeat: true }) }
+
+priv fn Rig.type_key(mut r: Rig, key: u16, mods: Mods, ch: u32) -> bool { r.send(.KeyDown { key, mods, ch }) }
+
+priv fn Rig.up(mut r: Rig, key: u16, mods: Mods) -> bool { r.send(.KeyUp { key, mods }) }
+
+priv fn Rig.flags(mut r: Rig, mods: Mods) { let _ = r.send(.Flags { mods }) }
+
+priv fn Rig.tick(mut r: Rig, now: u64, mods: Mods) {
+    r.now = now
+    let out = r.m.tick(r.b, now, mods)
+    let _ = r.apply(out)
+}
+
+/// The commands since the last call.
+priv fn Rig.took(mut r: Rig) -> Vec<Command> { std.mem.replace(mut r.log, []) }
+
+priv fn opened(shortcut: u64) -> Command { .Open { shortcut, search: false, reverse: false } }
+
+priv const NEXT: Command = Command.Next { wrap: true }
+priv const PREV: Command = Command.Previous { wrap: true }
+
+/// Option down, Tab down, Tab up.
+priv fn summoned() -> Rig {
+    let r = Rig.new()
+    r.flags(OPT)
+    let _ = r.down(KEY_TAB, OPT)
+    let _ = r.up(KEY_TAB, OPT)
+    r
+}
+
+test "hold, tap, release" {
+    let r = summoned()
+    assert r.took() == [opened(0)]
+    r.flags(OFF)
+    assert r.took() == [.Commit]
+    assert r.m.session().is_none()
+}
+
+test "release of the hold before the key" {
+    let r = Rig.new()
+    r.flags(OPT)
+    assert r.down(KEY_TAB, OPT)
+    r.flags(OFF)
+    assert r.up(KEY_TAB, OFF)
+    assert r.took() == [opened(0), .Commit]
+}
+
+test "more taps under one hold advance one session" {
+    let r = summoned()
+    assert r.down(KEY_TAB, OPT)
+    assert r.down(KEY_TAB, OPT)
+    r.flags(OFF)
+    assert r.took() == [opened(0), NEXT, NEXT, .Commit]
+}
+
+test "a lost release is recovered from the key-up's own flags" {
+    let r = Rig.new()
+    r.flags(OPT)
+    let _ = r.down(KEY_TAB, OPT)
+    let _ = r.up(KEY_TAB, OFF)
+    assert r.took() == [opened(0), .Commit]
+}
+
+test "a lost release is settled before the next summon moves the selection" {
+    let r = summoned()
+    assert r.took() == [opened(0)]
+    // Option went up and came down again without the tap seeing the flags change.
+    r.flags(OFF)
+    r.flags(OPT)
+    let _ = r.down(KEY_TAB, OPT)
+    assert r.took() == [.Commit, opened(0)]
+    let lost = summoned()
+    let _ = lost.took()
+    let _ = lost.down(KEY_TAB, OFF)
+    assert lost.took() == [.Commit]
+}
+
+test "another key with the hold up settles a lost release and passes through" {
+    let r = summoned()
+    let _ = r.took()
+    assert !r.down(KEY_W, OFF)
+    assert !r.up(KEY_W, OFF)
+    assert r.took() == [.Commit]
+}
+
+test "escape cancels while open and passes through when closed" {
+    let r = summoned()
+    let _ = r.took()
+    assert r.down(KEY_ESCAPE, OPT)
+    assert r.up(KEY_ESCAPE, OPT)
+    assert r.took() == [.Cancel]
+    r.flags(OFF)
+    assert r.took() == []
+    assert !r.down(KEY_ESCAPE, OFF)
+    assert !r.up(KEY_ESCAPE, OFF)
+    assert r.took() == []
+}
+
+test "close acts on the selection and the release still focuses" {
+    let r = summoned()
+    assert r.down(KEY_W, OPT)
+    assert r.again(KEY_W, OPT)
+    assert r.up(KEY_W, OPT)
+    r.flags(OFF)
+    assert r.took() == [opened(0), .Act(.Close), .Commit]
+}
+
+test "the other window commands" {
+    let r = summoned()
+    let _ = r.took()
+    let _ = r.down(KEY_M, OPT)
+    let _ = r.down(0x03, OPT)
+    let _ = r.down(KEY_Q, OPT)
+    let _ = r.down(KEY_H, OPT)
+    let _ = r.down(KEY_RETURN, OPT)
+    assert r.took() == [.Act(.ToggleMinimize), .Act(.ToggleFullscreen), .Act(.QuitApp), .Act(.ToggleHideApp), .Commit]
+}
+
+test "do-nothing style keeps the session, and bare keys drive it" {
+    let p = prefs.Prefs.new()
+    p.controls.on_release = .Nothing
+    let r = Rig { m: Machine.new(), b: Bindings.from_prefs(p) }
+    r.flags(OPT)
+    let _ = r.down(KEY_TAB, OPT)
+    let _ = r.up(KEY_TAB, OPT)
+    r.flags(OFF)
+    let _ = r.down(KEY_TAB, OFF)
+    let _ = r.down(KEY_RIGHT, OFF)
+    let _ = r.down(KEY_W, OFF)
+    let _ = r.down(KEY_RETURN, OFF)
+    assert r.took() == [opened(0), NEXT, .Move { dir: .Right, wrap: true }, .Act(.Close), .Commit]
+}
+
+test "search style enters search and does not focus on release" {
+    let p = prefs.Prefs.new()
+    p.controls.on_release = .Search
+    let r = Rig { m: Machine.new(), b: Bindings.from_prefs(p) }
+    r.flags(OPT)
+    let _ = r.down(KEY_TAB, OPT)
+    r.flags(OFF)
+    assert r.took() == [.Open { shortcut: 0, search: true, reverse: false }]
+    assert r.m.session() == .Some(0)
+    // Escape closes: the session started in search.
+    let _ = r.down(KEY_ESCAPE, OFF)
+    assert r.took() == [.Cancel]
+}
+
+test "search toggled mid-session: letters type, hold-letters act, escape leaves search first" {
+    let r = summoned()
+    let _ = r.took()
+    let _ = r.down(KEY_S, OPT)
+    assert r.took() == [.ToggleSearch]
+    r.flags(OFF)
+    assert r.took() == []
+    assert r.type_key(KEY_W, OFF, 'w')
+    assert r.type_key(KEY_M, Mods.of(SHIFT), 'M')
+    assert r.type_key(KEY_SPACE, OFF, ' ')
+    assert r.type_key(KEY_DELETE, OFF, 127)
+    assert r.type_key(KEY_DELETE, OPT, 127)
+    assert r.type_key(KEY_DELETE, COMMAND, 127)
+    assert r.type_key(KEY_V, COMMAND, 'v')
+    assert r.down(KEY_TAB, OFF)
+    assert r.took() == [.Type { ch: 'w' }, .Type { ch: 'M' }, .Type { ch: ' ' }, .DeleteChar, .DeleteWord, .DeleteAll, .Paste]
+    let _ = r.type_key(KEY_W, OPT, 0x2211)
+    let _ = r.down(KEY_TAB, OPT)
+    let _ = r.down(KEY_LEFT, OFF)
+    assert r.took() == [.Act(.Close), NEXT, .Move { dir: .Left, wrap: true }]
+    let _ = r.type_key(KEY_ESCAPE, OFF, 27)
+    assert r.took() == [.ToggleSearch]
+    let _ = r.type_key(KEY_ESCAPE, OFF, 27)
+    assert r.took() == [.Cancel]
+}
+
+test "after search is left, a hold-and-tap commits on release again" {
+    let r = summoned()
+    let _ = r.down(KEY_S, OPT)
+    let _ = r.down(KEY_ESCAPE, OPT)
+    let _ = r.took()
+    let _ = r.down(KEY_TAB, OPT)
+    r.flags(OFF)
+    assert r.took() == [NEXT, .Commit]
+}
+
+test "shortcuts sharing the hold switch lists without releasing it" {
+    let r = summoned()
+    let _ = r.down(KEY_GRAVE, OPT)
+    assert r.m.session() == .Some(1)
+    r.flags(OFF)
+    assert r.took() == [opened(0), opened(1), .Commit]
+}
+
+test "a shortcut with another hold takes over a session left open" {
+    let p = prefs.Prefs.new()
+    p.shortcuts[1].hold = "cmd"
+    let r = Rig { m: Machine.new(), b: Bindings.from_prefs(p) }
+    let out = r.m.open_external(r.b, 0)
+    let _ = r.apply(out)
+    r.flags(COMMAND)
+    let _ = r.down(KEY_GRAVE, COMMAND)
+    assert !r.m.is_sticky()
+    r.flags(OFF)
+    assert r.took() == [opened(0), opened(1), .Commit]
+}
+
+test "shift goes back one per press, and tap-with-shift is that same step" {
+    let r = summoned()
+    let _ = r.took()
+    r.flags(OPT_SHIFT)
+    assert r.took() == [PREV]
+    assert r.down(KEY_TAB, OPT_SHIFT)
+    assert r.took() == []
+    let _ = r.down(KEY_TAB, OPT_SHIFT)
+    assert r.took() == [PREV]
+    // Duplicate flags, another modifier's release and a repeat are not presses.
+    r.flags(OPT_SHIFT)
+    r.flags(OPT_SHIFT.or(COMMAND))
+    r.flags(OPT_SHIFT)
+    assert r.took() == []
+    r.flags(OPT)
+    r.flags(OPT_SHIFT)
+    assert r.took() == [PREV]
+}
+
+test "shift held while opening selects from the end" {
+    let r = Rig.new()
+    r.flags(OPT)
+    r.flags(OPT_SHIFT)
+    assert r.down(KEY_TAB, OPT_SHIFT)
+    let _ = r.down(KEY_TAB, OPT_SHIFT)
+    assert r.took() == [.Open { shortcut: 0, search: false, reverse: true }, PREV]
+}
+
+test "a command with a modifier held does not navigate on its release" {
+    let p = prefs.Prefs.new()
+    p.shortcuts[0].hold = "ctrl+shift"
+    p.controls.minimize_window = "cmd+m"
+    for command_first in [false, true] {
+        let r = Rig { m: Machine.new(), b: Bindings.from_prefs(p) }
+        let hold = Mods.of(CTRL | SHIFT)
+        r.flags(hold)
+        let _ = r.down(KEY_TAB, hold)
+        let _ = r.up(KEY_TAB, hold)
+        let _ = r.took()
+        r.flags(hold.or(COMMAND))
+        let _ = r.down(KEY_M, hold.or(COMMAND))
+        assert r.took() == [.Act(.ToggleMinimize)]
+        if command_first { r.flags(hold) }
+        let _ = r.up(KEY_M, if command_first { hold } else { hold.or(COMMAND) })
+        r.flags(hold)
+        assert r.took() == []
+    }
+}
+
+test "every single-modifier change: a modifier binding fires only when its own press completes it" {
+    let bits: [u8; 4] = [CTRL, SHIFT, CMD, ALT]
+    let checked: u64 = 0
+    for binding_set in 1..16 {
+        for before_set in 0..16 {
+            for bit in 0..4 {
+                let binding = Mods {}
+                let before = Mods {}
+                for i in 0..4 {
+                    if (binding_set >> i) & 1 == 1 { binding.bits |= bits[i] }
+                    if (before_set >> i) & 1 == 1 { before.bits |= bits[i] }
+                }
+                let after = Mods.of(before.bits ^ bits[bit])
+                let r = Rig.new()
+                r.b.previous = Combo { mods: binding }
+                r.flags(before)
+                let _ = r.m.open_external(r.b, 0)
+                r.flags(after)
+                let pressed = !before.has(Mods.of(bits[bit])) && binding.has(Mods.of(bits[bit]))
+                let complete = after == binding || after == binding.or(OPT)
+                assert (r.took() == [PREV]) == (pressed && complete)
+                r.flags(after)
+                let _ = r.down(KEY_M, after)
+                assert !r.took().contains(PREV)
+                checked += 1
+            }
+        }
+    }
+    assert checked == 15 * 64
+}
+
+test "resolver: the hold needs at least its modifiers, others exactly theirs or plus the hold" {
+    let r = summoned()
+    let _ = r.took()
+    // Extra modifiers keep the hold held.
+    r.flags(OPT.or(COMMAND))
+    assert r.took() == []
+    // A key binding with a stray modifier is not that binding.
+    assert r.down(KEY_W, OPT.or(COMMAND))
+    assert r.took() == []
+}
+
+test "an exception app keeps its keys" {
+    let r = Rig.new()
+    r.ignored = true
+    r.flags(OPT)
+    assert !r.down(KEY_TAB, OPT)
+    assert !r.again(KEY_TAB, OPT)
+    assert !r.up(KEY_TAB, OPT)
+    assert r.took() == []
+}
+
+test "a session opened without keys is driven bare and never commits on release" {
+    let r = Rig.new()
+    let out = r.m.open_external(r.b, 0)
+    let _ = r.apply(out)
+    r.flags(OPT)
+    r.flags(OFF)
+    let _ = r.down(KEY_TAB, OFF)
+    assert r.took() == [opened(0), NEXT]
+    // The shortcut itself makes it a hold-to-switch again.
+    r.flags(OPT)
+    let _ = r.down(KEY_TAB, OPT)
+    r.flags(OFF)
+    assert r.took() == [NEXT, .Commit]
+}
+
+test "a held key keeps its first decision" {
+    let r = Rig.new()
+    // W went down before the switcher opened: the app has it, so the app gets its release.
+    assert !r.down(KEY_W, OFF)
+    let out = r.m.open_external(r.b, 0)
+    let _ = r.apply(out)
+    let _ = r.took()
+    assert !r.again(KEY_W, OFF)
+    assert !r.up(KEY_W, OFF)
+    assert r.took() == []
+}
+
+test "arrows and vim keys" {
+    let r = summoned()
+    let _ = r.took()
+    let _ = r.down(KEY_UP, OPT.or(Mods.of(FN)))
+    let _ = r.down(KEY_J, OPT)
+    let _ = r.down(KEY_H, OPT)
+    assert r.took() == [.Move { dir: .Up, wrap: true }, .Act(.ToggleHideApp)]
+    r.b.vim = true
+    r.b.arrows = false
+    let _ = r.down(KEY_J, OPT)
+    let _ = r.down(KEY_H, OPT)
+    assert r.down(KEY_DOWN, OPT)
+    assert r.took() == [.Move { dir: .Down, wrap: true }, .Move { dir: .Left, wrap: true }]
+}
+
+// Key repeat.
+
+priv const STEP: Command = Command.Next { wrap: false }
+
+test "a held next key repeats after the delay, at the interval, without wrapping" {
+    let r = Rig.new()
+    r.flags(OPT)
+    let _ = r.down(KEY_TAB, OPT)
+    assert r.again(KEY_TAB, OPT)
+    assert r.m.next_tick() == .Some(417)
+    r.tick(416, OPT)
+    assert r.took() == [opened(0)]
+    r.tick(417, OPT)
+    assert r.m.next_tick() == .Some(517)
+    r.tick(517, OPT)
+    assert r.took() == [STEP, STEP]
+    let _ = r.up(KEY_TAB, OPT)
+    assert r.m.next_tick().is_none()
+}
+
+test "a late tick steps once" {
+    let r = Rig.new()
+    r.flags(OPT)
+    let _ = r.down(KEY_TAB, OPT)
+    let _ = r.took()
+    r.tick(5000, OPT)
+    r.tick(5001, OPT)
+    assert r.took() == [STEP]
+    assert r.m.next_tick() == .Some(5100)
+}
+
+test "a slow first frame restarts the initial delay" {
+    let r = Rig.new()
+    r.flags(OPT)
+    let _ = r.down(KEY_TAB, OPT)
+    let _ = r.took()
+    r.m.shown(r.b, 600)
+    r.tick(900, OPT)
+    assert r.took() == []
+    r.tick(1017, OPT)
+    assert r.took() == [STEP]
+}
+
+test "a lost key release stops the repeat without committing" {
+    let r = Rig.new()
+    r.flags(OPT)
+    let _ = r.down(KEY_TAB, OPT)
+    let _ = r.took()
+    assert r.m.repeat_key() == .Some(KEY_TAB)
+    r.m.lost_key_up(KEY_TAB)
+    r.tick(1000, OPT)
+    assert r.took() == []
+    assert r.m.session() == .Some(0)
+}
+
+test "a tick that finds the hold released commits once" {
+    let r = Rig.new()
+    r.flags(OPT)
+    let _ = r.down(KEY_TAB, OPT)
+    let _ = r.took()
+    r.tick(417, OFF)
+    r.flags(OFF)
+    assert r.took() == [.Commit]
+    assert r.m.next_tick().is_none()
+}
+
+test "a held shift repeats backwards until it is released" {
+    let r = summoned()
+    let _ = r.took()
+    r.flags(OPT_SHIFT)
+    r.tick(417, OPT_SHIFT)
+    assert r.took() == [PREV, .Previous { wrap: false }]
+    r.flags(OPT)
+    assert r.m.next_tick().is_none()
+}
+
+@budget(max_heap_allocs: 0)
+priv fn typing(mut m: Machine, b: Bindings) -> bool {
+    let swallowed = false
+    for key in 0..50 {
+        let down = m.handle(b, .KeyDown { key: key.to_u16(), mods: Mods {} }, Facts {})
+        let up = m.handle(b, .KeyUp { key: key.to_u16(), mods: Mods {} }, Facts {})
+        swallowed = swallowed || down.swallow || up.swallow
+    }
+    swallowed
+}
+
+test "events that are not ours pass without touching the heap" {
+    let b = Bindings.from_prefs(prefs.Prefs.new())
+    let m = Machine.new()
+    assert !typing(mut m, b)
+}

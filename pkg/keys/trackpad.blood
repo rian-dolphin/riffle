@@ -1,0 +1,247 @@
+/// Trackpad swipes from touch positions: the one that opens the switcher, and the ones that step it.
+/// Positions are fractions of the trackpad, origin bottom left (`NSTouch.normalizedPosition`).
+namespace keys
+
+@derive(Copy, Eq, Show)
+pub enum Phase { Began, Moved, Stationary, Ended }
+
+/// One indirect touch.
+@derive(Copy, Eq, Show)
+pub struct Touch {
+    /// Unique only while the finger is down; macOS reuses it afterwards.
+    pub id: u64
+    pub phase: Phase
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    /// False when the position can't be read (touches forwarded by Universal Control).
+    pub readable: bool = true
+}
+
+@derive(Copy, Eq, Show)
+pub enum Swipe {
+    /// The opening swipe.
+    Trigger
+    /// A further swipe with the switcher open.
+    Step(Direction)
+    /// The fingers that swiped left the trackpad.
+    Lift
+}
+
+@derive(Copy, Eq, Show)
+pub struct TouchReaction {
+    /// Keep the event from the front app.
+    pub swallow: bool = false
+    /// Whether the swallowing tap needs to be in the stream at all.
+    pub arm: bool = false
+    pub swipe: Option<Swipe> = .None
+}
+
+/// Travel along the swipe's axis that opens the switcher.
+priv const OPEN_DISTANCE: f64 = 0.015
+/// Travel across it that cancels the swipe until the fingers are raised, as Space swipes do.
+priv const OFF_AXIS_LIMIT: f64 = 0.1
+/// Travel for each step while open.
+priv const STEP_DISTANCE: f64 = 0.03
+priv const TRACKED: u64 = 16
+
+@derive(Copy)
+priv struct Start { used: bool = false, id: u64 = 0, x: f64 = 0.0, y: f64 = 0.0 }
+
+/// Where each finger started.
+priv struct Tracker { starts: [Start; 16] }
+
+priv fn Tracker.new() -> Tracker { Tracker { starts: [Start {}; 16] } }
+
+priv fn Tracker.find(t: Tracker, id: u64) -> Option<u64> {
+    for i in 0..TRACKED {
+        if t.starts[i].used && t.starts[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+priv fn Tracker.set(mut t: Tracker, touch: Touch) {
+    let at = t.find(touch.id)
+    for i in 0..TRACKED {
+        if at == .Some(i) || (at.is_none() && !t.starts[i].used) {
+            t.starts[i] = Start { used: true, id: touch.id, x: touch.x, y: touch.y }
+            return
+        }
+    }
+}
+
+priv fn down(touches: [Touch], id: u64) -> bool {
+    for t in touches {
+        if t.id == id && t.phase != .Ended { return true }
+    }
+    false
+}
+
+/// Forgets lifted fingers, so a reused id never measures from another finger's start.
+priv fn Tracker.prune(mut t: Tracker, touches: [Touch]) {
+    for i in 0..TRACKED {
+        if t.starts[i].used && !down(touches, t.starts[i].id) { t.starts[i] = Start {} }
+    }
+}
+
+/// Touches being measured. A stationary finger is left out: macOS has no other way to tell a
+/// resting thumb.
+priv fn active(t: Touch) -> bool { t.phase == .Began || t.phase == .Moved }
+
+/// A frame with a new finger starts a gesture: every start line moves to where the fingers are.
+priv fn Tracker.is_new(mut t: Tracker, touches: [Touch]) -> bool {
+    let fresh = false
+    for touch in touches {
+        if active(touch) && (touch.phase == .Began || t.find(touch.id).is_none()) { fresh = true }
+    }
+    if !fresh { return false }
+    for touch in touches {
+        if active(touch) && touch.readable { t.set(touch) }
+    }
+    true
+}
+
+pub struct Trackpad {
+    priv trigger: Tracker
+    priv claim: Tracker
+    priv nav: Tracker
+    /// The fingers were already used for another gesture.
+    priv claimed: bool = false
+    /// The swipe wandered across its axis; only raising the fingers forgives that.
+    priv cancelled: bool = false
+    priv max_down: u64 = 0
+    priv was_open: bool = false
+}
+
+pub fn Trackpad.new() -> Trackpad {
+    Trackpad { trigger: Tracker.new(), claim: Tracker.new(), nav: Tracker.new() }
+}
+
+/// Fingers and axis of the opening swipe; `.None` when gestures are off.
+priv fn shape(g: prefs.Gesture) -> Option<(u64, bool)> {
+    match g {
+        .Disabled => .None,
+        .ThreeFingerHorizontal => .Some((3u64, true)),
+        .ThreeFingerVertical => .Some((3u64, false)),
+        .FourFingerHorizontal => .Some((4u64, true)),
+        .FourFingerVertical => .Some((4u64, false)),
+    }
+}
+
+priv fn magnitude(x: f64) -> f64 { if x < 0.0 { 0.0 - x } else { x } }
+
+/// Whether this frame completes the opening swipe.
+priv fn Trackpad.opens(mut p: Trackpad, touches: [Touch], fingers: u64, horizontal: bool, down_count: u64, active_count: u64) -> bool {
+    p.trigger.prune(touches)
+    p.claim.prune(touches)
+    if p.claimed { return false }
+    // More fingers than ours, travelling, means a system swipe: it claims them until they rise.
+    let fresh = p.claim.is_new(touches)
+    if active_count > fingers && !fresh {
+        for t in touches {
+            if !active(t) || !t.readable { continue }
+            if p.claim.find(t.id) is .Some(i) {
+                let s = p.claim.starts[i]
+                if magnitude(t.x - s.x) >= OPEN_DISTANCE || magnitude(t.y - s.y) >= OPEN_DISTANCE {
+                    p.claimed = true
+                    return false
+                }
+            }
+        }
+    }
+    if active_count != fingers {
+        // A finger arriving or pausing restarts the measurement, without forgiving a cancel.
+        p.trigger = Tracker.new()
+        return false
+    }
+    if p.cancelled || p.trigger.is_new(touches) { return false }
+    if down_count > p.max_down { p.max_down = down_count }
+    let measured: u64 = 0
+    let far_enough = true
+    for t in touches {
+        if !active(t) || !t.readable { continue }
+        let .Some(i) = p.trigger.find(t.id) else { continue }
+        let s = p.trigger.starts[i]
+        let dx = magnitude(t.x - s.x)
+        let dy = magnitude(t.y - s.y)
+        let on = if horizontal { dx } else { dy }
+        let off = if horizontal { dy } else { dx }
+        if off >= OFF_AXIS_LIMIT {
+            p.cancelled = true
+            return false
+        }
+        if on < OPEN_DISTANCE { far_enough = false }
+        measured += 1
+    }
+    if measured == 0 || !far_enough { return false }
+    p.trigger = Tracker.new()
+    true
+}
+
+priv fn Trackpad.steps(mut p: Trackpad, touches: [Touch]) -> Option<Direction> {
+    p.nav.prune(touches)
+    if p.nav.is_new(touches) { return .None }
+    let dx: f64 = 0.0
+    let dy: f64 = 0.0
+    let n: f64 = 0.0
+    for t in touches {
+        if !active(t) || !t.readable { continue }
+        let .Some(i) = p.nav.find(t.id) else { continue }
+        dx += t.x - p.nav.starts[i].x
+        dy += t.y - p.nav.starts[i].y
+        n += 1.0
+    }
+    if n == 0.0 { return .None }
+    dx = dx / n
+    dy = dy / n
+    let sideways = magnitude(dx) >= magnitude(dy)
+    if (if sideways { magnitude(dx) } else { magnitude(dy) }) <= STEP_DISTANCE { return .None }
+    // Only the axis that stepped starts over, so one long drag keeps stepping.
+    for t in touches {
+        if !active(t) || !t.readable { continue }
+        let .Some(i) = p.nav.find(t.id) else { continue }
+        if sideways { p.nav.starts[i].x = t.x } else { p.nav.starts[i].y = t.y }
+    }
+    .Some(if sideways {
+        if dx < 0.0 { Direction.Left } else { Direction.Right }
+    } else {
+        if dy < 0.0 { Direction.Down } else { Direction.Up }
+    })
+}
+
+/// Feed every touch of one gesture event, lifted ones included. `open` is whether the switcher is.
+pub fn Trackpad.touch(mut p: Trackpad, gesture: prefs.Gesture, touches: [Touch], open: bool) -> TouchReaction {
+    let r = TouchReaction {}
+    let .Some(wanted) = shape(gesture) else { return r }
+    if p.was_open && !open { p = Trackpad.new() }
+    p.was_open = open
+    r.swallow = open
+    r.arm = open
+    // macOS sends empty events between real ones.
+    if touches.len() == 0 { return r }
+    let fingers = wanted.0
+    let down_count: u64 = 0
+    let active_count: u64 = 0
+    for t in touches {
+        if t.phase != .Ended { down_count += 1 }
+        if active(t) { active_count += 1 }
+    }
+    r.arm = open || down_count >= fingers
+    if open {
+        if down_count + fingers <= p.max_down {
+            r.swipe = .Some(.Lift)
+        } else if active_count > 1 {
+            if p.steps(touches) is .Some(dir) { r.swipe = .Some(.Step(dir)) }
+        }
+        return r
+    }
+    // One finger is the pointer: the gesture is over, and all it left behind goes.
+    if down_count <= 1 {
+        p = Trackpad.new()
+        return r
+    }
+    if p.opens(touches, fingers, wanted.1, down_count, active_count) {
+        r.swipe = .Some(.Trigger)
+        r.swallow = true
+    }
+    r
+}

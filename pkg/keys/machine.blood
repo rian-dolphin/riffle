@@ -1,0 +1,492 @@
+/// The switcher's keyboard state machine. It runs inside the event tap: every value here is flat,
+/// so no event allocates or waits.
+namespace keys
+
+/// What the tap saw. `mods` is the event's own flags, which stay true after lost events.
+@derive(Copy, Eq, Show)
+pub enum Input {
+    /// `ch` is the Unicode scalar the layout produces (`CGEventKeyboardGetUnicodeString`), 0 for none.
+    KeyDown { key: u16, mods: Mods, repeat: bool = false, ch: u32 = 0 }
+    KeyUp { key: u16, mods: Mods }
+    Flags { mods: Mods }
+}
+
+@derive(Copy, Eq, Show)
+pub struct Facts {
+    pub now_ms: u64 = 0
+    /// The search field is being edited.
+    pub search: bool = false
+    /// The front app is an exception that ignores shortcuts.
+    pub ignored: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub enum Direction { Left, Right, Up, Down }
+
+@derive(Copy, Eq, Show)
+pub enum Command {
+    /// Show the list of slot `shortcut`, replacing an open one of another slot. `search` starts in
+    /// search; `reverse` selects from the end of the list (opened with the previous-window modifier).
+    Open { shortcut: u64, search: bool, reverse: bool }
+    /// `wrap` is false for synthetic steps (key repeat, swipes), which stop at the ends.
+    Next { wrap: bool }
+    Previous { wrap: bool }
+    Move { dir: Direction, wrap: bool }
+    /// Focus the selected window and close the switcher.
+    Commit
+    /// Close the switcher.
+    Cancel
+    /// Do this to the selected window; the switcher stays.
+    Act(model.WindowAction)
+    /// Enter search, or leave it.
+    ToggleSearch
+    /// Edits at the end of the search text.
+    Type { ch: u32 }
+    DeleteChar
+    DeleteWord
+    DeleteAll
+    Paste
+}
+
+/// The answer to one input: whether the tap drops it, and up to two commands in order.
+@derive(Copy, Eq, Show)
+pub struct Reaction {
+    pub swallow: bool = false
+    pub first: Option<Command> = .None
+    pub second: Option<Command> = .None
+}
+
+priv fn Reaction.push(mut r: Reaction, c: Command) {
+    if r.first.is_none() { r.first = .Some(c) } else { r.second = .Some(c) }
+}
+
+@derive(Copy, Eq, Hash)
+priv struct Repeat {
+    active: bool = false
+    /// `.None` repeats a modifier-only previous-window shortcut.
+    key: Option<u16> = .None
+    forward: bool = true
+    due_ms: u64 = 0
+}
+
+/// The session, the keys whose press was swallowed, and the repeat timer.
+@derive(Copy, Eq, Hash)
+pub struct Machine {
+    priv open: bool = false
+    priv slot: u64 = 0
+    /// Releasing the hold key does nothing: the release style says so, search was used, or the
+    /// session was opened without keys.
+    priv sticky: bool = false
+    /// The last flags seen.
+    priv mods: Mods = Mods {}
+    /// Bit per key code below 128 whose key-down was swallowed, so its key-up is too.
+    priv held_low: u64 = 0
+    priv held_high: u64 = 0
+    /// A previous-window modifier press already stepped back; the next tap of the next key with it
+    /// held is that same step.
+    priv stepped_back: bool = false
+    priv repeat: Repeat = Repeat {}
+}
+
+pub fn Machine.new() -> Machine { Machine {} }
+
+/// The slot of the open session.
+pub fn Machine.session(m: Machine) -> Option<u64> {
+    if m.open { .Some(m.slot) } else { .None }
+}
+
+/// Whether releasing the hold key leaves the session open.
+pub fn Machine.is_sticky(m: Machine) -> bool { m.sticky }
+
+pub fn Machine.swallowed(m: Machine, key: u16) -> bool {
+    if key >= 128 { return false }
+    let word = if key < 64 { m.held_low } else { m.held_high }
+    word & (1u64 << (key.to_u64() % 64)) != 0
+}
+
+priv fn Machine.mark(mut m: Machine, key: u16, on: bool) {
+    if key >= 128 { return }
+    let bit = 1u64 << (key.to_u64() % 64)
+    if key < 64 {
+        m.held_low = if on { m.held_low | bit } else { m.held_low & ~bit }
+    } else {
+        m.held_high = if on { m.held_high | bit } else { m.held_high & ~bit }
+    }
+}
+
+priv fn Machine.stop_repeat(mut m: Machine) { m.repeat = Repeat {} }
+
+priv fn Machine.end_session(mut m: Machine) {
+    m.open = false
+    m.slot = 0
+    m.sticky = false
+    m.stepped_back = false
+    m.stop_repeat()
+}
+
+/// The switcher closed for a reason the machine didn't decide (a click, a focus change).
+pub fn Machine.close(mut m: Machine) { m.end_session() }
+
+/// A session opened with no keys held (CLI, menu bar): releasing keys never commits it. Does
+/// nothing for a slot that is not configured.
+pub fn Machine.open_external(mut m: Machine, b: Bindings, shortcut: u64) -> Reaction {
+    let r = Reaction {}
+    if shortcut >= b.count && shortcut != GESTURE_SLOT { return r }
+    let search = b.slots[shortcut].on_release == .Search
+    m.end_session()
+    m.open = true
+    m.slot = shortcut
+    m.sticky = true
+    r.push(.Open { shortcut, search, reverse: false })
+    r
+}
+
+priv fn Machine.open_keyboard(mut m: Machine, b: Bindings, shortcut: u64, mods: Mods, reverse: bool, mut r: Reaction) {
+    let slot = b.slots[shortcut]
+    m.end_session()
+    m.open = true
+    m.slot = shortcut
+    m.sticky = slot.on_release != .Focus || !mods.has(slot.hold)
+    r.push(.Open { shortcut, search: slot.on_release == .Search, reverse })
+}
+
+/// Commits a focus-on-release session whose hold key is no longer down.
+priv fn Machine.settle(mut m: Machine, b: Bindings, mods: Mods, mut r: Reaction) {
+    if !m.open || m.sticky { return }
+    let hold = b.slots[m.slot].hold
+    if hold.is_empty() || mods.has(hold) { return }
+    m.end_session()
+    r.push(.Commit)
+}
+
+/// Exactly `binding`, or `binding` with the hold key still down. `fn` counts only when bound.
+priv fn exact_or_held(mods: Mods, binding: Mods, hold: Mods) -> bool {
+    let fn_bit = Mods.of(FN)
+    let seen = if binding.has(fn_bit) || hold.has(fn_bit) { mods } else { mods.without(fn_bit) }
+    seen == binding || seen == binding.or(hold)
+}
+
+/// `exact_or_held`, except while search is edited: there a binding that would type text, or a bare
+/// modifier, needs the hold key, so letters and capitals reach the search field.
+priv fn shortcut_match(mods: Mods, binding: Mods, hold: Mods, typing: bool) -> bool {
+    if !exact_or_held(mods, binding, hold) { return false }
+    if !typing || hold.is_empty() || binding.bits & (CMD | CTRL) != 0 { return true }
+    mods.has(hold)
+}
+
+/// Whether a key press puts text in a field.
+priv fn printable(ch: u32) -> bool {
+    ch >= 32 && ch != 127 && !(ch >= 0xF700 && ch <= 0xF8FF)
+}
+
+priv fn pressed_key(binding: Combo, key: u16) -> bool { binding.key == .Some(key) }
+
+/// The chord `next` of a slot: with its hold, or bare when `held` (the open session's hold) is the
+/// slot's own.
+priv fn next_chord(slot: Slot, key: u16, mods: Mods, held: Mods, extra: Mods) -> bool {
+    if !pressed_key(slot.next, key) { return false }
+    let seen = if slot.next.mods.has(Mods.of(FN)) || slot.hold.has(Mods.of(FN)) { mods } else { mods.without(Mods.of(FN)) }
+    let full = slot.hold.or(slot.next.mods).or(extra)
+    if seen == full { return true }
+    !held.is_empty() && held == slot.hold && seen == slot.next.mods.without(held).or(extra)
+}
+
+priv fn reverse_mods(b: Bindings) -> Option<Mods> {
+    if b.previous.key.is_none() && !b.previous.mods.is_empty() { .Some(b.previous.mods) } else { .None }
+}
+
+/// Keyboard slot opened by this chord, and whether it was the reversed form.
+priv fn opening(b: Bindings, key: u16, mods: Mods) -> Option<(u64, bool)> {
+    for i in 0..b.count {
+        if next_chord(b.slots[i], key, mods, Mods {}, Mods {}) { return .Some((i, false)) }
+    }
+    if reverse_mods(b) is .Some(back) {
+        for i in 0..b.count {
+            if next_chord(b.slots[i], key, mods, Mods {}, back) { return .Some((i, true)) }
+        }
+    }
+    .None
+}
+
+priv fn Machine.arm(mut m: Machine, b: Bindings, key: Option<u16>, forward: bool, now_ms: u64) {
+    m.repeat = Repeat { active: true, key, forward, due_ms: now_ms + b.repeat_delay_ms }
+}
+
+priv fn Machine.step_key(mut m: Machine, b: Bindings, key: u16, forward: bool, facts: Facts, mut r: Reaction) {
+    r.push(if forward { .Next { wrap: true } } else { .Previous { wrap: true } })
+    m.arm(b, .Some(key), forward, facts.now_ms)
+}
+
+priv fn arrow(key: u16) -> Option<Direction> {
+    if key == KEY_LEFT { .Some(.Left) }
+    else if key == KEY_RIGHT { .Some(.Right) }
+    else if key == KEY_UP { .Some(.Up) }
+    else if key == KEY_DOWN { .Some(.Down) }
+    else { .None }
+}
+
+priv fn vim_direction(key: u16) -> Option<Direction> {
+    if key == KEY_H { .Some(.Left) }
+    else if key == KEY_L { .Some(.Right) }
+    else if key == KEY_K { .Some(.Up) }
+    else if key == KEY_J { .Some(.Down) }
+    else { .None }
+}
+
+priv fn Machine.escape(mut m: Machine, b: Bindings, search: bool, mut r: Reaction) {
+    // Search turned on mid-session is left first; a session that started in search just closes.
+    if search && b.slots[m.slot].on_release != .Search {
+        m.stop_repeat()
+        r.push(.ToggleSearch)
+    } else {
+        m.end_session()
+        r.push(.Cancel)
+    }
+}
+
+/// Commands bound to local keys or modifiers. `repeat` presses only cycle.
+priv fn Machine.run_action(mut m: Machine, b: Bindings, index: u64, facts: Facts, mut r: Reaction) {
+    match index {
+        0 => {
+            m.end_session()
+            r.push(.Commit)
+        }
+        1 => m.escape(b, facts.search, mut r),
+        2 => r.push(.Act(.Close)),
+        3 => r.push(.Act(.ToggleMinimize)),
+        4 => r.push(.Act(.ToggleFullscreen)),
+        5 => r.push(.Act(.QuitApp)),
+        6 => r.push(.Act(.ToggleHideApp)),
+        7 => {
+            if !facts.search { m.sticky = true }
+            m.stop_repeat()
+            r.push(.ToggleSearch)
+        }
+        _ => {}
+    }
+}
+
+priv const ACTIONS: u64 = 8
+
+priv fn action_binding(b: Bindings, index: u64) -> Combo {
+    match index {
+        0 => b.focus,
+        1 => b.cancel,
+        2 => b.close,
+        3 => b.minimize,
+        4 => b.fullscreen,
+        5 => b.quit,
+        6 => b.hide,
+        _ => b.search,
+    }
+}
+
+priv fn Machine.key_in_session(mut m: Machine, b: Bindings, key: u16, mods: Mods, repeat: bool, ch: u32, facts: Facts, mut r: Reaction) {
+    let hold = b.slots[m.slot].hold
+    let held_ok = !facts.search || hold.is_empty() || mods.has(hold)
+    // The next key: repeats come from the timer, not from macOS.
+    if held_ok {
+        if next_chord(b.slots[m.slot], key, mods, hold, Mods {}) {
+            if !repeat {
+                // A keyboard gesture with the hold down is a hold-to-switch again.
+                if !hold.is_empty() && mods.has(hold) && !facts.search {
+                    m.sticky = b.slots[m.slot].on_release != .Focus
+                }
+                m.step_key(b, key, true, facts, mut r)
+            }
+            return
+        }
+        for i in 0..b.count {
+            if i != m.slot && next_chord(b.slots[i], key, mods, hold, Mods {}) {
+                if !repeat {
+                    m.open_keyboard(b, i, mods, false, mut r)
+                    m.arm(b, .Some(key), true, facts.now_ms)
+                }
+                return
+            }
+        }
+        if reverse_mods(b) is .Some(back) && next_chord(b.slots[m.slot], key, mods, hold, back) {
+            if !repeat {
+                if m.stepped_back {
+                    m.stepped_back = false
+                    m.arm(b, .Some(key), false, facts.now_ms)
+                } else {
+                    m.step_key(b, key, false, facts, mut r)
+                }
+            }
+            return
+        }
+    }
+    if facts.search {
+        if arrow(key) is .Some(dir) {
+            r.push(.Move { dir, wrap: !repeat })
+            return
+        }
+        if key == KEY_TAB { return }
+    } else if b.arrows && arrow(key) is .Some(dir) && exact_or_held(mods, Mods {}, hold) {
+        r.push(.Move { dir, wrap: !repeat })
+        return
+    }
+    // In search a bare vim key is a letter; with the hold down it still moves.
+    if b.vim && vim_direction(key) is .Some(dir) && shortcut_match(mods, Mods {}, hold, facts.search) {
+        r.push(.Move { dir, wrap: !repeat })
+        return
+    }
+    if pressed_key(b.previous, key) && shortcut_match(mods, b.previous.mods, hold, facts.search && printable(ch)) {
+        r.push(.Previous { wrap: !repeat })
+        return
+    }
+    for i in 0..ACTIONS {
+        let binding = action_binding(b, i)
+        if pressed_key(binding, key) && shortcut_match(mods, binding.mods, hold, facts.search && printable(ch)) {
+            // Held keys never repeat a destructive or toggling command.
+            if !repeat { m.run_action(b, i, facts, mut r) }
+            return
+        }
+    }
+    if facts.search {
+        if key == KEY_DELETE {
+            r.push(if mods.has(Mods.of(CMD)) { .DeleteAll } else if mods.has(Mods.of(ALT)) { .DeleteWord } else { .DeleteChar })
+        } else if mods.has(Mods.of(CMD)) {
+            if key == KEY_V { r.push(.Paste) }
+        } else if !mods.has(Mods.of(CTRL)) && printable(ch) {
+            r.push(.Type { ch })
+        }
+    }
+}
+
+priv fn Machine.key_down(mut m: Machine, b: Bindings, key: u16, mods: Mods, repeat: bool, ch: u32, facts: Facts, mut r: Reaction) {
+    // A held key keeps what its first press decided, so the app never gets half a keystroke.
+    if repeat && !m.swallowed(key) { return }
+    if !repeat && m.repeat.key != .Some(key) { m.stop_repeat() }
+    // Codes past the table's range are never ours, since their release couldn't be tracked.
+    if key >= 128 { return }
+    if m.open {
+        r.swallow = true
+        m.key_in_session(b, key, mods, repeat, ch, facts, mut r)
+    } else if repeat {
+        r.swallow = true
+    } else if !facts.ignored && opening(b, key, mods) is .Some(found) {
+        r.swallow = true
+        m.open_keyboard(b, found.0, mods, found.1, mut r)
+        m.arm(b, .Some(key), !found.1, facts.now_ms)
+    }
+    if !repeat { m.mark(key, r.swallow) }
+}
+
+priv fn Machine.flags(mut m: Machine, b: Bindings, mods: Mods, before: Mods, facts: Facts, mut r: Reaction) {
+    if !m.open { return }
+    let pressed = mods.without(before)
+    let hold = b.slots[m.slot].hold
+    if reverse_mods(b) is .Some(back) && !mods.has(back) {
+        m.stepped_back = false
+        if m.repeat.key.is_none() || !m.repeat.forward { m.stop_repeat() }
+    }
+    // A modifier-only shortcut fires on a fresh press of one of its own modifiers, never when a
+    // release happens to leave its chord behind.
+    if b.previous.key.is_none() && pressed.bits & b.previous.mods.bits != 0
+        && shortcut_match(mods, b.previous.mods, hold, facts.search) {
+        r.push(.Previous { wrap: true })
+        m.stepped_back = true
+        m.arm(b, .None, false, facts.now_ms)
+        return
+    }
+    for i in 0..ACTIONS {
+        let binding = action_binding(b, i)
+        if binding.key.is_none() && pressed.bits & binding.mods.bits != 0
+            && shortcut_match(mods, binding.mods, hold, facts.search) {
+            m.run_action(b, i, facts, mut r)
+            return
+        }
+    }
+}
+
+/// Feed one tap event.
+pub fn Machine.handle(mut m: Machine, b: Bindings, input: Input, facts: Facts) -> Reaction {
+    let r = Reaction {}
+    let mods = match input {
+        .KeyDown { mods, .. } => mods,
+        .KeyUp { mods, .. } => mods,
+        .Flags { mods } => mods,
+    }
+    // Arrow and function keys carry a spurious `fn` bit, so only real flag changes set it.
+    let before = m.mods
+    if input is .Flags { .. } { m.mods = mods } else { m.mods = mods.without(Mods.of(FN)).or(Mods.of(before.bits & FN)) }
+    if m.open && facts.search { m.sticky = true }
+    // Settled before the event acts: after a lost release, the commit belongs to the selection the
+    // user saw, not the one this press would move to.
+    m.settle(b, mods, mut r)
+    match input {
+        .KeyDown { key, repeat, ch, .. } => m.key_down(b, key, mods, repeat, ch, facts, mut r),
+        .KeyUp { key, .. } => {
+            r.swallow = m.swallowed(key)
+            m.mark(key, false)
+            if m.repeat.key == .Some(key) { m.stop_repeat() }
+        }
+        .Flags { .. } => m.flags(b, mods, before, facts, mut r),
+    }
+    r
+}
+
+/// When `tick` next has something to do, while a next or previous key is held.
+pub fn Machine.next_tick(m: Machine) -> Option<u64> {
+    if m.repeat.active { .Some(m.repeat.due_ms) } else { .None }
+}
+
+/// The key the repeat timer waits on; macOS can lose its release, so check it is still down.
+pub fn Machine.repeat_key(m: Machine) -> Option<u16> {
+    if m.repeat.active { m.repeat.key } else { .None }
+}
+
+/// A key is up although its release never reached the tap.
+pub fn Machine.lost_key_up(mut m: Machine, key: u16) {
+    m.mark(key, false)
+    if m.repeat.key == .Some(key) { m.stop_repeat() }
+}
+
+/// The switcher reached the screen: the initial delay counts from here, so a slow first frame
+/// can't eat it and jump the selection.
+pub fn Machine.shown(mut m: Machine, b: Bindings, now_ms: u64) {
+    if m.repeat.active { m.repeat.due_ms = now_ms + b.repeat_delay_ms }
+}
+
+/// Call at or after `next_tick`, with the modifiers the hardware reports now. A late call steps
+/// once: ticks never queue up behind a stall.
+pub fn Machine.tick(mut m: Machine, b: Bindings, now_ms: u64, mods: Mods) -> Reaction {
+    let r = Reaction {}
+    m.settle(b, mods, mut r)
+    if !m.repeat.active || now_ms < m.repeat.due_ms { return r }
+    if m.repeat.key.is_none() && !mods.has(b.previous.mods) {
+        m.stop_repeat()
+        return r
+    }
+    m.repeat.due_ms = now_ms + b.repeat_interval_ms
+    r.push(if m.repeat.forward { .Next { wrap: false } } else { .Previous { wrap: false } })
+    r
+}
+
+/// What a swipe does to the session.
+pub fn Machine.swipe(mut m: Machine, b: Bindings, swipe: Swipe, facts: Facts) -> Reaction {
+    let r = Reaction {}
+    match swipe {
+        .Trigger => {
+            if m.open || facts.ignored { return r }
+            let style = b.slots[GESTURE_SLOT].on_release
+            m.end_session()
+            m.open = true
+            m.slot = GESTURE_SLOT
+            m.sticky = style != .Focus
+            r.push(.Open { shortcut: GESTURE_SLOT, search: style == .Search, reverse: false })
+        }
+        .Step(dir) => {
+            if m.open { r.push(.Move { dir, wrap: false }) }
+        }
+        .Lift => {
+            if m.open && m.slot == GESTURE_SLOT && !m.sticky && !facts.search {
+                m.end_session()
+                r.push(.Commit)
+            }
+        }
+    }
+    r
+}

@@ -1,0 +1,76 @@
+/// The settings the machines read, already parsed, in a flat value so an event allocates nothing.
+namespace keys
+
+/// One shortcut slot: hold `hold`, tap `next`.
+@derive(Copy, Eq, Show)
+pub struct Slot {
+    pub hold: Mods = Mods {}
+    pub next: Combo = Combo {}
+    pub on_release: prefs.OnRelease = .Focus
+}
+
+pub const SLOTS: u64 = 10
+/// The slot the trackpad gesture opens; keyboard slots are `0..GESTURE_SLOT`.
+pub const GESTURE_SLOT: u64 = 9
+
+@derive(Copy, Eq, Show)
+pub struct Bindings {
+    pub slots: [Slot; 10]
+    /// Keyboard slots in use, `0..=GESTURE_SLOT`.
+    pub count: u64 = 0
+    pub focus: Combo = Combo {}
+    pub previous: Combo = Combo {}
+    pub cancel: Combo = Combo {}
+    pub close: Combo = Combo {}
+    pub minimize: Combo = Combo {}
+    pub fullscreen: Combo = Combo {}
+    pub quit: Combo = Combo {}
+    pub hide: Combo = Combo {}
+    pub search: Combo = Combo {}
+    pub arrows: bool = true
+    pub vim: bool = false
+    pub gesture: prefs.Gesture = .Disabled
+    /// macOS `InitialKeyRepeat` and `KeyRepeat` in milliseconds; these are its defaults.
+    pub repeat_delay_ms: u64 = 417
+    pub repeat_interval_ms: u64 = 100
+}
+
+priv fn combo_or_unbound(text: str) -> Combo { Combo.parse(text) ?? Combo {} }
+
+priv fn slot_from(p: prefs.Prefs, s: prefs.Shortcut) -> Slot {
+    let hold = combo_or_unbound(s.hold)
+    let next = combo_or_unbound(s.next)
+    Slot {
+        // A hold with a key in it is not a hold, and a next without one can't be tapped.
+        hold: if hold.key.is_none() { hold.mods } else { Mods {} },
+        next: if next.key.is_some() { next } else { Combo {} },
+        on_release: p.on_release_for(s),
+    }
+}
+
+/// Unparseable strings become unbound. The repeat timing stays at the system defaults.
+pub fn Bindings.from_prefs(p: prefs.Prefs) -> Bindings {
+    let slots: [Slot; 10] = [Slot {}; 10]
+    let count = if p.shortcuts.len() < GESTURE_SLOT { p.shortcuts.len() } else { GESTURE_SLOT }
+    for i in 0..count {
+        slots[i] = slot_from(p, p.shortcuts[i])
+    }
+    slots[GESTURE_SLOT] = Slot { on_release: p.on_release_for(p.gesture_shortcut) }
+    let c = p.controls
+    Bindings {
+        slots,
+        count,
+        focus: combo_or_unbound(c.focus_window),
+        previous: combo_or_unbound(c.previous_window),
+        cancel: combo_or_unbound(c.cancel),
+        close: combo_or_unbound(c.close_window),
+        minimize: combo_or_unbound(c.minimize_window),
+        fullscreen: combo_or_unbound(c.fullscreen_window),
+        quit: combo_or_unbound(c.quit_app),
+        hide: combo_or_unbound(c.hide_app),
+        search: combo_or_unbound(c.search),
+        arrows: c.arrow_keys,
+        vim: c.vim_keys,
+        gesture: p.gesture,
+    }
+}
