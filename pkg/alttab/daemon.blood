@@ -1035,7 +1035,11 @@ priv fn Daemon.act(mut d: Daemon, w: model.Window, a: model.App, action: model.W
         _ if w.windowless => {}
         .Close => d.leave_fullscreen_then(w, .Close { pid, id })
         .ToggleMinimize => d.leave_fullscreen_then(w, .Minimize { pid, id, on: !w.minimized })
-        .ToggleFullscreen => d.hub.ask(.Fullscreen { pid, id, on: !w.fullscreen })
+        .ToggleFullscreen => {
+            d.hub.ask(.Fullscreen { pid, id, on: !w.fullscreen })
+            // macOS shows the new Space but leaves the keyboard with the window on the old one, out of sight.
+            if !w.fullscreen && w.focus_order != 0 { d.soon.push(Soon { at: mac.now() / MS + FULLSCREEN_MS, job: .Restore { pid, id } }) }
+        }
     }
 }
 
