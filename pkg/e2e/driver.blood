@@ -523,6 +523,27 @@ priv fn Rig.run(mut r: Rig, name: str) needs { World, std.sys.Stdio, std.sys.Uni
             let_go()
             r.expect_front("and releasing switches", B)
         }
+        "looks" => {
+            for (name, from, to) in LOOKS {
+                r.configure((from.clone(), to.clone()))?
+                let _ = r.heard("config", 2500)
+                hold()
+                tap(F19, HOLD)
+                if name == "search" {
+                    tap(1, HOLD)
+                    r.pause(200)
+                    tap(0, 0)
+                }
+                r.pause(500)
+                save_picture(mut r.hub, r.panel_id(), "${r.folder}/panel-$name.png")
+                tap(53, HOLD)
+                if name == "search" { tap(53, HOLD) }
+                let_go()
+                r.check("a picture of $name", std.sys.Fs.exists("${r.folder}/panel-$name.png")?, "none was saved")
+            }
+            r.configure(("", ""))?
+            let _ = r.heard("config", 2500)
+        }
         "cli" => {
             let _ = ipc.ask("${r.folder}/sock", .Show { shortcut: 0 }, 3000) ?? .Done
             r.check("`alttab show` opens the switcher", r.heard("shown", 500) is .Some(_), "not in the trace")
@@ -642,6 +663,14 @@ priv fn write_png(image: u64, path: str) needs { Post } {
     Post.release(kind)
     Post.release(url)
 }
+
+priv const LOOKS: [(str, str, str); 5] = [
+    ("icons", "theme = \"dark\"", "theme = \"dark\"\nstyle = \"app_icons\""),
+    ("titles", "theme = \"dark\"", "theme = \"light\"\nstyle = \"titles\""),
+    ("light", "theme = \"dark\"", "theme = \"light\""),
+    ("search", "theme = \"dark\"", "theme = \"dark\"\nshow_titles = \"app_name_and_window_title\""),
+    ("arabic", "language = \"en\"", "language = \"ar\""),
+]
 
 priv const CASES: [str; 21] = [
     "quick", "cycle", "back", "escape", "arrows", "repeat", "click", "slots", "cli", "delay", "search", "accents", "minimized",
