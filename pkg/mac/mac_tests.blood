@@ -83,14 +83,14 @@ test "a tap stopped before it runs doesn't run" {
 
 test "a title of megabytes is cut, on a whole character" {
     provide { Sys } {
-        pooled() {
-            let huge: Vec<u8> = Vec.filled(3_000_000, 'a')
-            assert text(.Some(cf(std.text.from_utf8_lossy(huge)))).len() == LONGEST_TEXT.to_u64()
-            // The cut falls inside a surrogate pair.
-            let long = "a"
-            for _ in 0..4096 { long.push("🪟") }
-            let cut = text(.Some(cf(long)))
-            assert cut.len() > 8000 && cut.ends_with("🪟")
-        }
+        let token = Sys.pool_push()
+        defer Sys.pool_pop(token)
+        let huge: Vec<u8> = Vec.filled(3_000_000, 'a')
+        assert text(.Some(cf(std.text.from_utf8_lossy(huge)))).len() == LONGEST_TEXT.to_u64()
+        // The cut falls inside a surrogate pair.
+        let long = "a"
+        for _ in 0..4096 { long.push("🪟") }
+        let cut = text(.Some(cf(long)))
+        assert cut.len() > 8000 && cut.ends_with("🪟")
     }
 }
