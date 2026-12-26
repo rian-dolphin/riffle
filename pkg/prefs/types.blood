@@ -1,0 +1,225 @@
+/// Every setting that changes behaviour or appearance. Defaults are AltTab's.
+///
+/// Shortcut strings are lowercase names joined by `+`: modifiers `ctrl`, `alt`, `shift`, `cmd`, `fn`
+/// (in that order), then at most one key (`tab`, `escape`, `return`, `space`, `delete`, `w`, `` ` ``, ...).
+/// A hold key has modifiers only. An empty string means unbound. `pkg/keys` parses them.
+namespace prefs
+
+/// What happens when the hold key is released.
+@derive(Copy, Eq, Show)
+pub enum OnRelease { Focus, Nothing, Search }
+
+@derive(Copy, Eq, Show)
+pub enum AppsToShow { All, Active, NonActive, UnderCursor, AppUnderCursor }
+
+@derive(Copy, Eq, Show)
+pub enum SpacesToShow { All, Visible, NonVisible }
+
+@derive(Copy, Eq, Show)
+pub enum ScreensToShow { All, ShowingSwitcher }
+
+/// Treatment of minimized, hidden, fullscreen windows and windowless apps.
+@derive(Copy, Eq, Show)
+pub enum ShowHow { Show, Hide, ShowAtEnd }
+
+@derive(Copy, Eq, Show)
+pub enum WindowOrder { RecentlyFocused, RecentlyCreated, Alphabetical, Space }
+
+@derive(Copy, Eq, Show)
+pub enum GroupApps { MainWindow, AllWindows }
+
+@derive(Copy, Eq, Show)
+pub enum GroupTabs { SingleWindow, SeparateWindows }
+
+@derive(Copy, Eq, Show)
+pub enum Style { Thumbnails, AppIcons, Titles }
+
+@derive(Copy, Eq, Show)
+pub enum Size { Small, Medium, Large, Auto }
+
+@derive(Copy, Eq, Show)
+pub enum Theme { Light, Dark, System }
+
+/// Which screen the switcher opens on.
+@derive(Copy, Eq, Show)
+pub enum ShowOnScreen { Active, IncludingMouse, IncludingMenubar }
+
+@derive(Copy, Eq, Show)
+pub enum TitleTruncation { Start, Middle, End }
+
+@derive(Copy, Eq, Show)
+pub enum ShowTitles { WindowTitle, AppName, AppNameAndWindowTitle }
+
+@derive(Copy, Eq, Show)
+pub enum CursorFollowFocus { Never, Always, DifferentScreen }
+
+@derive(Copy, Eq, Show)
+pub enum MenubarIcon { Outlined, Filled, Colored, LegacyOutlined, LegacyFilled, LegacyColored }
+
+/// The trackpad swipe that opens the switcher.
+@derive(Copy, Eq, Show)
+pub enum Gesture { Disabled, ThreeFingerHorizontal, ThreeFingerVertical, FourFingerHorizontal, FourFingerVertical }
+
+@derive(Copy, Eq, Show)
+pub enum HideWhen { Never, Always, NoOpenWindow, TitleContains, TitleDoesNotContain }
+
+@derive(Copy, Eq, Show)
+pub enum IgnoreWhen { Never, Always, Fullscreen }
+
+/// One shortcut and what it lists. The trackpad gesture uses one too, with empty `hold` and `next`.
+/// The `Option` fields override the global setting of the same name when set.
+@derive(Eq, Show)
+pub struct Shortcut {
+    pub hold: str = "alt"
+    /// The next-window key, pressed while `hold` is down.
+    pub next: str = "tab"
+    pub apps: AppsToShow = .All
+    pub spaces: SpacesToShow = .All
+    pub screens: ScreensToShow = .All
+    pub minimized: ShowHow = .Show
+    pub hidden: ShowHow = .Show
+    pub fullscreen: ShowHow = .Show
+    pub windowless: ShowHow = .ShowAtEnd
+    pub order: WindowOrder = .RecentlyFocused
+    pub group_apps: GroupApps = .AllWindows
+    pub group_tabs: GroupTabs = .SingleWindow
+    pub style: Option<Style> = .None
+    pub size: Option<Size> = .None
+    pub theme: Option<Theme> = .None
+    pub on_release: Option<OnRelease> = .None
+    pub preview_selected_window: Option<bool> = .None
+}
+
+/// Behaviour and keys that apply while the switcher is open.
+@derive(Eq, Show)
+pub struct Controls {
+    pub on_release: OnRelease = .Focus
+    pub focus_window: str = "return"
+    pub previous_window: str = "shift"
+    pub cancel: str = "escape"
+    pub close_window: str = "w"
+    pub minimize_window: str = "m"
+    pub fullscreen_window: str = "f"
+    pub quit_app: str = "q"
+    pub hide_app: str = "h"
+    pub search: str = "s"
+    pub show_search_hint: bool = true
+    pub arrow_keys: bool = true
+    pub vim_keys: bool = false
+    pub mouse_hover: bool = false
+    pub cursor_follow_focus: CursorFollowFocus = .Never
+    pub haptic_feedback: bool = true
+}
+
+@derive(Copy, Eq, Show)
+pub struct Appearance {
+    pub style: Style = .Thumbnails
+    pub size: Size = .Auto
+    pub theme: Theme = .System
+    pub show_on_screen: ShowOnScreen = .Active
+    pub title_truncation: TitleTruncation = .End
+    pub show_titles: ShowTitles = .WindowTitle
+    /// Delay before the switcher appears, `0..=MAX_DISPLAY_DELAY_MS`.
+    pub window_display_delay_ms: u64 = 100
+    pub preview_selected_window: bool = false
+    pub preview_fade_in: bool = true
+    pub fade_out_animation: bool = false
+    /// The traffic-light buttons on the tile under the mouse.
+    pub hide_colored_circles: bool = false
+    pub hide_space_numbers: bool = true
+    /// The minimized, hidden and fullscreen marks on tiles.
+    pub hide_status_icons: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub struct General {
+    pub start_at_login: bool = true
+    pub menubar_icon_shown: bool = true
+    pub menubar_icon: MenubarIcon = .Filled
+    pub capture_windows_in_background: bool = true
+}
+
+/// `bundle_id` matches any app whose bundle id starts with it.
+@derive(Eq, Show)
+pub struct Exception {
+    pub bundle_id: str
+    pub hide: HideWhen = .Never
+    pub ignore: IgnoreWhen = .Never
+    /// Substrings for `TitleContains` and `TitleDoesNotContain`; any of them matches.
+    pub titles: Vec<str> = []
+}
+
+pub const MAX_SHORTCUTS: u64 = 9
+pub const MAX_DISPLAY_DELAY_MS: u64 = 10000
+
+@derive(Eq, Show)
+pub struct Prefs {
+    pub general: General
+    pub controls: Controls
+    pub appearance: Appearance
+    /// `1..=MAX_SHORTCUTS` entries.
+    pub shortcuts: Vec<Shortcut>
+    pub gesture: Gesture
+    pub gesture_shortcut: Shortcut
+    pub exceptions: Vec<Exception>
+}
+
+/// The defaults of the shortcut at 0-based position `index`: the second lists the active app's
+/// windows on the key above Tab, the third lists the other apps, and later ones have no key yet.
+pub fn Shortcut.at(index: u64) -> Shortcut {
+    if index == 0 {
+        Shortcut {}
+    } else if index == 1 {
+        Shortcut { next: "`", apps: .Active }
+    } else if index == 2 {
+        Shortcut { next: "", apps: .NonActive }
+    } else {
+        Shortcut { next: "" }
+    }
+}
+
+/// The defaults of the trackpad gesture's entry.
+pub fn Shortcut.for_gesture() -> Shortcut { Shortcut { hold: "", next: "" } }
+
+pub fn Prefs.new() -> Prefs {
+    Prefs {
+        general: General {},
+        controls: Controls {},
+        appearance: Appearance {},
+        shortcuts: [Shortcut.at(0), Shortcut.at(1)],
+        gesture: .Disabled,
+        gesture_shortcut: Shortcut.for_gesture(),
+        exceptions: default_exceptions(),
+    }
+}
+
+pub fn default_exceptions() -> Vec<Exception> {
+    let list: Vec<Exception> = [
+        Exception { bundle_id: "com.apple.finder", hide: .NoOpenWindow },
+    ]
+    for id in [
+        "com.apple.ScreenSharing",
+        "com.microsoft.rdc.macos",
+        "com.teamviewer.TeamViewer",
+        "org.virtualbox.app.VirtualBoxVM",
+        "com.parallels.",
+        "com.citrix.XenAppViewer",
+        "com.citrix.receiver.icaviewer.mac",
+        "com.nicesoftware.dcvviewer",
+        "com.vmware.fusion",
+        "com.utmapp.UTM",
+    ] {
+        list.push(Exception { bundle_id: id.clone(), ignore: .Fullscreen })
+    }
+    list.push(Exception { bundle_id: "com.McAfee.McAfeeSafariHost", hide: .Always })
+    list
+}
+
+/// The appearance and behaviour in force for one shortcut, its overrides applied.
+pub fn Prefs.style_for(p: Prefs, s: Shortcut) -> Style { s.style ?? p.appearance.style }
+pub fn Prefs.size_for(p: Prefs, s: Shortcut) -> Size { s.size ?? p.appearance.size }
+pub fn Prefs.theme_for(p: Prefs, s: Shortcut) -> Theme { s.theme ?? p.appearance.theme }
+pub fn Prefs.on_release_for(p: Prefs, s: Shortcut) -> OnRelease { s.on_release ?? p.controls.on_release }
+pub fn Prefs.preview_for(p: Prefs, s: Shortcut) -> bool {
+    s.preview_selected_window ?? p.appearance.preview_selected_window
+}

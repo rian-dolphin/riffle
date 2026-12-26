@@ -1,0 +1,19 @@
+namespace prefs
+
+test "default shortcuts match AltTab" {
+    let p = Prefs.new()
+    assert p.shortcuts.len() == 2
+    assert p.shortcuts[0].next == "tab" && p.shortcuts[0].apps == .All
+    assert p.shortcuts[1].next == "`" && p.shortcuts[1].apps == .Active
+    assert Shortcut.at(2).apps == .NonActive && Shortcut.at(3).apps == .All
+    assert p.gesture == .Disabled
+    assert p.exceptions.len() == 12
+}
+
+test "an override wins over the global setting" {
+    let p = Prefs.new()
+    let s = Shortcut { style: .Some(.Titles) }
+    assert p.style_for(s) == .Titles
+    assert p.size_for(s) == .Auto
+    assert p.on_release_for(s) == .Focus
+}

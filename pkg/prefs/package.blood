@@ -1,0 +1,6 @@
+/// `prefs`: the settings types, AltTab's defaults, TOML in and out, and import of AltTab's preferences.
+Package {
+    name: "prefs"
+    version: "0.1.0"
+    caps: []
+}
