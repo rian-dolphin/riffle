@@ -33,12 +33,26 @@ pub struct Row {
     pub hidden: bool = false
     pub fullscreen: bool = false
     pub tabbed: bool = false
+    pub bundle_id: str = ""
+    /// `0` is the most recently focused window.
+    pub focus_order: u64 = 0
+    pub on_all_spaces: bool = false
+    /// Global coordinates in points, origin at the top left.
+    pub x: i64 = 0
+    pub y: i64 = 0
+    pub width: i64 = 0
+    pub height: i64 = 0
 }
+
+/// Accessibility can report NaN or infinity for a window's geometry, which JSON has no way to write.
+priv fn whole(v: f64) -> i64 { if v > -1e9 && v < 1e9 { v.round().to_i64() } else { 0 } }
 
 pub fn Row.of(w: model.Window, a: model.App) -> Row {
     Row {
         id: w.id.raw, app: a.name.clone(), title: w.title.clone(), minimized: w.minimized,
-        hidden: a.hidden, fullscreen: w.fullscreen, tabbed: w.tabbed,
+        hidden: a.hidden, fullscreen: w.fullscreen, tabbed: w.tabbed, bundle_id: a.bundle_id.clone(),
+        focus_order: w.focus_order, on_all_spaces: w.on_all_spaces,
+        x: whole(w.frame.x), y: whole(w.frame.y), width: whole(w.frame.w), height: whole(w.frame.h),
     }
 }
 

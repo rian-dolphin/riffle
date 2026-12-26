@@ -27,11 +27,21 @@ test "titles can't move the cursor, and long ones are cut" {
 test "json output is one array" {
     assert format_json([]) == "[]\n"
     assert format_json([Row { id: 1, app: "a", title: "b" }])
-        == "[{\"id\":1,\"app\":\"a\",\"title\":\"b\",\"minimized\":false,\"hidden\":false,\"fullscreen\":false,\"tabbed\":false}]\n"
+        == "[{\"id\":1,\"app\":\"a\",\"title\":\"b\",\"minimized\":false,\"hidden\":false,\"fullscreen\":false,\"tabbed\":false,\"bundle_id\":\"\",\"focus_order\":0,\"on_all_spaces\":false,\"x\":0,\"y\":0,\"width\":0,\"height\":0}]\n"
 }
 
-test "a row takes what the app knows" {
-    let w = model.Window { id: model.WindowId { raw: 4 }, pid: 1, title: "t", minimized: true, tabbed: true }
-    let a = model.App { pid: 1, name: "n", hidden: true }
-    assert Row.of(w, a) == Row { id: 4, app: "n", title: "t", minimized: true, hidden: true, tabbed: true }
+test "a row takes what the window and the app know" {
+    let frame = model.Rect { x: -10.4, y: 20.6, w: 800.0, h: 600.0 }
+    let w = model.Window { id: model.WindowId { raw: 4 }, pid: 1, title: "t", frame, minimized: true, tabbed: true, focus_order: 2 }
+    let a = model.App { pid: 1, name: "n", bundle_id: "com.example", hidden: true }
+    assert Row.of(w, a) == Row {
+        id: 4, app: "n", title: "t", minimized: true, hidden: true, tabbed: true, bundle_id: "com.example",
+        focus_order: 2, x: -10, y: 21, width: 800, height: 600,
+    }
+}
+
+test "geometry that can't be written as JSON reads as zero" {
+    let frame = model.Rect { x: 0.0 / 0.0, y: 1.0 / 0.0, w: -1.0 / 0.0, h: 1.0 }
+    let row = Row.of(model.Window { id: model.WindowId { raw: 1 }, pid: 1, frame }, model.App { pid: 1 })
+    assert row.x == 0 && row.y == 0 && row.width == 0 && row.height == 1
 }
