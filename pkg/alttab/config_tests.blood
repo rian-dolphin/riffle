@@ -1,0 +1,60 @@
+namespace alttab
+
+test "saving a linked config writes the file behind the link" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("alttab")?
+        defer { dir.close() ?? () }
+        let real = std.path.join(dir.path(), "dotfiles.toml")
+        let link = std.path.join(dir.path(), "config.toml")
+        std.sys.write_text(real, "old")?
+        std.sys.Fs.symlink(real, link)?
+        assert save_config(link, "new")
+        assert std.sys.Fs.read_text(real)? == "new"
+    }
+}
+
+test "a link to nowhere is not taken for a first run" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("alttab")?
+        defer { dir.close() ?? () }
+        let link = std.path.join(dir.path(), "config.toml")
+        std.sys.Fs.symlink(std.path.join(dir.path(), "unmounted/config.toml"), link)?
+        let f = ConfigFile { path: link.clone() }
+        let (p, first) = first_config(mut f)
+        assert p == prefs.Prefs.new() && !first
+        assert (std.sys.Fs.read_text(link) ?? "nothing there") == "nothing there"
+    }
+}
+
+test "a file caught while an editor rewrites it doesn't bring the defaults in" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("alttab")?
+        defer { dir.close() ?? () }
+        let path = std.path.join(dir.path(), "config.toml")
+        std.sys.write_text(path, "[controls]\nvim_keys = true\n")?
+        let f = ConfigFile { path: path.clone() }
+        assert changed_config(mut f) is .Some(p) && p.controls.vim_keys
+        std.sys.write_text(path, "")?
+        assert changed_config(mut f) is .None
+        std.sys.write_text(path, "[controls]\nmouse_hover = true\n")?
+        assert changed_config(mut f) is .Some(p) && p.controls.mouse_hover
+        // Left empty, it does mean the defaults.
+        std.sys.write_text(path, "")?
+        assert changed_config(mut f) is .None
+        assert changed_config(mut f) == .Some(prefs.Prefs.new())
+        assert changed_config(mut f) is .None
+    }
+}
+
+test "settings that can't be read are not replaced by an import" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("alttab")?
+        defer { dir.close() ?? () }
+        let path = std.path.join(dir.path(), "config.toml")
+        assert text_to_edit(path) == .Some("")
+        std.sys.Fs.write(path, [0xFFu8, 0xFE, 'a'])?
+        assert text_to_edit(path) is .None
+        std.sys.write_text(path, "x = 1")?
+        assert text_to_edit(path) == .Some("x = 1")
+    }
+}

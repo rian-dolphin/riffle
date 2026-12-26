@@ -35,7 +35,12 @@ priv fn find_paths() -> Paths needs { std.sys.Env } {
 @derive(Copy, Eq)
 priv struct Seen { len: u64, modified: i64, inode: u64 }
 
-priv struct ConfigFile { path: str, seen: Option<Seen> = .None }
+priv struct ConfigFile {
+    path: str
+    seen: Option<Seen> = .None
+    /// It was empty at the last look.
+    empty: bool = false
+}
 
 priv fn look(path: str) -> Option<Seen> needs { std.sys.Fs } {
     try {
@@ -49,12 +54,21 @@ priv fn look(path: str) -> Option<Seen> needs { std.sys.Fs } {
 /// be read or has a syntax error: whatever was in force stays.
 priv fn changed_config(mut f: ConfigFile) -> Option<prefs.Prefs> needs { std.sys.Fs, std.sys.Stdio } {
     let now = look(f.path)
-    if now is .None || now == f.seen { return .None }
+    if now is .None || (now == f.seen && !f.empty) { return .None }
     f.seen = now
     let text: str = try { std.sys.Fs.read_text(f.path)? } catch {
         std.sys.IoError { .. } => return .None
         std.Malformed { .. } => return .None
     }
+    // Changed while it was read: the next look will see all of it.
+    if look(f.path) != now {
+        f.seen = .None
+        return .None
+    }
+    // Many editors empty a file before they write it, and an empty one means the defaults: believe the second look.
+    let first_look = text.is_empty() && !f.empty
+    f.empty = first_look
+    if first_look { return .None }
     let (p, warnings) = prefs.parse(text)
     let broken = false
     for w in warnings {
@@ -64,16 +78,29 @@ priv fn changed_config(mut f: ConfigFile) -> Option<prefs.Prefs> needs { std.sys
     if broken { .None } else { .Some(p) }
 }
 
+/// The file's text for an edit: `""` when there is no file, `.None` when it can't be read, and so mustn't be
+/// replaced.
+priv fn text_to_edit(path: str) -> Option<str> needs { std.sys.Fs } {
+    if !(std.sys.Fs.exists(path) ?? true) { return .Some("") }
+    try { .Some(std.sys.Fs.read_text(path)?) } catch {
+        std.sys.IoError { .. } => .None
+        std.Malformed { .. } => .None
+    }
+}
+
 /// The settings to start with, writing the defaults on the very first run. The flag says it was that.
 priv fn first_config(mut f: ConfigFile) -> (prefs.Prefs, bool) needs { std.sys.Fs, std.sys.Stdio } {
-    if look(f.path) is .Some(_) { return (changed_config(mut f) ?? prefs.Prefs.new(), false) }
+    // Something there that can't be read, or a link to a disk that isn't mounted, is not a first run.
+    if std.sys.Fs.exists(f.path) ?? true { return (changed_config(mut f) ?? prefs.Prefs.new(), false) }
     let p = prefs.Prefs.new()
     if !save_config(f.path, prefs.to_toml(p)) { std.sys.Stdio.eprintln("can't write ${f.path}") }
     f.seen = look(f.path)
     (p, true)
 }
 
-priv fn save_config(path: str, text: str) -> bool needs { std.sys.Fs } {
+/// Through a symlink, which `write_atomic` would replace with a file.
+priv fn save_config(link: str, text: str) -> bool needs { std.sys.Fs } {
+    let path = std.sys.Fs.resolve(link) ?? link.clone()
     try {
         std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?
         std.sys.Fs.write_atomic(path, std.bytes.of_str(text))?
