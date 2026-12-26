@@ -14,8 +14,8 @@ pub struct Context {
     pub under_cursor: Option<i32> = .None
 }
 
-/// Whether the window is on a Space some screen is showing. Minimized windows and those of hidden
-/// apps have no Space, and count as here: they come back to where the user is looking.
+/// Whether the window is on a Space some screen is showing. A minimized window, or a hidden app's, keeps
+/// the Space it comes back to. One on no Space at all counts as here.
 priv fn on_showing_space(w: model.Window, screens: [model.Screen]) -> bool {
     if w.on_all_spaces || w.spaces.is_empty() { return true }
     for s in screens {

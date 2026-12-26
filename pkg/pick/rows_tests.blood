@@ -133,7 +133,18 @@ test "Spaces to show" {
     assert listed_ids(w.view_of(), prefs.Shortcut { spaces: .NonVisible }, front(1)) == [1u32]
 }
 
-test "minimized windows have no Space and count as visible" {
+test "a minimized window or a hidden app's counts by the Space it comes back to" {
+    let w = three()
+    w[0].spaces = [20u64]
+    w[0].minimized = true
+    w[1].spaces = [30u64]
+    w[2].spaces = [30u64]
+    assert listed_ids(w.view_of(), prefs.Shortcut { spaces: .Visible }, front(1)) == [2u32, 3u32]
+    w[0].spaces = [30u64]
+    assert listed_ids(w.view_of(), prefs.Shortcut { spaces: .Visible }, front(1)) == [1u32, 2u32, 3u32]
+}
+
+test "a minimized window on no Space counts as visible" {
     let w = three()
     w[0].spaces = []
     w[0].minimized = true
