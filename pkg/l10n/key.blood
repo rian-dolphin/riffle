@@ -235,7 +235,7 @@ pub enum Key {
     PermissionsTitle
     PermissionsGuide
     Accessibility
-    /// Apple's names, so only translated where Apple's own wording is known.
+    /// Apple's names, so only translated where Apple's own wording is known; see docs/translating.md.
     DeviceControl
     SystemOverride
     RecentlyRequested
@@ -244,6 +244,7 @@ pub enum Key {
     ScreenRecording
     AccessibilityWhy
     OverrideWhy
+    OverrideLimited
     OverrideOpen
     OverridePick
     OverrideChoose

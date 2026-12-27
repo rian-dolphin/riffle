@@ -32,6 +32,9 @@ A key may appear once.
   Dock, menu bar and System Settings.
 - `DeviceControl`, `SystemOverride`, `RecentlyRequested`, `OverrideProtections` and `ChooseApps` are what System Settings
   says from macOS 27 on. Only add them as macOS shows them in your language; until then they stay in English.
+  `SystemOverride` is from Apple's support page 149699 in German, Spanish, Korean, Dutch, Thai and both traditional
+  Chinese; the rest, and all of `OverrideProtections`, is from AltTab's `Localizable.strings` at commit 88e404ca, said to
+  match macOS's own tables.
 - Leave `Riffle`, `AltTab` (the original app) and `Blood` untranslated, the first two in Latin letters.
 - `SearchWords...` are not shown: they are extra words the settings search matches. Keep the English
   words and add yours after them.
