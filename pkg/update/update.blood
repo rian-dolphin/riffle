@@ -1,0 +1,46 @@
+/// Reading GitHub's answer. Nothing of it gets further than three numbers and two flags.
+namespace update
+
+/// The page of a release is below this.
+priv const REPO: str = "https://github.com/rian-dolphin/riffle"
+
+@derive(Copy, Eq, Show)
+pub struct Version { priv major: u64, priv minor: u64, priv patch: u64 }
+
+/// The parts of the answer that count. One without them all is no answer.
+@derive(std.Json)
+priv struct Release { tag_name: str, draft: bool, prerelease: bool }
+
+/// Exactly three decimal numbers: `0.1.0`. No sign, no leading zero, no suffix.
+priv fn parse(text: str) -> Option<Version> {
+    let n: Vec<u64> = []
+    for part in text.split(".") {
+        if part.is_empty() || part.len() > 9 || (part.len() > 1 && part.byte(0) == '0') { return .None }
+        let value: u64 = 0
+        for i in 0..part.len() {
+            let c = part.byte(i)
+            if c < '0' || c > '9' { return .None }
+            value = value * 10 + (c - '0').to_u64()
+        }
+        n.push(value)
+    }
+    if n.len() == 3 { .Some(Version { major: n[0], minor: n[1], patch: n[2] }) } else { .None }
+}
+
+priv fn Version.after(a: Version, b: Version) -> bool {
+    if a.major != b.major { return a.major > b.major }
+    if a.minor != b.minor { return a.minor > b.minor }
+    a.patch > b.patch
+}
+
+/// The release in `answer`, GitHub's JSON, if it is newer than `own`, such as "0.1.0". Anything odd is not.
+pub fn newer(answer: str, own: str) -> Option<Version> {
+    let Release { tag_name, draft, prerelease } = std.json.decode<Release>(answer) catch { std.json.Bad { .. } => return .None }
+    if draft || prerelease || !tag_name.starts_with("v") { return .None }
+    let found = parse(tag_name[1..].clone())
+    if found is .Some(v) && parse(own) is .Some(mine) && v.after(mine) { found } else { .None }
+}
+
+pub fn Version.text(v: Version) -> str { "${v.major}.${v.minor}.${v.patch}" }
+
+pub fn Version.page(v: Version) -> str { "$REPO/releases/tag/v${v.text()}" }
