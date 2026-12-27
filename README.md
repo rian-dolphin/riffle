@@ -78,6 +78,49 @@ riffle import-alttab            copy AltTab's settings
 riffle quit                     stop the switcher
 ```
 
+## Download
+
+This is an early preview, tested on one Mac. You need an Apple Silicon Mac with macOS 15 or later.
+
+1. Download `Riffle-<version>.zip` from the [latest release](https://github.com/rian-dolphin/riffle/releases/latest)
+   and unzip it.
+2. Move `Riffle.app` to the Applications folder and open it. macOS says it can't verify the app, because it isn't
+   notarized by Apple. Close that message without moving the app to the Trash.
+3. If you trust the download, open System Settings > Privacy & Security, scroll down to Security and click
+   Open Anyway. The button is there for about an hour after you tried to open the app. Confirm, and enter your login
+   password. macOS asks this once per version. Apple describes it
+   [here](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac).
+4. Riffle shows a window that asks for two permissions, both under System Settings > Privacy & Security: Accessibility,
+   to switch windows, and Screen Recording ("Screen & System Audio Recording"), to draw their thumbnails. It works
+   without the second, with app icons instead.
+   [First run and permissions](#first-run-and-permissions) has the details.
+
+To check the download, get `Riffle-<version>.zip.sha256` from the same release, put it beside the zip and run this in
+that folder. It should say `OK`. (Safari may unzip the file by itself and move the zip to the Trash.)
+
+```sh
+shasum -a 256 -c Riffle-*.zip.sha256
+```
+
+<!-- TODO: one line on the daily "new version available" notice, and how to turn it off. -->
+
+### Updating
+
+The app is signed ad hoc, without an Apple developer certificate, so macOS takes each version for a different app. The
+permissions of the old one don't carry over, even though System Settings still shows them switched on. To update:
+
+1. Quit Riffle and replace it in Applications with the new version.
+2. Clear the old permissions in Terminal. These commands affect only Riffle:
+
+   ```sh
+   tccutil reset Accessibility io.github.rian-dolphin.riffle
+   tccutil reset ScreenCapture io.github.rian-dolphin.riffle
+   ```
+
+   Removing Riffle from both lists in System Settings with the minus button should do the same, but we haven't
+   tested that.
+3. Open the new version and go through steps 3 and 4 above again.
+
 ## Build and install
 
 Requirements:
@@ -102,7 +145,10 @@ and build with `SIGN_IDENTITY="Riffle Local Signing" scripts/bundle.sh`.
 
 Copy `dist/Riffle.app` to `/Applications` yourself if you want it there. The script does not install it.
 
-First run and permissions:
+`scripts/release.sh` builds the zip of a release and its checksum from the last commit, and checks both. It publishes
+nothing.
+
+### First run and permissions
 
 1. Open the app. It has no Dock icon; it lives in the menu bar.
 2. macOS asks for Accessibility (to focus windows) and Screen Recording (to draw window previews).
