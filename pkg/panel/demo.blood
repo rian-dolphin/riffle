@@ -1,10 +1,10 @@
 /// `panel.demo.main`: shows the switcher with made-up windows, saves a picture of it, and exits.
 ///
 ///     demo STYLE THEME TILES OUT.png [small|large|search|type|rtl|contrast|hover|mouse|drop|preview|menu|quick|bench [long|fresh]]...
-///     demo permissions OUT.png [MACOS] [LANGUAGE] [controls|records]...
+///     demo permissions OUT.png [MACOS] [LANGUAGE] [controls|limited|records]...
 ///
 /// The second shows only the permissions window: for a macOS such as 27.3, in a language such as `pt-BR`, with
-/// a permission given.
+/// a permission given or limited to some apps.
 ///
 /// Never activates: the app in front stays in front.
 namespace panel
@@ -240,8 +240,8 @@ priv fn demo_permissions(args: Vec<str>) needs { Native, Draw, std.sys.Stdio } {
     a.show_permissions(Granted { accessibility: false, screen_recording: false }, era, "⌥⇥")
     let .Some(w) = a.permissions else { return }
     let before = Kit.frame(w)
-    let given = Granted { accessibility: args.contains("controls"), screen_recording: args.contains("records") }
-    if given.accessibility || given.screen_recording { a.show_permissions(given, era, "⌥⇥") }
+    let given = Granted { accessibility: args.contains("controls"), screen_recording: args.contains("records"), limited: args.contains("limited") }
+    if given.accessibility || given.screen_recording || given.limited { a.show_permissions(given, era, "⌥⇥") }
     spend(mut a, 0.4)
     let r = Kit.frame(w)
     std.sys.Stdio.eprintln("${r.w} x ${r.h}, top moved by ${r.y + r.h - before.y - before.h}")
