@@ -81,6 +81,8 @@ riffle quit                     stop the switcher
 ## Download
 
 This is an early preview, tested on one Mac. You need an Apple Silicon Mac with macOS 15 or later.
+Riffle is developed and tested on macOS 26.6.
+<!-- TODO: finalize once the macOS 27.3 trial is done, e.g. "... and has been tried on 27.3." Until then, the 27.x steps below are untested. -->
 
 1. Download `Riffle-<version>.zip` from the [latest release](https://github.com/rian-dolphin/riffle/releases/latest)
    and unzip it.
@@ -90,10 +92,8 @@ This is an early preview, tested on one Mac. You need an Apple Silicon Mac with 
    Open Anyway. The button is there for about an hour after you tried to open the app. Confirm, and enter your login
    password. macOS asks this once per version. Apple describes it
    [here](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac).
-4. Riffle shows a window that asks for two permissions, both under System Settings > Privacy & Security: Accessibility,
-   to switch windows, and Screen Recording ("Screen & System Audio Recording"), to draw their thumbnails. It works
-   without the second, with app icons instead.
-   [First run and permissions](#first-run-and-permissions) has the details.
+4. Riffle shows a window that asks for two permissions: one to switch windows, whose
+   [name depends on your macOS](#first-run-and-permissions), and Screen Recording, to draw thumbnails.
 
 To check the download, get `Riffle-<version>.zip.sha256` from the same release, put it beside the zip and run this in
 that folder. It should say `OK`. (Safari may unzip the file by itself and move the zip to the Trash.)
@@ -101,6 +101,57 @@ that folder. It should say `OK`. (Safari may unzip the file by itself and move t
 ```sh
 shasum -a 256 -c Riffle-*.zip.sha256
 ```
+
+### First run and permissions
+
+Open the app. It has no Dock icon; it lives in the menu bar. It shows a window that asks for two permissions, both
+under System Settings > Privacy & Security.
+
+**1. To switch windows** (required). macOS has three names for this permission:
+
+| Your macOS | Name | What to do |
+|---|---|---|
+| 26 and earlier | Accessibility | Turn on the switch for Riffle. |
+| 27.0 to 27.2 | Device Control and Data Access | Turn on the switch for Riffle. |
+| 27.3 and later | System & App Protection Override | Follow the steps below. |
+
+On macOS 27.3 and later:
+
+1. Open System Settings > Privacy & Security > System & App Protection Override.
+2. Click **+** and pick Riffle, under Recently Requested or in Applications.
+3. Click **Override System Protections** (Apple's support page calls it Bypass System Protections). Don't click the
+   highlighted **Choose Apps**: that limits Riffle to the apps you pick.
+4. Click **OK** on each of the five warnings.
+5. Click **Allow System & App Protection Override** and confirm with Touch ID or your password.
+
+macOS shows the same warnings for every app that asks for this; [Apple explains them](https://support.apple.com/149699).
+The list called Accessibility on 27.3 is only for assistive tools, and Riffle can't be added to it.
+
+**2. Screen Recording** ("Screen & System Audio Recording"), to draw thumbnails. Optional: without it Riffle shows app
+icons. macOS may only apply it once the app is opened again.
+
+Riffle starts working as soon as the first permission is on. It also adds itself to the login items; turn that off in
+its settings.
+
+Don't run it at the same time as AltTab. Both take the same keyboard shortcuts, so one of them will miss the keys.
+
+### What Riffle does with that access
+
+The permission is broad: macOS would let an app that has it see and control nearly everything. Riffle uses it to:
+
+- Watch the keyboard with an event tap, which receives every key press, to catch its shortcuts and the keys you press
+  while the switcher is open. Other keys are passed on and not recorded. It also handles mouse clicks while the
+  switcher is open, and trackpad gestures if you set one to open it.
+- List apps and windows: titles, tabs, positions, whether they are minimized or fullscreen, and the badges on Dock
+  icons.
+- Act on what you choose: focus, close, minimize or fullscreen a window, hide or quit an app (or force quit one that
+  has stopped responding, when you ask it to quit again), open a dropped file, and move the pointer if you set it to
+  follow focus.
+
+Window titles, search text and thumbnails are kept in memory and not sent anywhere. On disk Riffle keeps its settings
+file, a socket for its [command line](#command-line) and a marker for unfinished setup. Other programs running as you
+can use that socket, or the command line, to list your window titles and act on windows. If you start Riffle with
+`RIFFLE_TRACE` set, it also prints titles and search text to its error output, for debugging.
 
 Once a day Riffle asks GitHub whether there is a newer release and, if so, says so in its menu. It downloads and
 installs nothing by itself. This is Riffle's only network request, and it sends no identifiers. Turn it off with
@@ -112,7 +163,9 @@ The app is signed ad hoc, without an Apple developer certificate, so macOS takes
 permissions of the old one don't carry over, even though System Settings still shows them switched on. To update:
 
 1. Quit Riffle and replace it in Applications with the new version.
-2. Clear the old permissions in Terminal. These commands affect only Riffle:
+2. Clear the old permissions. The Terminal commands affect only Riffle.
+
+   **macOS 27.2 and earlier:**
 
    ```sh
    tccutil reset Accessibility io.github.rian-dolphin.riffle
@@ -121,7 +174,11 @@ permissions of the old one don't carry over, even though System Settings still s
 
    Removing Riffle from both lists in System Settings with the minus button should do the same, but we haven't
    tested that.
-3. Open the new version and go through steps 3 and 4 above again.
+
+   **macOS 27.3 and later** (untested): in System Settings > Privacy & Security > System & App Protection Override,
+   select Riffle and remove it with the minus button. For thumbnails, also run the `ScreenCapture` command above.
+3. Open the new version. Do the Open Anyway step again, then [grant the permissions](#first-run-and-permissions)
+   again; on 27.3 and later that means adding Riffle with **+** and going through the warnings once more.
 
 ## Build and install
 
@@ -141,7 +198,8 @@ scripts/bundle.sh --out ~/Desktop # write the bundle somewhere else
 The script signs the bundle ad hoc unless `SIGN_IDENTITY` names a certificate. Ad hoc signatures
 change on every build, so permissions given to an earlier build don't apply to the new one, even though System
 Settings still shows them switched on. Quit the app and build with `scripts/bundle.sh --reset-permissions` to clear
-them, then grant them again.
+them, then grant them again. On macOS 27.3 and later, remove Riffle from System & App Protection Override by hand
+(see [Updating](#updating)).
 To avoid that, create a local certificate with `scripts/signing-identity.sh` (it prints the steps)
 and build with `SIGN_IDENTITY="Riffle Local Signing" scripts/bundle.sh`.
 
@@ -149,17 +207,6 @@ Copy `dist/Riffle.app` to `/Applications` yourself if you want it there. The scr
 
 `scripts/release.sh` builds the zip of a release and its checksum from the last commit, and checks both. It publishes
 nothing.
-
-### First run and permissions
-
-1. Open the app. It has no Dock icon; it lives in the menu bar.
-2. macOS asks for Accessibility (to focus windows) and Screen Recording (to draw window previews).
-   Grant them from the window the app shows. It starts working as soon as Accessibility is on; macOS may only
-   apply Screen Recording once the app is opened again.
-3. The app adds itself to the login items. Turn that off in its settings.
-
-Do not run it at the same time as AltTab. Both take the same keyboard shortcuts, so one of them
-will miss the keys. Quit AltTab first (or quit this app) before you test.
 
 ## Tests
 
