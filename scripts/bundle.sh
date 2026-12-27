@@ -62,6 +62,7 @@ sed "s/__VERSION__/$version/g" "$root/resources/Info.plist.in" > "$contents/Info
 printf 'APPL????' > "$contents/PkgInfo"
 cp "$root/resources/AppIcon.icns" "$contents/Resources/AppIcon.icns"
 cp "$root/LICENSE.md" "$contents/Resources/LICENSE"
+cp "$root/resources/THIRD-PARTY-NOTICES.txt" "$contents/Resources/THIRD-PARTY-NOTICES.txt"
 
 codesign --force --sign "$identity" "$app"
 
