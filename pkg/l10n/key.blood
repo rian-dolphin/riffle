@@ -235,9 +235,19 @@ pub enum Key {
     PermissionsTitle
     PermissionsGuide
     Accessibility
+    /// Apple's names, so only translated where Apple's own wording is known.
     DeviceControl
+    SystemOverride
+    RecentlyRequested
+    OverrideProtections
+    ChooseApps
     ScreenRecording
     AccessibilityWhy
+    OverrideWhy
+    OverrideOpen
+    OverridePick
+    OverrideChoose
+    OverrideConfirm
     ScreenRecordingWhy
     PermissionAllowed
     PermissionMissing

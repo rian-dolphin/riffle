@@ -30,6 +30,8 @@ A key may appear once.
 - Keep `…`, and use your language's quotation marks in place of `“ ”`.
 - Use the words macOS itself uses in your language, for example for Screen Recording, Accessibility, Space,
   Dock, menu bar and System Settings.
+- `DeviceControl`, `SystemOverride`, `RecentlyRequested`, `OverrideProtections` and `ChooseApps` are what System Settings
+  says from macOS 27 on. Only add them as macOS shows them in your language; until then they stay in English.
 - Leave `Riffle`, `AltTab` (the original app) and `Blood` untranslated, the first two in Latin letters.
 - `SearchWords...` are not shown: they are extra words the settings search matches. Keep the English
   words and add yours after them.
