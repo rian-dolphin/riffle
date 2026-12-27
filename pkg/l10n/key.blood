@@ -29,6 +29,8 @@ pub enum Key {
     IconClassicColored
     CaptureInBackground
     CaptureInBackgroundHelp
+    CheckForUpdates
+    CheckForUpdatesHelp
     MenuBarSection
     LanguageLabel
     SystemDefault
@@ -224,6 +226,7 @@ pub enum Key {
     NotSavedUnreadable
     NotSaved
     // Menu-bar menu
+    MenuUpdateAvailable
     MenuShow
     MenuSettings
     MenuCheckPermissions

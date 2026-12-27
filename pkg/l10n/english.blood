@@ -29,6 +29,8 @@ priv fn english(k: Key) -> str {
         .IconClassicColored => "Classic colored"
         .CaptureInBackground => "Capture windows in the background"
         .CaptureInBackgroundHelp => "When disabled, avoids the macOS purple screen-recording indicator, and avoids flickers when playing DRM video. Thumbnails will be less up-to-date."
+        .CheckForUpdates => "Check for updates"
+        .CheckForUpdatesHelp => "Asks GitHub once a day whether there is a newer version, and says so in the menu. Riffle makes no other network request."
         .MenuBarSection => "Menu bar"
         .LanguageLabel => "Language"
         .SystemDefault => "System Default"
@@ -224,6 +226,7 @@ priv fn english(k: Key) -> str {
         .NotSavedUnreadable => "Not saved: the config file can't be read."
         .NotSaved => "Not saved: {reason}"
         // Menu-bar menu
+        .MenuUpdateAvailable => "Riffle {version} is available…"
         .MenuShow => "Show"
         .MenuSettings => "Settings…"
         .MenuCheckPermissions => "Check permissions…"
