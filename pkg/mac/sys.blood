@@ -29,6 +29,7 @@ namespace mac
 @repr(C) priv struct OsVersion { major: u64, minor: u64, patch: u64 }
 
 pub shareable extern service Sys {
+    priv fn symbol_at(library: i64, name: std.ffi.CStr) -> u64 = "dlsym";
     @objc_class("NSProcessInfo") priv fn process_info_class() -> Ref;
     @objc("processInfo") priv fn this_process(c: Ref) -> Ref;
     @objc("operatingSystemVersion") priv fn os_version(p: Ref) -> OsVersion;

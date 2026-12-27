@@ -4,6 +4,43 @@ namespace mac
 /// Accessibility, or what `model.ControlEra` says came after it: window actions, titles and the event tap.
 pub fn can_control() -> bool needs { Sys } { Sys.ax_trusted() != 0 }
 
+/// What this process is told it may do. From macOS 27 on, one that was running when that changed can go on hearing the
+/// old answer: only a fresh one, started with `ACCESS_VERB`, is sure to hear the new one.
+pub fn control_access(era: model.ControlEra) -> model.ControlAccess needs { Sys } {
+    if !can_control() { return .None }
+    if era != .Override { return .Full }
+    // The plain question is also answered yes for an app that may control only some others.
+    pooled() {
+        let (key, all) = (late_constant(c"kAXTrustedCheckOptionTargetBundleIdentifier"), late_constant(c"kAXTrustedCheckTargetAllApplications"))
+        if key is .Some(k) && all is .Some(a) {
+            let options = Sys.autorelease(Sys.dict_new(0, [k], [a], 1, Sys.dict_key_callbacks(), Sys.dict_value_callbacks()))
+            if Sys.ax_trusted_ask(options) == 0 { return .Limited }
+        }
+        .Full
+    }
+}
+
+/// A string constant of a newer macOS than the one we link against, or `None` where there is no such thing.
+priv fn late_constant(name: std.ffi.CStr) -> Option<Ref> needs { Sys } {
+    // `RTLD_DEFAULT`
+    let at = Sys.symbol_at(-2, name)
+    if at == 0 { return .None }
+    let value: u64 = 0
+    Sys.peek_u64(mut value, at, 8)
+    if value == 0 { .None } else { .Some(Ref { raw: value }) }
+}
+
+/// The argument a fresh copy of this program is started with to ask for `control_access`; its `main` must exit with
+/// `access_code` of that and do nothing else.
+pub const ACCESS_VERB: str = "__control-access"
+
+/// Exit codes no crash or usage error has.
+pub fn access_code(a: model.ControlAccess) -> u8 { match a { .None => 20, .Limited => 21, .Full => 22 } }
+
+pub fn access_from_code(code: u8) -> Option<model.ControlAccess> {
+    match code { 20 => .Some(.None), 21 => .Some(.Limited), 22 => .Some(.Full), _ => .None }
+}
+
 /// Whether the app has no entry yet in a permission's list. macOS shows its prompt only then; with an entry,
 /// switched on or off, asking shows nothing useful. `TCCAccessPreflight`: 0 allowed, 1 denied, 2 no entry.
 priv fn never_asked(service: str) -> bool needs { Sys } { pooled() { Sys.tcc_preflight(cf(service), .None) == 2 } }
@@ -26,9 +63,9 @@ pub fn control_settings(era: model.ControlEra) -> str {
 }
 
 priv const ACCESSIBILITY_PANE: str = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
-// No link to the newer lists is known. This one opens Privacy & Security, which holds them.
-priv const DEVICE_CONTROL_PANE: str = "x-apple.systempreferences:com.apple.preference.security?Privacy"
-priv const OVERRIDE_PANE: str = "x-apple.systempreferences:com.apple.preference.security?Privacy"
+// The older form is said to open the list for assistive tools, which is `Privacy_AccessibilityApps` here.
+priv const DEVICE_CONTROL_PANE: str = "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Accessibility"
+priv const OVERRIDE_PANE: str = "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Accessibility"
 
 @derive(Copy, Eq, Show)
 priv struct GrantStep { ask: bool, open_settings: bool }

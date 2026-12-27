@@ -123,3 +123,20 @@ test "macOS says its real version" {
         assert (v.major == 15 || v.major >= 26) && v.minor < 100 && v.patch < 100
     }
 }
+
+test "a constant is found by name, and a missing one is no trouble" {
+    provide { Sys } {
+        let token = Sys.pool_push()
+        defer Sys.pool_pop(token)
+        assert text(late_constant(c"kAXTrustedCheckOptionPrompt")) == "AXTrustedCheckOptionPrompt"
+        assert late_constant(c"kAXNoSuchThing") is .None
+        // Both know only yes and no here, whichever era is asked about.
+        assert (control_access(.Accessibility) == .None) == !can_control()
+        assert (control_access(.Override) == .None) == !can_control()
+    }
+}
+
+test "a fresh copy's answer survives its exit code, and other codes are no answer" {
+    for a in [model.ControlAccess.None, .Limited, .Full] { assert access_from_code(access_code(a)) == .Some(a) }
+    for code in [0u8, 1, 2, 101, 255] { assert access_from_code(code) is .None }
+}

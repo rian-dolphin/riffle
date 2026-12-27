@@ -99,6 +99,11 @@ pub enum ControlEra {
     Override
 }
 
+/// How much of that permission an app has. From macOS 27.3 it can be limited to chosen apps, which is of no use to a
+/// switcher.
+@derive(Copy, Eq, Show)
+pub enum ControlAccess { None, Limited, Full }
+
 pub fn ControlEra.of(major: u64, minor: u64) -> ControlEra {
     if major < 27 { .Accessibility } else if major == 27 && minor < 3 { .DeviceControl } else { .Override }
 }
