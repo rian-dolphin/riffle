@@ -1,6 +1,6 @@
 # Riffle
 
-[![Watch the Riffle video (39 seconds)](docs/video.jpg)](https://youtu.be/l8Mb5SBV5n0)
+https://github.com/user-attachments/assets/71c1f9d1-b17c-47a8-a1c7-2e57331aeb24
 
 Riffle is a window switcher for macOS, written in [Blood](https://github.com/anomalyco/blood). It is a rewrite of
 [AltTab](https://github.com/lwouis/alt-tab-macos), not a line-by-line port.
