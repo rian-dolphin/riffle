@@ -102,7 +102,9 @@ that folder. It should say `OK`. (Safari may unzip the file by itself and move t
 shasum -a 256 -c Riffle-*.zip.sha256
 ```
 
-<!-- TODO: one line on the daily "new version available" notice, and how to turn it off. -->
+Once a day Riffle asks GitHub whether there is a newer release and, if so, says so in its menu. It downloads and
+installs nothing by itself. This is Riffle's only network request, and it sends no identifiers. Turn it off with
+`check_for_updates = false` under `[general]`, or in Settings > General.
 
 ### Updating
 
