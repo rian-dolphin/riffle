@@ -128,3 +128,12 @@ test "a newer version is the first item of the menu, and only while there is one
     assert with.len() == without.len() + 2 && with[2].2 == TAG_SHOW
     assert without[0].2 == TAG_SHOW && without.find_index({ i => i.2 == TAG_UPDATE }) is .None
 }
+
+test "the steps name what to pick and what not to, in every language" {
+    for lang in l10n.languages() {
+        let steps = override_steps(lang)
+        assert steps.len() == 4 && steps[0].contains(l10n.text(lang, control_name(.Override)))
+        assert steps[2].contains(l10n.text(lang, .OverrideProtections)) && steps[2].contains(l10n.text(lang, .ChooseApps))
+        for s in steps { assert !s.contains("{") }
+    }
+}

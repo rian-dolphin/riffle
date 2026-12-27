@@ -24,7 +24,15 @@ namespace mac
 @derive(Copy)
 @repr(C) priv struct Psn { high: u32, low: u32 }
 
+/// `NSOperatingSystemVersion`.
+@derive(Copy)
+@repr(C) priv struct OsVersion { major: u64, minor: u64, patch: u64 }
+
 pub shareable extern service Sys {
+    @objc_class("NSProcessInfo") priv fn process_info_class() -> Ref;
+    @objc("processInfo") priv fn this_process(c: Ref) -> Ref;
+    @objc("operatingSystemVersion") priv fn os_version(p: Ref) -> OsVersion;
+
     // libc
     priv fn alloc_c(n: u64) -> u64 = "malloc";
     priv fn free_c(p: u64) = "free";

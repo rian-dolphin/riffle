@@ -8,6 +8,13 @@ priv const CONFIG_VAR: str = "RIFFLE_CONFIG"
 /// Makes the daemon quit by itself, so that a test that dies leaves nothing running.
 priv const SECONDS_VAR: str = "RIFFLE_SECONDS"
 
+/// The macOS version to act as, such as "27.3", for how the permission to control apps is named and asked for.
+priv const MACOS_VAR: str = "RIFFLE_MACOS"
+
+priv fn control_era() -> model.ControlEra needs { mac.Sys, std.sys.Env } {
+    model.ControlEra.from_version(std.sys.Env.var(MACOS_VAR) ?? "") ?? mac.control_era()
+}
+
 /// Whether macOS allows it. A test can take the permission away with a file next to its config, as
 /// nothing else can without touching the real ones.
 priv fn may_control(p: Paths) -> bool needs { mac.Sys, std.sys.Fs } { mac.can_control() && !denied(p, "no-control") }

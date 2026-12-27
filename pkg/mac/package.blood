@@ -23,7 +23,7 @@ Package {
             "removeObserver:", "removeObserver:forKeyPath:", "addObserver:selector:name:object:", "addObserver:forKeyPath:options:context:",
             "screens", "deviceDescription", "visibleFrame", "frame", "backingScaleFactor",
             "eventWithCGEvent:", "allTouches", "phase", "type", "identity", "isResting", "normalizedPosition",
-            "sharedApplication", "finishLaunching", "nextEventMatchingMask:untilDate:inMode:dequeue:", "sendEvent:", "mainAppService", "status", "registerAndReturnError:", "unregisterAndReturnError:",
+            "sharedApplication", "finishLaunching", "nextEventMatchingMask:untilDate:inMode:dequeue:", "sendEvent:", "mainAppService", "processInfo", "operatingSystemVersion", "status", "registerAndReturnError:", "unregisterAndReturnError:",
         ]
         macos: Link {
             frameworks: ["AppKit", "ApplicationServices", "Carbon", "CoreFoundation", "CoreGraphics", "ServiceManagement"]

@@ -101,23 +101,60 @@ priv const ROW: f64 = 84.0
 @derive(Copy, Eq, Show)
 pub struct Granted { pub accessibility: bool, pub screen_recording: bool }
 
+/// The name macOS gives the permission `Granted.accessibility` stands for.
+pub fn control_name(era: model.ControlEra) -> l10n.Key {
+    match era {
+        .Accessibility => .Accessibility
+        .DeviceControl => .DeviceControl
+        .Override => .SystemOverride
+    }
+}
+
+/// How to give the permission from macOS 27.3 on, a line per step.
+priv fn override_steps(lang: l10n.Lang) -> Vec<str> {
+    let names: Vec<(str, str)> = [
+        ("permission", l10n.text(lang, .SystemOverride)),
+        ("recent", l10n.text(lang, .RecentlyRequested)),
+        ("override", l10n.text(lang, .OverrideProtections)),
+        ("choose", l10n.text(lang, .ChooseApps)),
+    ]
+    let steps: [l10n.Key; 4] = [.OverrideOpen, .OverridePick, .OverrideChoose, .OverrideConfirm]
+    [l10n.fill(lang, k, names) for k in steps]
+}
+
 /// Shows what Riffle may and may not do, with a button for each permission that is missing. Call again
 /// when one changes. With nothing missing it says Riffle is ready and which `keys` open it, such as "⌥⇥".
 /// Never activates this app; the user's click does.
-pub fn App.show_permissions(mut a: App, granted: Granted, keys: str) needs { Native } {
+pub fn App.show_permissions(mut a: App, granted: Granted, era: model.ControlEra, keys: str) needs { Native } {
     pooled() {
-        let h = 74.0 + ROW * 2.0 + 20.0
-        let view = Kit.autorelease(Kit.init_view(Kit.alloc(class(c"NSView")), Box4 { x: 0.0, y: 0.0, w: WIDTH, h }))
+        // Flipped: filled from the top down, and as high as the text turns out to need.
+        let view = Kit.autorelease(Kit.init_view(Kit.alloc(class(c"RiffleView")), Box4 { x: 0.0, y: 0.0, w: WIDTH, h: 1000.0 }))
         let ready = granted.accessibility && granted.screen_recording
         let title = l10n.text(a.lang, if ready { .Ready } else { .PermissionsTitle })
         let below = if !ready { l10n.text(a.lang, .PermissionsWhere) } else if keys == "" { "" } else { l10n.fill(a.lang, .SwitcherSearchHint, [("keys", keys.clone())]) }
-        put_text(view, a.lang, title, 17.0, 0.3, false, Box4 { x: 24.0, y: h - 40.0, w: WIDTH - 48.0, h: 24.0 })
-        put_text(view, a.lang, below, 12.0, 0.0, true, Box4 { x: 24.0, y: h - 62.0, w: WIDTH - 48.0, h: 18.0 })
-        permission_row(view, a.target, h - 74.0 - ROW, a.lang, "accessibility", .Accessibility, .AccessibilityWhy, granted.accessibility, TAG_ACCESSIBILITY)
-        permission_row(view, a.target, h - 74.0 - ROW * 2.0, a.lang, "rectangle.dashed.badge.record", .ScreenRecording, .ScreenRecordingWhy, granted.screen_recording, TAG_RECORDING)
+        let _ = put_text(view, a.lang, title, 17.0, 0.3, false, Box4 { x: 24.0, y: 16.0, w: WIDTH - 48.0, h: 24.0 })
+        let _ = put_text(view, a.lang, below, 12.0, 0.0, true, Box4 { x: 24.0, y: 44.0, w: WIDTH - 48.0, h: 18.0 })
+        let y = 74.0
+        let name = control_name(era)
+        if era == .Override && !granted.accessibility {
+            permission_head(view, a.target, y, 23.0, a.lang, "accessibility", name, false, TAG_ACCESSIBILITY)
+            y = put_steps(view, a.lang, y + 42.0) + 8.0
+        } else {
+            permission_row(view, a.target, y, a.lang, "accessibility", name, .AccessibilityWhy, granted.accessibility, TAG_ACCESSIBILITY)
+            y += ROW
+        }
+        permission_row(view, a.target, y, a.lang, "rectangle.dashed.badge.record", .ScreenRecording, .ScreenRecordingWhy, granted.screen_recording, TAG_RECORDING)
+        let h = y + ROW + 20.0
+        Kit.set_frame(view, Box4 { x: 0.0, y: 0.0, w: WIDTH, h })
 
         let window = match a.permissions {
-            .Some(w) => w
+            .Some(w) => {
+                // The steps come and go: the title bar stays where it is.
+                let r = Kit.frame(w)
+                let grown = h - Kit.frame(Kit.content_view(w)).h
+                Kit.set_window_frame(w, Box4 { x: r.x, y: r.y - grown, w: r.w, h: r.h + grown }, false)
+                w
+            }
             .None => {
                 // Titled and closable.
                 let w = Kit.init_window(Kit.alloc(class(c"NSWindow")), Box4 { x: 0.0, y: 0.0, w: WIDTH, h }, 1 | 2, 2, false)
@@ -141,31 +178,54 @@ pub fn App.show_permissions(mut a: App, granted: Granted, keys: str) needs { Nat
 /// `r` in the permissions window, or its mirror image for a right-to-left language.
 priv fn sided(lang: l10n.Lang, r: Box4) -> Box4 { if lang.rtl() { Box4 { x: WIDTH - r.x - r.w, ..r } } else { r } }
 
-priv fn put_text(view: Obj, lang: l10n.Lang, text: str, size: f64, weight: f64, faint: bool, at: Box4) needs { Kit } {
-    let l = Kit.new_paragraph(class(c"NSTextField"), ns(text))
+/// The height the text would need at `at.w`.
+priv fn put_text(view: Obj, lang: l10n.Lang, text: str, size: f64, weight: f64, faint: bool, at: Box4) -> f64 needs { Kit } {
+    // The mark makes the whole text run right to left, even one that starts with "Riffle" or a number.
+    let l = Kit.new_paragraph(class(c"NSTextField"), ns(if lang.rtl() { "\u{200F}$text" } else { text }))
     Kit.set_font(l, font(size, weight))
     let colors = class(c"NSColor")
     Kit.set_text_color(l, if faint { Kit.secondary_color(colors) } else { Kit.label_color(colors) })
     if lang.rtl() { Kit.align_text(l, 2) }
-    Kit.set_frame(l, sided(lang, at))
+    let need = Kit.fitting(l, Size { w: at.w, h: 1000.0 }).h
+    // No height given: as high as it needs.
+    Kit.set_frame(l, sided(lang, Box4 { h: if at.h == 0.0 { need } else { at.h }, ..at }))
     Kit.add_subview(view, l)
+    need
+}
+
+/// What the permission is for and how to give it, from `y` down. Returns where it ends.
+priv fn put_steps(view: Obj, lang: l10n.Lang, y: f64) -> f64 needs { Kit } {
+    let w = WIDTH - 70.0 - 24.0
+    let at = y + put_text(view, lang, l10n.text(lang, .OverrideWhy), 11.0, 0.0, true, Box4 { x: 70.0, y, w, h: 0.0 }) + 8.0
+    let n: u64 = 0
+    for step in override_steps(lang) {
+        n += 1
+        let _ = put_text(view, lang, "$n.", 12.0, 0.0, false, Box4 { x: 70.0, y: at, w: 20.0, h: 0.0 })
+        at += put_text(view, lang, step, 12.0, 0.0, false, Box4 { x: 90.0, y: at, w: w - 20.0, h: 0.0 }) + 5.0
+    }
+    at
 }
 
 priv fn permission_row(view: Obj, target: Obj, y: f64, lang: l10n.Lang, symbol: str, name: l10n.Key, why: l10n.Key, granted: bool, tag: i64) needs { Kit } {
+    permission_head(view, target, y, 40.0, lang, symbol, name, granted, tag)
+    let _ = put_text(view, lang, l10n.text(lang, why), 11.0, 0.0, true, Box4 { x: 70.0, y: y + 34.0, w: 290.0, h: 46.0 })
+}
+
+/// The name, and centred `middle` below `y` the icon and the button, or that it is allowed.
+priv fn permission_head(view: Obj, target: Obj, y: f64, middle: f64, lang: l10n.Lang, symbol: str, name: l10n.Key, granted: bool, tag: i64) needs { Kit } {
     if symbol_image(symbol, 24.0, 0.0) is .Some(i) {
         let v = Kit.new_image_view(class(c"NSImageView"), i)
         Kit.set_tint(v, Kit.accent(class(c"NSColor")))
-        Kit.set_frame(v, sided(lang, Box4 { x: 22.0, y: y + 26.0, w: 36.0, h: 36.0 }))
+        Kit.set_frame(v, sided(lang, Box4 { x: 22.0, y: y + middle - 18.0, w: 36.0, h: 36.0 }))
         Kit.add_subview(view, v)
     }
-    put_text(view, lang, l10n.text(lang, name), 13.0, 0.3, false, Box4 { x: 70.0, y: y + 52.0, w: 230.0, h: 18.0 })
-    put_text(view, lang, l10n.text(lang, why), 11.0, 0.0, true, Box4 { x: 70.0, y: y + 4.0, w: 290.0, h: 46.0 })
+    put_text(view, lang, l10n.text(lang, name), 13.0, 0.3, false, Box4 { x: 70.0, y: y + 14.0, w: 295.0, h: 18.0 })
     if granted {
-        put_text(view, lang, "${l10n.text(lang, .PermissionAllowed)} ✓", 12.0, 0.23, true, Box4 { x: WIDTH - 190.0, y: y + 34.0, w: 170.0, h: 18.0 })
+        let _ = put_text(view, lang, "${l10n.text(lang, .PermissionAllowed)} ✓", 12.0, 0.23, true, Box4 { x: WIDTH - 190.0, y: y + middle - 8.0, w: 170.0, h: 18.0 })
     } else {
         let b = Kit.new_button(class(c"NSButton"), ns(l10n.text(lang, .GrantPermission)), target, Kit.selector(c"pick:"))
         Kit.set_tag(b, tag)
-        Kit.set_frame(b, sided(lang, Box4 { x: WIDTH - 190.0, y: y + 28.0, w: 170.0, h: 30.0 }))
+        Kit.set_frame(b, sided(lang, Box4 { x: WIDTH - 190.0, y: y + middle - 14.0, w: 170.0, h: 30.0 }))
         Kit.add_subview(view, b)
     }
 }

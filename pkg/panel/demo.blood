@@ -1,6 +1,10 @@
 /// `panel.demo.main`: shows the switcher with made-up windows, saves a picture of it, and exits.
 ///
-///     demo STYLE THEME TILES OUT.png [small|large|search|type|rtl|contrast|hover|mouse|drop|preview|permissions|ready|menu|quick|bench [long|fresh]]...
+///     demo STYLE THEME TILES OUT.png [small|large|search|type|rtl|contrast|hover|mouse|drop|preview|menu|quick|bench [long|fresh]]...
+///     demo permissions OUT.png [MACOS] [LANGUAGE] [controls|records]...
+///
+/// The second shows only the permissions window: for a macOS such as 27.3, in a language such as `pt-BR`, with
+/// a permission given.
 ///
 /// Never activates: the app in front stays in front.
 namespace panel
@@ -225,7 +229,27 @@ priv fn resident_kb() -> u64 needs { Draw } {
     u[4] / 1024
 }
 
+priv fn demo_permissions(args: Vec<str>) needs { Native, Draw, std.sys.Stdio } {
+    let a = App.open(demo_look("thumbnails", "system", .Medium))
+    let era: model.ControlEra = .Accessibility
+    for word in args {
+        if model.ControlEra.from_version(word) is .Some(e) { era = e }
+        if l10n.Lang.from_code(word) is .Some(l) { a.set_language(l) }
+    }
+    // As first opened, then as it changes: the title bar has to stay where it is.
+    a.show_permissions(Granted { accessibility: false, screen_recording: false }, era, "⌥⇥")
+    let .Some(w) = a.permissions else { return }
+    let before = Kit.frame(w)
+    let given = Granted { accessibility: args.contains("controls"), screen_recording: args.contains("records") }
+    if given.accessibility || given.screen_recording { a.show_permissions(given, era, "⌥⇥") }
+    spend(mut a, 0.4)
+    let r = Kit.frame(w)
+    std.sys.Stdio.eprintln("${r.w} x ${r.h}, top moved by ${r.y + r.h - before.y - before.h}")
+    save([w], to_appkit(model.Rect { x: r.x, y: r.y, w: r.w, h: r.h }), args.get(1) ?? "permissions.png")
+}
+
 priv fn demo_run(args: Vec<str>) needs { Native, Draw, std.sys.Stdio } {
+    if args.contains("permissions") { return demo_permissions(args) }
     let look = demo_look(args.get(0) ?? "thumbnails", args.get(1) ?? "dark", if args.contains("small") { .Small } else if args.contains("large") { .Large } else { .Medium })
     look.high_contrast = args.contains("contrast")
     let n = std.num.parse_u64(args.get(2) ?? "5") ?? 5
@@ -315,8 +339,6 @@ priv fn demo_run(args: Vec<str>) needs { Native, Draw, std.sys.Stdio } {
         return
     }
     if args.contains("menu") { a.set_menu_icon(.Some(.Filled)) }
-    if args.contains("permissions") { a.show_permissions(Granted { accessibility: false, screen_recording: args.contains("granted") }, "⌥⇥") }
-    if args.contains("ready") { a.show_permissions(Granted { accessibility: true, screen_recording: true }, "⌥⇥") }
     if args.contains("preview") {
         let i = fake_window(900, 560, 1)
         a.show_preview(Image { raw: i.raw }, model.Rect { x: panel.x - 30.0, y: panel.y - 30.0, w: 900.0, h: 560.0 }, true)
@@ -352,14 +374,9 @@ priv fn demo_run(args: Vec<str>) needs { Native, Draw, std.sys.Stdio } {
     a.after(0.1, 7)
     spend(mut a, 0.5)
     let shots: Vec<Obj> = []
-    if a.permissions is .Some(p) { shots.push(p) }
     shots.push(a.window)
     if a.preview_on { shots.push(a.preview) }
     shots.push(behind)
-    if a.permissions is .Some(p) {
-        let r = Kit.frame(p)
-        save([p], to_appkit(model.Rect { x: r.x, y: r.y, w: r.w, h: r.h }), "$out.window.png")
-    }
     if a.status_item is .Some(i) {
         let r = Kit.frame(Draw.window_of(Kit.item_button(i)))
         std.sys.Stdio.eprintln("menu-bar item at ${r.x}, ${r.y}, ${r.w} x ${r.h}")

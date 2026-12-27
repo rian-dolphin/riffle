@@ -98,7 +98,28 @@ test "a title of megabytes is cut, on a whole character" {
 test "asking for a permission macOS has already ruled on shows no prompt" {
     provide { Sys } {
         // Only where the answer is known: asking for real would put a prompt on the screen.
-        assert !can_control() || !ask_control()
+        assert !can_control() || ask_control(.Accessibility, false)
         assert !can_record() || (!ask_record() && sees_titles())
+    }
+}
+
+test "a click on Grant always leads somewhere, and up to macOS 26 never to two places" {
+    for era in [model.ControlEra.Accessibility, .DeviceControl, .Override] {
+        assert control_settings(era).starts_with("x-apple.systempreferences:")
+        for new in [true, false] {
+            for again in [true, false] {
+                let s = grant_step(era, new, again)
+                if era == .Accessibility { assert s.ask != s.open_settings && s.ask == (new && !again) } else { assert s.ask && s.open_settings }
+            }
+        }
+    }
+}
+
+test "macOS says its real version" {
+    provide { Sys } {
+        let token = Sys.pool_push()
+        defer Sys.pool_pop(token)
+        let v = Sys.os_version(Sys.this_process(Sys.process_info_class()))
+        assert (v.major == 15 || v.major >= 26) && v.minor < 100 && v.patch < 100
     }
 }

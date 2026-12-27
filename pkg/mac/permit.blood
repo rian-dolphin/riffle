@@ -1,22 +1,62 @@
 /// Permissions the app can't work without, and starting at login.
 namespace mac
 
-/// Accessibility: window actions, titles and the event tap.
+/// Accessibility, or what `model.ControlEra` says came after it: window actions, titles and the event tap.
 pub fn can_control() -> bool needs { Sys } { Sys.ax_trusted() != 0 }
 
 /// Whether the app has no entry yet in a permission's list. macOS shows its prompt only then; with an entry,
 /// switched on or off, asking shows nothing useful. `TCCAccessPreflight`: 0 allowed, 1 denied, 2 no entry.
 priv fn never_asked(service: str) -> bool needs { Sys } { pooled() { Sys.tcc_preflight(cf(service), .None) == 2 } }
 
-/// Shows the system's prompt, whose button opens System Settings with the app already listed. `false`, and
-/// nothing shown, if macOS has asked before: then only System Settings can change the answer.
-pub fn ask_control() -> bool needs { Sys } {
-    if !never_asked("kTCCServiceAccessibility") { return false }
+/// macOS as it is now; an app linked against an SDK before 26 would be told 16 instead of 26.
+pub fn control_era() -> model.ControlEra needs { Sys } {
     pooled() {
-        let options = Sys.autorelease(Sys.dict_new(0, [cf("AXTrustedCheckOptionPrompt")], [cf_bool(true)], 1, Sys.dict_key_callbacks(), Sys.dict_value_callbacks()))
-        let _ = Sys.ax_trusted_ask(options)
+        let v = Sys.os_version(Sys.this_process(Sys.process_info_class()))
+        model.ControlEra.of(v.major, v.minor)
     }
-    true
+}
+
+/// The list in System Settings where that era's permission is given.
+pub fn control_settings(era: model.ControlEra) -> str {
+    match era {
+        .Accessibility => ACCESSIBILITY_PANE.clone()
+        .DeviceControl => DEVICE_CONTROL_PANE.clone()
+        .Override => OVERRIDE_PANE.clone()
+    }
+}
+
+priv const ACCESSIBILITY_PANE: str = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+// No link to the newer lists is known. This one opens Privacy & Security, which holds them.
+priv const DEVICE_CONTROL_PANE: str = "x-apple.systempreferences:com.apple.preference.security?Privacy"
+priv const OVERRIDE_PANE: str = "x-apple.systempreferences:com.apple.preference.security?Privacy"
+
+@derive(Copy, Eq, Show)
+priv struct GrantStep { ask: bool, open_settings: bool }
+
+/// What a click on Grant does. `new`: macOS has no entry for us yet. `again`: not the first click of this run.
+priv fn grant_step(era: model.ControlEra, new: bool, again: bool) -> GrantStep {
+    match era {
+        // The prompt has its own button to System Settings, so never both. It doesn't always show, nor say so.
+        .Accessibility => {
+            let ask = new && !again
+            GrantStep { ask, open_settings: !ask }
+        }
+        // From 27.3 no prompt comes, but asking lists us under "Recently Requested". What 27.0 to 27.2 do is not known.
+        .DeviceControl | .Override => GrantStep { ask: true, open_settings: true }
+    }
+}
+
+/// Asks macOS for control of other apps. Whether the caller has to open `control_settings` as well, since
+/// no prompt can be expected.
+pub fn ask_control(era: model.ControlEra, again: bool) -> bool needs { Sys } {
+    let step = grant_step(era, never_asked("kTCCServiceAccessibility"), again)
+    if step.ask {
+        pooled() {
+            let options = Sys.autorelease(Sys.dict_new(0, [cf("AXTrustedCheckOptionPrompt")], [cf_bool(true)], 1, Sys.dict_key_callbacks(), Sys.dict_value_callbacks()))
+            let _ = Sys.ax_trusted_ask(options)
+        }
+    }
+    step.open_settings
 }
 
 /// Screen Recording: thumbnails, and window titles from the WindowServer. macOS fixes this answer when the
@@ -30,7 +70,8 @@ pub fn sees_titles() -> bool needs { Sys } {
     false
 }
 
-/// Like `ask_control`, for Screen Recording.
+/// Shows the system's prompt for Screen Recording, whose button opens System Settings with the app already
+/// listed. `false`, and nothing shown, if macOS has asked before: then only System Settings can change the answer.
 pub fn ask_record() -> bool needs { Sys } {
     if !never_asked("kTCCServiceScreenCapture") { return false }
     let _ = Sys.screen_ask()

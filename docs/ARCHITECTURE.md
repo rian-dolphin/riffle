@@ -84,6 +84,10 @@ OS notices -> mac.Notice -> track.Event -> track.reduce -> effects, run after th
   it once a second and never waits. Any failure means no news until the next day. This is the app's only network request,
   it names nobody but "Riffle", and `check_for_updates = false` under `[general]` stops it. The link is built from our
   own address and the three numbers of the tag. Quitting kills the child; if we are killed, its 10 s run out.
+- **The permission to control apps** has a new name and place since macOS 27, and another since 27.3; `model.ControlEra`
+  says which applies. Up to 26 a click on Grant brings macOS's prompt, and System Settings only when there can't be one.
+  From 27 on it always does both, as the prompt may not come; from 27.3 on, asking is what lists Riffle under "Recently
+  Requested". The service behind it (`kTCCServiceAccessibility`, `AXIsProcessTrusted`) is taken to be the same.
 - Coordinates are global, top-left origin, in points everywhere except inside `panel`.
 
 Measured on an M4 Pro, macOS 26.6, without a display delay. Key press to panel shown: 20 to 30 ms after a rest, 2 ms
@@ -98,6 +102,7 @@ For tests: `RIFFLE_CONFIG` names the config file; the socket moves beside it and
 `RIFFLE_SECONDS` makes the daemon quit by itself. `RIFFLE_TRACE` prints openings, switches and their timings.
 `RIFFLE_UPDATE_FEED` is the `http` or `file` address asked about updates in place of GitHub; with `RIFFLE_CONFIG` and
 without it, nobody is asked. `e2e.update.main` tests that against a server of its own, without touching the keyboard.
+`RIFFLE_MACOS`, such as `27.3`, is the macOS version whose name and steps for the permission to control apps are shown.
 `FILE.no-control` and `FILE.no-record` beside that config act as a missing permission, `FILE.no-tap` as a refused event
 tap, and `FILE.stall` makes the main thread hang while it exists, for 30 s at most.
 
