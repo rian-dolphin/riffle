@@ -1,7 +1,7 @@
 # Compared with AltTab
 
 What AltTab 11.12 does, and whether this app does it. Left out on purpose: the Pro tier and its tips, telemetry,
-crash reports, the feedback form and auto-update. Defaults are the same as AltTab's.
+crash reports, the feedback form and auto-update (the menu only mentions a newer release). Defaults are the same as AltTab's.
 
 **Not tried on real hardware:** trackpad swipes and their haptic feedback, more than one display, and input methods
 such as Japanese or Chinese (dead keys are tested). Also not tried: how VoiceOver sounds, and the newest settings

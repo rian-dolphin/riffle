@@ -7,7 +7,7 @@ priv const VERSION: str = "0.1.0"
 /// Longer than the daemon may take to answer.
 priv const ASK_MS: u64 = 5000
 
-pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Threads } {
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Threads } {
     provide { std.sys.Signals.Live, mac.Sys, panel.Kit, std.os.Libc, ui.WindowHost, ui.desktop.DesktopSys, settings.MacSys } {
         let args = std.os.args()
         if args.len() == 1 && args[0] == mac.RESTORE_VERB {

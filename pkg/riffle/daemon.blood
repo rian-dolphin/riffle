@@ -12,6 +12,9 @@ priv linear struct Daemon {
     tap: Option<Tapping>
     command_tab: Option<mac.CommandTab>
     settings_child: Option<std.sys.IoChild>
+    /// Handing a link to its app.
+    opener: Option<std.sys.IoChild>
+    updates: Updates
     paths: Paths
     file: ConfigFile
     prefs: prefs.Prefs
@@ -84,7 +87,7 @@ priv const FOR_PREVIEW: u64 = 1
 priv const DOCK: str = "com.apple.dock"
 priv const FINDER: str = "com.apple.finder"
 
-priv fn daemon(paths: Paths) -> u8 needs { World, std.sys.Signals, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Threads, std.os.Libc } {
+priv fn daemon(paths: Paths) -> u8 needs { World, std.sys.Signals, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Threads, std.os.Libc } {
     let (server, stopper) = ipc.Server.open(paths.socket) catch {
         e => {
             std.sys.Stdio.eprintln("riffle: ${e.message()}")
@@ -101,7 +104,8 @@ priv fn daemon(paths: Paths) -> u8 needs { World, std.sys.Signals, std.sys.Stdio
     let bindings = bindings_of(p)
     let d = Daemon {
         hub, app, paths: paths.clone(), file, bindings, screens, trace: std.sys.Env.var("RIFFLE_TRACE") is .Some(_),
-        board: Shared.new_mutex(Board { bindings }), tap: .None, command_tab: .None, settings_child: .None,
+        board: Shared.new_mutex(Board { bindings }), tap: .None, command_tab: .None, settings_child: .None, opener: .None,
+        updates: Updates { feed: feed_for(paths), child: .None, not_before: mac.now() + SETTLE_NS },
         lang: l10n.choose(p.general.language, mac.languages()), prefs: p,
         state: track.State.new(mac.own_pid()), own_exe: mac.exe_path(), can_control: may_control(paths), can_record: may_record(paths),
         ends_at: if std.sys.Env.var(SECONDS_VAR) is .Some(n) { mac.now() + (std.num.parse_u64(n) ?? 0) * 1_000_000_000 } else { std.u64.MAX },
@@ -230,12 +234,14 @@ priv fn first_look(p: prefs.Prefs, screens: [model.Screen]) -> panel.Look {
 }
 
 priv fn Daemon.close(move d: Daemon) needs { World, std.sys.Process } {
-    let Daemon { hub, app, board, tap, command_tab, settings_child, .. } = d
+    let Daemon { hub, app, board, tap, command_tab, settings_child, opener, updates, .. } = d
+    stop_looking(move updates)
     app.hide(false)
     app.set_menu_icon(.None)
     if move tap is .Some(t) { t.stop() }
     if move command_tab is .Some(c) { mac.CommandTab.give_back(move c) }
     if move settings_child is .Some(c) { let_go(move c) }
+    if move opener is .Some(c) { let_go(move c) }
     Shared.release_mutex(move board)
     mac.Hub.close(move hub)
 }
@@ -443,13 +449,13 @@ priv fn Daemon.check_permissions(mut d: Daemon) needs { World, std.sys.Fs, std.s
     if d.permissions_shown || !control { d.show_permissions() }
 }
 
-priv fn open_url(url: str) needs { std.sys.Process } {
+/// Doesn't wait: a browser can take seconds to start.
+priv fn Daemon.open_url(mut d: Daemon, url: str) needs { std.sys.Process } {
     let cmd = std.sys.command("/usr/bin/open")
     cmd.args.push(url.clone())
-    let _ = std.sys.Process.run(cmd) catch {
-        std.sys.IoError { .. } => return
-        std.sys.Nonzero { .. } => return
-    }
+    let how = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true, detached: true }
+    let child = std.sys.spawn_io(cmd, how) catch { std.sys.IoError { .. } => return }
+    if move std.mem.replace(mut d.opener, .Some(child)) is .Some(old) { let_go(move old) }
 }
 
 /// Opens the settings window, or brings it forward.
@@ -482,13 +488,13 @@ priv fn let_go(move c: std.sys.IoChild) needs { std.sys.Process } {
     }
 }
 
-/// Buries the settings process once it has ended.
-priv fn Daemon.reap(mut d: Daemon) needs { std.sys.Process } {
-    if move std.mem.replace(mut d.settings_child, .None) is .Some(c) {
+/// Buries a child once it has ended.
+priv fn reap(mut slot: Option<std.sys.IoChild>) needs { std.sys.Process } {
+    if move std.mem.replace(mut slot, .None) is .Some(c) {
         let ended = c.try_wait() ?? .None
         if ended is .Some(_) {
             let _ = c.close_exit() ?? .Unknown
-        } else if move std.mem.replace(mut d.settings_child, .Some(c)) is .Some(old) { let_go(move old) }
+        } else if move std.mem.replace(mut slot, .Some(c)) is .Some(old) { let_go(move old) }
     }
 }
 
@@ -513,7 +519,7 @@ priv fn Daemon.patience(d: Daemon) -> f64 needs { mac.Sys } {
     if d.app.timeout() is .Some(t) && t < wait { t } else { wait }
 }
 
-priv fn Daemon.on_time(mut d: Daemon) needs { World, std.sys.Stdio, std.sys.Fs, std.sys.Threads, std.sys.Process } {
+priv fn Daemon.on_time(mut d: Daemon) needs { World, std.sys.Stdio, std.sys.Fs, std.sys.Clock, std.sys.Threads, std.sys.Process } {
     let now = mac.now()
     for e in move take_due(mut d.later, now / MS) { d.run(move e) }
     if d.soon.any({ s => s.at <= now / MS }) {
@@ -531,7 +537,7 @@ priv fn Daemon.on_time(mut d: Daemon) needs { World, std.sys.Stdio, std.sys.Fs, 
     }
 }
 
-priv fn Daemon.poll(mut d: Daemon) needs { World, std.sys.Stdio, std.sys.Fs, std.sys.Threads, std.sys.Process } {
+priv fn Daemon.poll(mut d: Daemon) needs { World, std.sys.Stdio, std.sys.Fs, std.sys.Clock, std.sys.Threads, std.sys.Process } {
     d.play_dead()
     d.check_permissions()
     d.revive_tap()
@@ -542,7 +548,20 @@ priv fn Daemon.poll(mut d: Daemon) needs { World, std.sys.Stdio, std.sys.Fs, std
         d.apply_prefs()
         d.log("config")
     }
-    d.reap()
+    reap(mut d.settings_child)
+    reap(mut d.opener)
+    d.follow_updates()
+}
+
+/// Has the menu offer a newer release, while the settings want that.
+priv fn Daemon.follow_updates(mut d: Daemon) needs { World, std.sys.Clock, std.sys.Process, std.sys.Stdio } {
+    let before = d.updates.offered
+    // Starting a process takes a moment, which an open switcher has a better use for.
+    look_for_update(mut d.updates, d.prefs.general.check_for_updates, d.session is .Some(_), mac.now())
+    if d.updates.offered == before { return }
+    let text = if d.updates.offered is .Some(v) { v.text() } else { "" }
+    d.app.offer_version(text)
+    d.log("newer version: '$text'")
 }
 
 /// Two things that can't be had on purpose, for tests: files next to a test's config make this thread hang, and
@@ -636,7 +655,11 @@ priv fn Daemon.on_notice(mut d: Daemon, n: mac.Notice) needs { World, std.sys.St
         .Survey { survey } => d.see_displays(survey.displays)
         .Surfaces { displays, .. } => d.see_displays(displays)
         .Screens => { d.screens = mac.screens() }
-        .Woke | .Unlocked => if d.tap is .Some(t) { t.tap.enable() }
+        .Woke | .Unlocked => {
+            if d.tap is .Some(t) { t.tap.enable() }
+            // The network isn't back yet.
+            if n.news is .Woke { d.updates.not_before = mac.now() + SETTLE_NS }
+        }
         // Asked to quit twice. One that still answers may be asking about unsaved work: let the user see that.
         .Probed { pid, hangs } => if d.quit_asked.contains(pid) {
             d.log("quit again: $pid hangs=$hangs")
@@ -1131,15 +1154,16 @@ priv fn Daemon.on_panel(mut d: Daemon, e: panel.Event) needs { World, std.sys.Fs
             d.app.open_menu()
             d.log("the menu was open for ${(mac.now() - from) / MS} ms")
         }
+        .Menu(.Update) => if d.updates.newer is .Some(v) { d.open_url(v.page()) }
         .Menu(.Show) => { let _ = d.open_for(0) }
         .Menu(.Settings) => d.open_settings()
         .Menu(.Permissions) => d.show_permissions()
         .Menu(.Quit) => { d.quitting = true }
         .Grant(.Accessibility) => {
-            if !mac.ask_control() { open_url("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") }
+            if !mac.ask_control() { d.open_url("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") }
         }
         .Grant(.ScreenRecording) => {
-            if !mac.ask_record() { open_url("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") }
+            if !mac.ask_record() { d.open_url("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") }
         }
         .PermissionsClosed => { d.permissions_shown = false }
         .Timer(code) => if code == DRAG_TIMER { d.commit(mac.now()) }

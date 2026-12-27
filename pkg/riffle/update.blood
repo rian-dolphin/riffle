@@ -1,0 +1,80 @@
+/// Asking GitHub, once a day, whether there is a newer Riffle. This is the app's only network request, and it carries
+/// nothing about the user or the Mac: a plain GET of a public page by "Riffle". `curl` makes it, so that the main
+/// thread only ever looks at how a child process is getting on.
+namespace riffle
+
+priv const FEED: str = "https://api.github.com/repos/rian-dolphin/riffle/releases/latest"
+
+/// What a test asks instead: an `http` or `file` address. A test without one asks nobody.
+priv const FEED_VAR: str = "RIFFLE_UPDATE_FEED"
+
+/// From the start, or from waking up, until the network can be expected.
+priv const SETTLE_NS: u64 = 20_000_000_000
+priv const DAY_NS: i64 = 86_400_000_000_000
+/// GitHub's answer is some 10 kB, mostly the release notes.
+priv const ANSWER_MAX: u64 = 262_144
+
+priv linear struct Updates {
+    /// `""`: nobody.
+    feed: str
+    /// The request on its way.
+    child: Option<std.sys.IoChild>
+    /// In `mac.now` time.
+    not_before: u64
+    /// By the calendar: `mac.now` stands still while the Mac sleeps.
+    asked: Option<i64> = .None
+    newer: Option<update.Version> = .None
+    /// `newer`, while the settings want to know.
+    offered: Option<update.Version> = .None
+}
+
+priv fn feed_for(p: Paths) -> str needs { std.sys.Env } { if p.is_test { std.sys.Env.var(FEED_VAR) ?? "" } else { FEED.clone() } }
+
+/// However long the Mac slept, one request is due. A clock set back doesn't put it off.
+priv fn is_due(asked: Option<i64>, wall: i64) -> bool { if asked is .Some(t) { wall < t || wall - t >= DAY_NS } else { true } }
+
+/// Never waits. A request that fails is as good as one that found nothing: the next is a day later.
+priv fn look_for_update(mut u: Updates, wanted: bool, busy: bool, now: u64) needs { std.sys.Clock, std.sys.Process } {
+    if move std.mem.replace(mut u.child, .None) is .Some(c) {
+        if wanted { u.follow(move c) } else { c.abort() }
+    } else if wanted && !busy && u.feed != "" && now >= u.not_before {
+        let wall = std.time.wall_ns()
+        if is_due(u.asked, wall) {
+            u.asked = .Some(wall)
+            u.ask()
+        }
+    }
+    u.offered = if wanted { u.newer } else { .None }
+}
+
+priv fn Updates.keep(mut u: Updates, move c: std.sys.IoChild) needs { std.sys.Process } {
+    if move std.mem.replace(mut u.child, .Some(c)) is .Some(old) { old.abort() }
+}
+
+priv fn Updates.ask(mut u: Updates) needs { std.sys.Process } {
+    let cmd = std.sys.command("/usr/bin/curl")
+    // `--disable` has to be the first: no `.curlrc`. Redirects aren't followed.
+    let protocols: str = if u.feed == FEED { "=https" } else { "=http,file" }
+    for a in ["--disable", "--silent", "--fail", "--user-agent", "Riffle", "--connect-timeout", "5", "--max-time", "10", "--max-filesize", "$ANSWER_MAX",
+        "--proto", protocols, "--url", u.feed.clone()] { cmd.args.push(a.clone()) }
+    let how = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true }
+    let child = std.sys.spawn_io(cmd, how) catch { std.sys.IoError { .. } => return }
+    u.keep(move child)
+}
+
+priv fn Updates.follow(mut u: Updates, move c: std.sys.IoChild) needs { std.sys.Process } {
+    match (try c.wait_within(0)) {
+        .Ok(.None) => u.keep(move c)
+        .Ok(.Some(_)) => {
+            let out = c.close() catch { std.sys.IoError { .. } => return }
+            if out.status is .Code { code: 0 } && out.stdout.len() <= ANSWER_MAX { u.newer = update.newer(out.stdout, VERSION) }
+        }
+        .Err(_) => c.abort()
+    }
+}
+
+/// Ends a request that is still on its way.
+priv fn stop_looking(move u: Updates) needs { std.sys.Process } {
+    let Updates { child, .. } = u
+    if move child is .Some(c) { c.abort() }
+}

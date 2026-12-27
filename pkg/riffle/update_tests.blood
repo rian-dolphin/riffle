@@ -1,0 +1,11 @@
+namespace riffle
+
+test "a request is due once a day, and once after a long sleep" {
+    let day = DAY_NS
+    assert is_due(.None, 5)
+    assert !is_due(.Some(day), day) && !is_due(.Some(day), 2 * day - 1)
+    assert is_due(.Some(day), 2 * day) && is_due(.Some(day), 30 * day)
+    assert !is_due(.Some(30 * day), 30 * day + 1)
+    // The clock was set back.
+    assert is_due(.Some(day), day - 1)
+}

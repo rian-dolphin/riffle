@@ -20,6 +20,7 @@ turn OS state into `model` values and `model` values into OS calls.
 | `track` | pure | the event reducer: windows, apps, focus order, tab groups, phantom detection, admission |
 | `pick` | pure | which windows to show, in what order, exceptions, search, and the selected row |
 | `layout` | pure | tile grid geometry, appearance sizes, panel placement, title truncation |
+| `update` | pure | whether GitHub's answer names a newer release, and that release's page |
 | `mac` | native | CoreFoundation, CoreGraphics, Accessibility, SkyLight, event taps, capture, workspace, run loop, permissions, login item |
 | `panel` | native | `NSApplication`, the switcher panel and its layers, the preview panel, the menu-bar item |
 | `settings` | native | the settings window |
@@ -78,6 +79,11 @@ OS notices -> mac.Notice -> track.Event -> track.reduce -> effects, run after th
   chords that open and step, and feed the same state machine.
 - **Quitting** goes through the main loop however it is asked for, so no capture is cut off (see blood-notes). A thread
   waits for SIGTERM, SIGINT and SIGHUP, and ends the process itself when the main one doesn't react in 1.5 s.
+- **A newer release** is a line in the menu, nothing more. Twenty seconds after the start or a wake-up, and then once a
+  day by the calendar, a `curl` child asks GitHub's API for the latest release, for 10 s and 256 KB at most; main looks at
+  it once a second and never waits. Any failure means no news until the next day. This is the app's only network request,
+  it names nobody but "Riffle", and `check_for_updates = false` under `[general]` stops it. The link is built from our
+  own address and the three numbers of the tag. Quitting kills the child; if we are killed, its 10 s run out.
 - Coordinates are global, top-left origin, in points everywhere except inside `panel`.
 
 Measured on an M4 Pro, macOS 26.6, without a display delay. Key press to panel shown: 20 to 30 ms after a rest, 2 ms
@@ -90,11 +96,14 @@ Keys typed meanwhile are kept in order. Idle: under 0.1% of a core, 25 to 35 MB.
 
 For tests: `RIFFLE_CONFIG` names the config file; the socket moves beside it and login items are left alone.
 `RIFFLE_SECONDS` makes the daemon quit by itself. `RIFFLE_TRACE` prints openings, switches and their timings.
+`RIFFLE_UPDATE_FEED` is the `http` or `file` address asked about updates in place of GitHub; with `RIFFLE_CONFIG` and
+without it, nobody is asked. `e2e.update.main` tests that against a server of its own, without touching the keyboard.
 `FILE.no-control` and `FILE.no-record` beside that config act as a missing permission, `FILE.no-tap` as a refused event
 tap, and `FILE.stall` makes the main thread hang while it exists, for 30 s at most.
 
 ## Differences from AltTab
 
-- No Pro tier, licensing, telemetry, crash reporting or auto-update. Every feature is on.
+- No Pro tier, licensing, telemetry or crash reporting. Every feature is on.
+- No auto-update: the menu says when there is a newer release, and links to it.
 - Settings are a TOML file you can edit, version and sync, reloaded when saved.
 - The settings window is its own process.
