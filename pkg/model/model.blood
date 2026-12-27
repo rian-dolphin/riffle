@@ -86,3 +86,31 @@ pub struct Space {
 /// What the switcher, a CLI command or a mouse click asks to do to a window.
 @derive(Copy, Eq, Show)
 pub enum WindowAction { Focus, Close, ToggleMinimize, ToggleFullscreen, ToggleHideApp, QuitApp }
+
+/// What macOS calls the permission to control other apps, and how it is given.
+@derive(Copy, Eq, Show)
+pub enum ControlEra {
+    /// Up to macOS 26: "Accessibility", a switch.
+    Accessibility
+    /// 27.0 to 27.2: "Device Control and Data Access", a switch.
+    DeviceControl
+    /// From 27.3: "System & App Protection Override". The app has to be added to a list, past several warnings.
+    /// "Accessibility" is still there, but for assistive tools only.
+    Override
+}
+
+pub fn ControlEra.of(major: u64, minor: u64) -> ControlEra {
+    if major < 27 { .Accessibility } else if major == 27 && minor < 3 { .DeviceControl } else { .Override }
+}
+
+/// The era of a version such as "27.3.1"; `None` when it isn't one.
+pub fn ControlEra.from_version(version: str) -> Option<ControlEra> {
+    let parts = version.split(".")
+    try {
+        let major = std.num.parse_u64(parts[0])?
+        .Some(ControlEra.of(major, if parts.len() == 1 { 0 } else { std.num.parse_u64(parts[1])? }))
+    } catch {
+        std.Overflow { .. } => .None
+        std.Malformed { .. } => .None
+    }
+}

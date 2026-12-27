@@ -10,3 +10,10 @@ test "contains excludes the far edges" {
     let a = Rect { w: 10.0, h: 10.0 }
     assert a.contains(0.0, 0.0) && !a.contains(10.0, 5.0)
 }
+
+test "the control permission changed in macOS 27.0 and 27.3" {
+    for v in ["15.0", "16.9", "26.6.2"] { assert ControlEra.from_version(v) == .Some(.Accessibility) }
+    for v in ["27", "27.0", "27.2.9"] { assert ControlEra.from_version(v) == .Some(.DeviceControl) }
+    for v in ["27.3", "27.3.1", "27.10", "28.0", "28"] { assert ControlEra.from_version(v) == .Some(.Override) }
+    for v in ["", "x", "27.", "27.x"] { assert ControlEra.from_version(v) is .None }
+}
