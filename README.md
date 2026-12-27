@@ -85,7 +85,7 @@ This is an early preview, tested on one Mac. You need an Apple Silicon Mac with 
 1. Download `Riffle-<version>.zip` from the [latest release](https://github.com/rian-dolphin/riffle/releases/latest)
    and unzip it.
 2. Move `Riffle.app` to the Applications folder and open it. macOS says it can't verify the app, because it isn't
-   notarized by Apple. Close that message without moving the app to the Trash.
+   notarized by Apple. Click Done, not Move to Trash.
 3. If you trust the download, open System Settings > Privacy & Security, scroll down to Security and click
    Open Anyway. The button is there for about an hour after you tried to open the app. Confirm, and enter your login
    password. macOS asks this once per version. Apple describes it

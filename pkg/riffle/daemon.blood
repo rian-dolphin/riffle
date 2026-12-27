@@ -43,6 +43,10 @@ priv linear struct Daemon {
     can_control: bool
     can_record: bool
     permissions_shown: bool = false
+    /// macOS was asked for its own prompt in this run. It doesn't always show one, nor say so: the next click has to
+    /// lead to System Settings.
+    asked_control: bool = false
+    asked_record: bool = false
     next_poll: u64 = 0
     /// When to quit unasked; see `SECONDS_VAR`.
     ends_at: u64
@@ -1160,10 +1164,12 @@ priv fn Daemon.on_panel(mut d: Daemon, e: panel.Event) needs { World, std.sys.Fs
         .Menu(.Permissions) => d.show_permissions()
         .Menu(.Quit) => { d.quitting = true }
         .Grant(.Accessibility) => {
-            if !mac.ask_control() { d.open_url("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") }
+            if d.asked_control || !mac.ask_control() { d.open_url("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") }
+            d.asked_control = true
         }
         .Grant(.ScreenRecording) => {
-            if !mac.ask_record() { d.open_url("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") }
+            if d.asked_record || !mac.ask_record() { d.open_url("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") }
+            d.asked_record = true
         }
         .PermissionsClosed => { d.permissions_shown = false }
         .Timer(code) => if code == DRAG_TIMER { d.commit(mac.now()) }
