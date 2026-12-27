@@ -11,8 +11,8 @@ affiliated with or endorsed by the AltTab project.
 The program contains parts of the works below.
 
 
-Blood: runtime, standard library, toml and ui packages
-======================================================
+Blood: runtime, standard library, toml, ui, color, gpu and motion packages
+==========================================================================
 https://github.com/anomalyco/blood
 
 MIT License
