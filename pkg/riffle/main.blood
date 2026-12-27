@@ -14,7 +14,10 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Cloc
             mac.restore_command_tab()
             return 0
         }
-        let command = ipc.parse(args) catch {
+        if args.len() == 1 && args[0] == mac.ACCESS_VERB { return mac.access_code(mac.control_access(control_era())) }
+        let reopened = args.len() == 1 && args[0] == REOPENED
+        let no_args: Vec<str> = []
+        let command = ipc.parse(if reopened { no_args } else { args }) catch {
             ipc.UsageError { message } => {
                 std.sys.Stdio.eprintln("riffle: $message")
                 return 2
@@ -24,7 +27,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Cloc
         // Move-over code, with `adopt_old_config`. Not for the other commands, which only read or ask.
         if command is .Daemon | .Settings | .ImportAltTab { adopt_old_config(paths) }
         match command {
-            .Daemon => daemon(paths)
+            .Daemon => daemon(paths, reopened)
             .Settings => {
                 let _ = ipc.ask(paths.socket, .Recording { on: false, pid: mac.own_pid() }, 500) ?? .Done
                 settings.run(settings.Options { config_path: paths.config.clone(), version: VERSION.clone(), running: settings_apps() }, { => settings.alttab_export() }, { on =>

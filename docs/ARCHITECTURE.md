@@ -87,7 +87,11 @@ OS notices -> mac.Notice -> track.Event -> track.reduce -> effects, run after th
 - **The permission to control apps** has a new name and place since macOS 27, and another since 27.3; `model.ControlEra`
   says which applies. Up to 26 a click on Grant brings macOS's prompt, and System Settings only when there can't be one.
   From 27 on it always does both, as the prompt may not come; from 27.3 on, asking is what lists Riffle under "Recently
-  Requested". The service behind it (`kTCCServiceAccessibility`, `AXIsProcessTrusted`) is taken to be the same.
+  Requested". The service behind it (`kTCCServiceAccessibility`, `AXIsProcessTrusted`) is the same.
+- **A grant from 27 on** may go unheard by the process that waits for it. So while it is missing, a fresh copy
+  (`__control-access`) is asked every 2 s with the permissions window open, else every 10 s, and answers by its exit code.
+  If 3 s after a grant this process hasn't heard of it itself or its tap doesn't run, it quits and has macOS open Riffle
+  again with `__reopened`; one started so never does that again. Access to chosen apps only counts as none.
 - Coordinates are global, top-left origin, in points everywhere except inside `panel`.
 
 Measured on an M4 Pro, macOS 26.6, without a display delay. Key press to panel shown: 20 to 30 ms after a rest, 2 ms

@@ -1,0 +1,15 @@
+namespace riffle
+
+test "a grant this process can't use has it opened again, once, and never before macOS 27" {
+    let late = SETTLE_GRANT_NS
+    assert after_grant(.Override, true, 0, false) == .Works && after_grant(.Override, true, late, true) == .Works
+    assert after_grant(.Override, false, late - 1, false) == .Wait
+    assert after_grant(.Override, false, late, false) == .Reopen && after_grant(.DeviceControl, false, late, false) == .Reopen
+    assert after_grant(.Override, false, late, true) == .GiveUp
+    assert after_grant(.Accessibility, false, late, false) == .GiveUp
+}
+
+test "only an app in a bundle can be opened again" {
+    assert bundle_of("/Applications/My Riffle.app/Contents/MacOS/riffle") == .Some("/Applications/My Riffle.app")
+    assert bundle_of("/usr/local/bin/riffle") is .None
+}

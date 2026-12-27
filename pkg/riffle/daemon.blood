@@ -42,6 +42,13 @@ priv linear struct Daemon {
     preview: Option<model.WindowId> = .None
     era: model.ControlEra
     can_control: bool
+    /// Some apps only, which is as good as nothing.
+    limited: bool = false
+    fresh: FreshCopy = FreshCopy {}
+    /// Since when `can_control` is on, until it is clear whether this process can use it.
+    granted_at: Option<u64> = .None
+    /// This Riffle was opened by one that couldn't use the permission it had been given.
+    reopened: bool
     can_record: bool
     permissions_shown: bool = false
     /// macOS was asked for its own prompt in this run. It doesn't always show one, nor say so: the next click has to
@@ -92,7 +99,7 @@ priv const FOR_PREVIEW: u64 = 1
 priv const DOCK: str = "com.apple.dock"
 priv const FINDER: str = "com.apple.finder"
 
-priv fn daemon(paths: Paths) -> u8 needs { World, std.sys.Signals, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Threads, std.os.Libc } {
+priv fn daemon(paths: Paths, reopened: bool) -> u8 needs { World, std.sys.Signals, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Threads, std.os.Libc } {
     let (server, stopper) = ipc.Server.open(paths.socket) catch {
         e => {
             std.sys.Stdio.eprintln("riffle: ${e.message()}")
@@ -112,9 +119,12 @@ priv fn daemon(paths: Paths) -> u8 needs { World, std.sys.Signals, std.sys.Stdio
         board: Shared.new_mutex(Board { bindings }), tap: .None, command_tab: .None, settings_child: .None, opener: .None,
         updates: Updates { feed: feed_for(paths), child: .None, not_before: mac.now() + SETTLE_NS },
         lang: l10n.choose(p.general.language, mac.languages()), prefs: p,
-        state: track.State.new(mac.own_pid()), own_exe: mac.exe_path(), era: control_era(), can_control: may_control(paths), can_record: may_record(paths),
+        state: track.State.new(mac.own_pid()), own_exe: mac.exe_path(), era: control_era(), can_control: false, reopened, can_record: may_record(paths),
         ends_at: if std.sys.Env.var(SECONDS_VAR) is .Some(n) { mac.now() + (std.num.parse_u64(n) ?? 0) * 1_000_000_000 } else { std.u64.MAX },
     }
+    let access = control_access(paths, d.era)
+    d.can_control = access == .Full
+    d.limited = access == .Limited
     let queue = mac.SignalQueue.open([1, 2, 15])
     let guard = watch_signals(queue, d.board.share(), d.hub.bell())
     // Without a thread to hear them, they end us the usual way.
@@ -129,7 +139,7 @@ priv fn daemon(paths: Paths) -> u8 needs { World, std.sys.Signals, std.sys.Stdio
     d.apply_prefs()
     d.start()
     // Turning Screen Recording on has macOS quit the app and open it again, which nobody would notice.
-    if !d.can_control || (first_run && !d.can_record) || (d.can_record && setup_pending(d.paths)) { d.show_permissions() }
+    if !d.can_control || reopened || (first_run && !d.can_record) || (d.can_record && setup_pending(d.paths)) { d.show_permissions() }
 
     while !d.quitting {
         d.hub.wait(d.patience())
@@ -239,8 +249,9 @@ priv fn first_look(p: prefs.Prefs, screens: [model.Screen]) -> panel.Look {
 }
 
 priv fn Daemon.close(move d: Daemon) needs { World, std.sys.Process } {
-    let Daemon { hub, app, board, tap, command_tab, settings_child, opener, updates, .. } = d
+    let Daemon { hub, app, board, tap, command_tab, settings_child, opener, updates, fresh, .. } = d
     stop_looking(move updates)
+    stop_asking(move fresh)
     app.hide(false)
     app.set_menu_icon(.None)
     if move tap is .Some(t) { t.stop() }
@@ -434,15 +445,23 @@ priv fn Daemon.show_permissions(mut d: Daemon) needs { World, std.sys.Fs } {
     set_setup_pending(d.paths, !(d.can_control && d.can_record))
     let first = d.bindings.slots[0]
     let keys = if d.bindings.count == 0 { "" } else { keys.Combo { mods: first.hold.or(first.next.mods), key: first.next.key }.symbols() }
-    d.app.show_permissions(panel.Granted { accessibility: d.can_control, screen_recording: d.can_record }, d.era, keys)
+    d.app.show_permissions(panel.Granted { accessibility: d.can_control, screen_recording: d.can_record, limited: d.limited }, d.era, keys)
 }
 
 priv fn Daemon.check_permissions(mut d: Daemon) needs { World, std.sys.Fs, std.sys.Stdio, std.sys.Threads, std.sys.Process } {
-    let control = may_control(d.paths)
+    let now = mac.now()
+    let own = control_access(d.paths, d.era)
+    ask_copy(mut d.fresh, d.own_exe, d.era != .Accessibility && own != .Full, if d.permissions_shown { COPY_NS } else { SELDOM_NS }, now)
+    let access = d.fresh.answer ?? own
+    let control = access == .Full
+    d.settle_grant(own == .Full, now)
     let record = d.can_record || may_record(d.paths)
-    if control == d.can_control && record == d.can_record { return }
+    if control == d.can_control && (access == .Limited) == d.limited && record == d.can_record { return }
+    d.log("control: $access, as this process hears it: $own")
     let before = d.can_control
     d.can_control = control
+    d.limited = access == .Limited
+    if control != before { d.granted_at = if control { .Some(now) } else { .None } }
     d.can_record = record
     if control && !before { d.start() }
     if !control && before {
@@ -452,6 +471,18 @@ priv fn Daemon.check_permissions(mut d: Daemon) needs { World, std.sys.Fs, std.s
         d.take_command_tab()
     }
     if d.permissions_shown || !control { d.show_permissions() }
+}
+
+/// Sees to it that a grant leads to an app that works, by opening it again if this process can't use it.
+priv fn Daemon.settle_grant(mut d: Daemon, heard: bool, now: u64) needs { mac.Sys, std.sys.Process, std.sys.Stdio } {
+    let .Some(at) = d.granted_at else { return }
+    let next = after_grant(d.era, heard && d.tap is .Some(t) && t.tap.is_running(), now - at, d.reopened)
+    if next == .Wait { return }
+    d.log("after the grant: $next")
+    d.granted_at = .None
+    if next == .Works { d.reopened = false }
+    // A test's config wouldn't come along.
+    if next == .Reopen && !d.paths.is_test && bundle_of(d.own_exe) is .Some(app) && reopen_after_us(app) { d.quitting = true }
 }
 
 /// Doesn't wait: a browser can take seconds to start.

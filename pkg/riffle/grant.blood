@@ -1,0 +1,84 @@
+/// Noticing on macOS 27 and later that the permission to control apps was given: this process can go on hearing the
+/// old answer, so a fresh copy of it is asked, and if need be takes over.
+namespace riffle
+
+/// While the permissions window is open, and while it isn't.
+priv const COPY_NS: u64 = 2_000_000_000
+priv const SELDOM_NS: u64 = 10_000_000_000
+/// A copy answers in some 20 ms.
+priv const COPY_MAX_NS: u64 = 5_000_000_000
+
+/// What a Riffle that was opened again after a grant is started with.
+priv const REOPENED: str = "__reopened"
+
+/// Longer than quitting may take. The path and the argument come in as `$2` and `$3`, never as text of the script.
+priv const REOPEN_SCRIPT: str = "n=0; while kill -0 \"$$1\" 2>/dev/null && [ $$n -lt 150 ]; do sleep 0.1; n=$$((n+1)); done; /usr/bin/open -n \"$$2\" --args \"$$3\" || { sleep 2; exec /usr/bin/open -n \"$$2\" --args \"$$3\"; }"
+
+priv linear struct FreshCopy {
+    child: Option<std.sys.IoChild> = .None
+    started: u64 = 0
+    answer: Option<model.ControlAccess> = .None
+}
+
+/// Never waits. With `wanted` off, forgets what it was told.
+priv fn ask_copy(mut f: FreshCopy, exe: str, wanted: bool, every: u64, now: u64) needs { std.sys.Process } {
+    if !wanted { f.answer = .None }
+    if move std.mem.replace(mut f.child, .None) is .Some(c) {
+        if !wanted || now - f.started > COPY_MAX_NS { return c.abort() }
+        match (try c.wait_within(0)) {
+            .Ok(.None) => f.keep(move c)
+            .Ok(.Some(exit)) => {
+                let _ = c.close_exit() ?? .Unknown
+                if exit is .Code { code } && mac.access_from_code(code) is .Some(a) { f.answer = .Some(a) }
+            }
+            .Err(_) => c.abort()
+        }
+    } else if wanted && (f.started == 0 || now - f.started >= every) {
+        f.started = now
+        let cmd = std.sys.command(exe)
+        cmd.args.push(mac.ACCESS_VERB.clone())
+        let how = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true }
+        let child = std.sys.spawn_io(cmd, how) catch { std.sys.IoError { .. } => return }
+        f.keep(move child)
+    }
+}
+
+priv fn FreshCopy.keep(mut f: FreshCopy, move c: std.sys.IoChild) needs { std.sys.Process } {
+    if move std.mem.replace(mut f.child, .Some(c)) is .Some(old) { old.abort() }
+}
+
+priv fn stop_asking(move f: FreshCopy) needs { std.sys.Process } {
+    let FreshCopy { child, .. } = f
+    if move child is .Some(c) { c.abort() }
+}
+
+/// How long after a grant this process has to be working itself.
+priv const SETTLE_GRANT_NS: u64 = 3_000_000_000
+
+@derive(Copy, Eq, Show)
+priv enum AfterGrant { Wait, Works, Reopen, GiveUp }
+
+/// `works`: this process hears of the grant itself, and its event tap runs. One that was itself opened for this reason
+/// never opens another, so there can't be a loop: it goes on trying with what it has.
+priv fn after_grant(era: model.ControlEra, works: bool, waited: u64, reopened: bool) -> AfterGrant {
+    if works { return .Works }
+    if waited < SETTLE_GRANT_NS { return .Wait }
+    if era == .Accessibility || reopened { .GiveUp } else { .Reopen }
+}
+
+/// The app bundle that `exe` is the program of.
+priv fn bundle_of(exe: str) -> Option<str> {
+    let parts = exe.split(".app/Contents/MacOS/")
+    if parts.len() == 2 { .Some("${parts[0]}.app") } else { .None }
+}
+
+/// Has a new Riffle opened once this one is gone; the caller quits. By macOS, not as a child of ours: the new one is
+/// then judged by its own permissions.
+priv fn reopen_after_us(bundle: str) -> bool needs { mac.Sys, std.sys.Process } {
+    let cmd = std.sys.command("/bin/sh")
+    for a in ["-c", REOPEN_SCRIPT, "sh", "${mac.own_pid()}", bundle.clone(), REOPENED] { cmd.args.push(a.clone()) }
+    let how = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true, detached: true }
+    let child = std.sys.spawn_io(cmd, how) catch { std.sys.IoError { .. } => return false }
+    let_go(move child)
+    true
+}

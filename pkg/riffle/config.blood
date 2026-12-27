@@ -17,7 +17,9 @@ priv fn control_era() -> model.ControlEra needs { mac.Sys, std.sys.Env } {
 
 /// Whether macOS allows it. A test can take the permission away with a file next to its config, as
 /// nothing else can without touching the real ones.
-priv fn may_control(p: Paths) -> bool needs { mac.Sys, std.sys.Fs } { mac.can_control() && !denied(p, "no-control") }
+priv fn control_access(p: Paths, era: model.ControlEra) -> model.ControlAccess needs { mac.Sys, std.sys.Fs } {
+    if denied(p, "no-control") { .None } else { mac.control_access(era) }
+}
 priv fn may_record(p: Paths) -> bool needs { mac.Sys, std.sys.Fs } { (mac.can_record() || mac.sees_titles()) && !denied(p, "no-record") }
 
 priv fn denied(p: Paths, what: str) -> bool needs { std.sys.Fs } { p.is_test && (std.sys.Fs.exists("${p.config}.$what") ?? false) }
