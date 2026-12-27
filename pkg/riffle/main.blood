@@ -2,7 +2,7 @@
 namespace riffle
 
 /// Same as `resources/VERSION`, which `scripts/bundle.sh` checks.
-priv const VERSION: str = "0.1.0"
+priv const VERSION: str = "0.1.1"
 
 /// Longer than the daemon may take to answer.
 priv const ASK_MS: u64 = 5000

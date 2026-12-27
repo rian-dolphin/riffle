@@ -25,7 +25,7 @@ priv fn release(tag: str) -> str {
 priv fn answer(name: str) -> str {
     let body = match name {
         "newer" => release("v0.2.0")
-        "same" => release("v0.1.0")
+        "same" => release("v0.1.1")
         "junk" => "<html>"
         "stuck" => return ""
         "huge" => {
