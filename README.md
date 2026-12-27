@@ -186,7 +186,7 @@ Requirements:
 
 - macOS 15 or later on Apple Silicon.
 - Command Line Tools (`xcode-select --install`). Xcode is not needed.
-- Blood 0.0.23 ([install instructions](https://github.com/anomalyco/blood)).
+- Blood 0.0.25 ([install instructions](https://github.com/anomalyco/blood)).
 
 Build the app bundle:
 
