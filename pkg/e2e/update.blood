@@ -1,0 +1,159 @@
+/// `e2e.update.main RIFFLE FOLDER`: how daemons with configs of their own ask a server of ours about updates. Takes
+/// half a minute. Shows nothing and presses nothing, so the Mac can be in use. FOLDER has to be a short path.
+namespace e2e.update
+
+priv const CONFIG: str = """
+[general]
+menubar_icon_shown = false
+start_at_login = false
+capture_windows_in_background = false
+check_for_updates = true
+
+[[shortcuts]]
+hold = "ctrl+alt"
+next = "f19"
+"""
+
+/// Each is a daemon, and the path it asks for.
+priv const CASES: [str; 7] = ["newer", "same", "missing", "junk", "huge", "stuck", "off"]
+
+priv fn release(tag: str) -> str {
+    "{\"tag_name\":\"$tag\",\"draft\":false,\"prerelease\":false,\"html_url\":\"https://example.com/\"}"
+}
+
+/// The whole answer, or `""` to leave the caller waiting.
+priv fn answer(name: str) -> str {
+    let body = match name {
+        "newer" => release("v0.2.0")
+        "same" => release("v0.1.0")
+        "junk" => "<html>"
+        "stuck" => return ""
+        "huge" => {
+            let s = release("v0.2.0")
+            for _ in 0..400_000 { s.push(" ") }
+            s
+        }
+        _ => return "HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n"
+    }
+    // Without a length, as if the server didn't say.
+    "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n$body"
+}
+
+/// A file that can't be written shows in what the daemon does.
+priv fn put(path: str, text: str) needs { std.sys.Fs } { std.sys.Fs.write_atomic(path, std.bytes.of_str(text)) ?? () }
+
+priv fn running(of: str) -> u64 needs { std.sys.Process } {
+    let cmd = std.sys.command("/usr/bin/pgrep")
+    for a in ["-f", of.clone()] { cmd.args.push(a.clone()) }
+    let out = std.sys.Process.run(cmd) catch {
+        // Nothing found.
+        std.sys.Nonzero { .. } => return 0
+        std.sys.IoError { .. } => return 99
+    }
+    out.stdout.lines().len()
+}
+
+@derive(Copy)
+priv struct Tally { failed: u64 = 0 }
+
+priv fn Tally.check(mut t: Tally, what: str, ok: bool) needs { std.sys.Stdio } {
+    if !ok { t.failed += 1 }
+    std.sys.Stdio.eprintln("${if ok { "ok  " } else { "FAIL" }} $what")
+}
+
+/// Serves until `ms` are over; what was asked goes into `asked`.
+priv fn serve(listener: std.os.Fd, mut held: Vec<std.os.Fd>, mut asked: Vec<str>, ms: u64) needs { mac.Sys, std.sys.Net } {
+    let end = mac.now() + ms * 1_000_000
+    while mac.now() < end {
+        let fd: std.os.Fd = std.sys.Net.accept_nonblocking(listener) catch {
+            std.sys.IoError { .. } => {
+                mac.sleep_ms(20)
+                continue
+            }
+        }
+        std.sys.Net.set_nonblocking(fd, false) ?? ()
+        let got = std.bytes.Bytes.new()
+        while !(got.to_str() ?? "").contains("\r\n\r\n") {
+            let n: u64 = std.sys.Net.recv(fd, mut got) catch { std.sys.IoError { .. } => 0 }
+            if n == 0 { break }
+        }
+        let text = got.to_str() ?? ""
+        let parts = text.split(" ")
+        let reply = if parts.len() > 1 { answer(parts[1].replace("/", "")) } else { "" }
+        asked.push(text)
+        if reply == "" { held.push_linear(move fd) } else {
+            // The huge one is cut short by the other side.
+            std.sys.Net.send(fd, std.bytes.of_str(reply)) ?? ()
+            std.sys.Net.close_quiet(move fd)
+        }
+    }
+}
+
+priv fn count(asked: Vec<str>, name: str) -> u64 {
+    let n: u64 = 0
+    for a in asked { if a.starts_with("GET /$name ") { n += 1 } }
+    n
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Net } fails { std.sys.IoError } {
+    let args = std.os.args()
+    if args.len() != 2 { return 2 }
+    let base = args[1].clone()
+    provide { mac.Sys, e2e.Post } {
+        if !mac.can_control() {
+            std.sys.Stdio.eprintln("not run: without Accessibility every daemon would show its permissions window")
+            return 3
+        }
+        let listener: std.os.Fd = std.sys.Net.listen(.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }, std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move listener)
+        std.sys.Net.set_nonblocking(listener, true)?
+        let server = "http://127.0.0.1:${std.sys.Net.local_port(listener)?}"
+        let t = Tally {}
+        let asked: Vec<str> = []
+        let held: Vec<std.os.Fd> = Vec.new_linear()
+        let daemons: Vec<std.sys.IoChild> = Vec.new_linear()
+        for name in CASES {
+            let folder = "$base/$name"
+            std.sys.Fs.make_dir_all(folder) ?? ()
+            let config = if name == "off" { CONFIG.replace("updates = true", "updates = false") } else { CONFIG.clone() }
+            put("$folder/config.toml", config)
+            // They only have to ask: no keyboard, no pictures.
+            put("$folder/config.toml.no-tap", "")
+            let env: Vec<str> = ["RIFFLE_CONFIG=$folder/config.toml", "RIFFLE_TRACE=1", "RIFFLE_SECONDS=60", "RIFFLE_UPDATE_FEED=$server/$name"]
+            for v in ["HOME", "PATH", "TMPDIR", "USER"] { if std.sys.Env.var(v) is .Some(x) { env.push("$v=$x") } }
+            match move try e2e.child(args[0], [], "$folder/daemon.log", .Some(env)) {
+                .Ok(c) => daemons.push_linear(move c)
+                .Err(_) => t.check("$name: starts", false)
+            }
+        }
+        serve(listener, mut held, mut asked, 15_000)
+        t.check("nobody asks in the first seconds", asked.is_empty())
+        serve(listener, mut held, mut asked, 10_000)
+        for name in CASES { t.check("$name: ${if name == "off" { "asks nobody" } else { "asks once" }}", count(asked, name) == (if name == "off" { 0 } else { 1 })) }
+        for a in asked {
+            if a.starts_with("GET /newer ") {
+                t.check("the request says no more than it has to", a == "GET /newer HTTP/1.1\r\nHost: ${server[7..]}\r\nUser-Agent: Riffle\r\nAccept: */*\r\n\r\n")
+            }
+        }
+        for name in CASES {
+            let told = e2e.read_log("$base/$name", "daemon.log").contains("newer version: ")
+            t.check("$name: ${if name == "newer" { "the menu offers it" } else { "nothing to offer" }}", told == (name == "newer"))
+        }
+        t.check("the unanswered request still waits", running("$server/stuck") > 0)
+
+        let path = "$base/newer/config.toml"
+        put(path, CONFIG.replace("updates = true", "updates = false"))
+        serve(listener, mut held, mut asked, 2500)
+        let log = e2e.read_log("$base/newer", "daemon.log")
+        t.check("switched off, the menu takes it back", log.contains("newer version: '0.2.0'") && log.contains("newer version: ''"))
+        put(path, CONFIG)
+        serve(listener, mut held, mut asked, 2500)
+        t.check("switched on again, it is back without a second request", e2e.read_log("$base/newer", "daemon.log").split("newer version: '0.2.0'").len() == 3 && count(asked, "newer") == 1)
+
+        daemons.drain_with { move d => e2e.stop(move d) }
+        t.check("no request outlives its daemon", running("$server/") == 0)
+        held.drain_with { move fd => std.sys.Net.close_quiet(move fd) }
+        std.sys.Stdio.eprintln("${t.failed} failed")
+        if t.failed == 0 { 0 } else { 1 }
+    }
+}
