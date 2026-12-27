@@ -40,6 +40,7 @@ priv fn general_fields(g: General) -> Vec<Field> {
         bool_field("menubar_icon_shown", g.menubar_icon_shown),
         enum_field("menubar_icon", g.menubar_icon, MenubarIcon.all(), MenubarIcon.name),
         bool_field("capture_windows_in_background", g.capture_windows_in_background),
+        Field { note: "asks GitHub once a day; the only network request", ..bool_field("check_for_updates", g.check_for_updates) },
         language_field(g.language),
     ]
 }

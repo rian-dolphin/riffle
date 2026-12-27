@@ -136,6 +136,8 @@ pub struct General {
     pub menubar_icon_shown: bool = true
     pub menubar_icon: MenubarIcon = .Filled
     pub capture_windows_in_background: bool = true
+    /// Asks GitHub about newer releases, the app's only network request; off, it makes none.
+    pub check_for_updates: bool = true
     /// `.None` follows the system's preferred languages.
     pub language: Option<l10n.Lang> = .None
 }

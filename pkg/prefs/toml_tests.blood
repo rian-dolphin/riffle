@@ -75,6 +75,7 @@ priv fn draw_prefs(mut t: std.Tape) -> Prefs {
             menubar_icon_shown: draw_bool(mut t),
             menubar_icon: draw_of(mut t, MenubarIcon.all()),
             capture_windows_in_background: draw_bool(mut t),
+            check_for_updates: draw_bool(mut t),
             language: draw_override(mut t, l10n.languages()),
         }
     }

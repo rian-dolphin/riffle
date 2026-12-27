@@ -38,7 +38,7 @@ priv fn press(mut h: Harness, mut s: State, key: ui.KeyIn, mods: ui.Mods = ui.Mo
 priv const SWITCH_X: f32 = 808.0
 priv const SWITCH_Y: f32 = 89.0
 priv const POPUP_X: f32 = 800.0
-priv const POPUP_Y: f32 = 268.0
+priv const POPUP_Y: f32 = 328.0
 
 test "clicking a switch changes its setting" {
     let s = State.new(prefs.Prefs.new())

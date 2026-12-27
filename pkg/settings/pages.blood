@@ -14,7 +14,7 @@ priv fn setting_card(mut v: ui.View<Msg>, key: str, s: State, fields: [Field], a
 }
 
 priv fn general_page(mut v: ui.View<Msg>, s: State, c: Palette) {
-    let system: [Field; 2] = [.StartAtLogin, .CaptureInBackground]
+    let system: [Field; 3] = [.StartAtLogin, .CaptureInBackground, .CheckForUpdates]
     setting_card(mut v, "system", s, system, 0, c)
     let menubar: [Field; 2] = [.MenubarShown, .MenubarIcon]
     section_title(mut v, "menubar-title", l10n.text(s.lang, .MenuBarSection), c)

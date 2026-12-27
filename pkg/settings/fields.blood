@@ -9,6 +9,7 @@ pub enum Field {
     MenubarShown
     MenubarIcon
     CaptureInBackground
+    CheckForUpdates
     Language
     Style
     Size
@@ -52,7 +53,7 @@ pub enum Field {
 /// Every field, in the order the pages and search results list them.
 pub fn all_fields() -> Vec<Field> {
     [
-        .StartAtLogin, .MenubarShown, .MenubarIcon, .CaptureInBackground, .Language,
+        .StartAtLogin, .MenubarShown, .MenubarIcon, .CaptureInBackground, .CheckForUpdates, .Language,
         .Style, .Size, .Theme, .ShowOnScreen, .ShowTitles, .TitleTruncation, .DisplayDelay,
         .PreviewSelected, .PreviewFadeIn, .FadeOut, .HideColoredCircles, .HideSpaceNumbers,
         .HideStatusIcons,
@@ -105,6 +106,7 @@ pub fn info(f: Field) -> Info {
         .MenubarIcon => info_choice(.General, .Menu, .MenubarIcon,
             [.IconOutlined, .IconFilled, .IconColored, .IconClassicOutlined, .IconClassicFilled, .IconClassicColored])
         .CaptureInBackground => info_switch(.General, .CaptureInBackground, .Some(.CaptureInBackgroundHelp))
+        .CheckForUpdates => info_switch(.General, .CheckForUpdates, .Some(.CheckForUpdatesHelp))
         // The choices are the languages' own names; `options_of` lists them.
         .Language => info_choice(.General, .Menu, .LanguageLabel, [])
         .Style => info_choice(.Appearance, .Segmented, .Style, styles)
@@ -230,6 +232,7 @@ priv fn general_access(mut g: prefs.General, f: Field, set: Option<u64>) -> u64 
         .MenubarShown => flag(mut g.menubar_icon_shown, set)
         .MenubarIcon => choice(mut g.menubar_icon, icons, set)
         .CaptureInBackground => flag(mut g.capture_windows_in_background, set)
+        .CheckForUpdates => flag(mut g.check_for_updates, set)
         _ => 0
     }
 }
@@ -339,7 +342,7 @@ pub fn access(mut p: prefs.Prefs, f: Field, at: u64, set: Option<u64>) -> u64 {
             if at >= p.exceptions.len() { return 0 }
             exception_access(mut p.exceptions[at], f, set)
         }
-        .StartAtLogin | .MenubarShown | .MenubarIcon | .CaptureInBackground | .Language => general_access(mut p.general, f, set)
+        .StartAtLogin | .MenubarShown | .MenubarIcon | .CaptureInBackground | .CheckForUpdates | .Language => general_access(mut p.general, f, set)
         .OnRelease | .ArrowKeys | .VimKeys | .MouseHover | .CursorFollow | .Haptic =>
             controls_access(mut p.controls, f, set)
         _ => appearance_access(mut p.appearance, f, set)

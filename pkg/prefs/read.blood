@@ -137,6 +137,7 @@ priv fn read_general(key: str, v: toml.Value, mut g: General) -> str {
         "menubar_icon_shown" => read_bool(v, mut g.menubar_icon_shown),
         "menubar_icon" => read_enum(v, MenubarIcon.all(), MenubarIcon.name, mut g.menubar_icon),
         "capture_windows_in_background" => read_bool(v, mut g.capture_windows_in_background),
+        "check_for_updates" => read_bool(v, mut g.check_for_updates),
         "language" => read_language(v, mut g.language),
         _ => "unknown key",
     }
