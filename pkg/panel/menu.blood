@@ -13,7 +13,7 @@ priv fn symbol_image(name: str, size: f64, weight: f64) -> Option<Obj> needs { K
 pub fn App.open_menu(a: App) needs { Native } {
     let .Some(item) = a.status_item else { return }
     pooled() {
-        Kit.give_menu(item, .Some(make_menu(a.target, a.lang)))
+        Kit.give_menu(item, .Some(make_menu(a.target, a.lang, a.newer)))
         Kit.press(Kit.item_button(item), .None)
         Kit.give_menu(item, .None)
     }
@@ -61,16 +61,32 @@ pub fn App.set_menu_icon(mut a: App, icon: Option<prefs.MenubarIcon>) needs { Na
     }
 }
 
-priv fn make_menu(target: Obj, lang: l10n.Lang) -> Obj needs { Kit } {
-    let menu = Kit.autorelease(Kit.new(class(c"NSMenu")))
-    let items: [(str, str, i64); 4] = [
+/// Has the menu say from its next opening on that this version is available; `""` takes that back.
+pub fn App.offer_version(mut a: App, version: str) { a.newer = version.clone() }
+
+/// Title, key and tag of each item; a tag of 0 is a line.
+priv fn menu_items(lang: l10n.Lang, newer: str) -> Vec<(str, str, i64)> {
+    let items: Vec<(str, str, i64)> = [
         (l10n.text(lang, .MenuShow), "", TAG_SHOW),
+        ("", "", 0),
         (l10n.text(lang, .MenuSettings), ",", TAG_SETTINGS),
         (l10n.text(lang, .MenuCheckPermissions), "", TAG_PERMISSIONS),
+        ("", "", 0),
         (l10n.fill(lang, .QuitSwitcher, [("app", "Riffle")]), "q", TAG_QUIT),
     ]
-    for i in items {
-        if i.2 == TAG_SETTINGS || i.2 == TAG_QUIT { Kit.add_item(menu, Kit.separator(class(c"NSMenuItem"))) }
+    if newer == "" { return items }
+    let all: Vec<(str, str, i64)> = [(l10n.fill(lang, .MenuUpdateAvailable, [("version", newer.clone())]), "", TAG_UPDATE), ("", "", 0)]
+    for i in items { all.push(i.clone()) }
+    all
+}
+
+priv fn make_menu(target: Obj, lang: l10n.Lang, newer: str) -> Obj needs { Kit } {
+    let menu = Kit.autorelease(Kit.new(class(c"NSMenu")))
+    for i in menu_items(lang, newer) {
+        if i.2 == 0 {
+            Kit.add_item(menu, Kit.separator(class(c"NSMenuItem")))
+            continue
+        }
         let item = Kit.add_menu_item(menu, ns(i.0), Kit.selector(c"pick:"), ns(i.1))
         Kit.set_target(item, target)
         Kit.set_tag(item, i.2)

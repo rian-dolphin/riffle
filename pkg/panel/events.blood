@@ -34,7 +34,7 @@ pub enum Event {
 }
 
 @derive(Copy, Eq, Show)
-pub enum MenuItem { Show, Settings, Permissions, Quit }
+pub enum MenuItem { Update, Show, Settings, Permissions, Quit }
 
 @derive(Copy, Eq, Show)
 pub enum Permission { Accessibility, ScreenRecording }
@@ -55,6 +55,7 @@ priv const TAG_ACCESSIBILITY: i64 = 5
 priv const TAG_RECORDING: i64 = 6
 priv const TAG_CLOSED: i64 = 7
 priv const TAG_MENU: i64 = 8
+priv const TAG_UPDATE: i64 = 9
 
 /// `NSEventType`.
 priv const LEFT_DOWN: u64 = 1
@@ -84,6 +85,7 @@ pub fn wake(code: i64) needs { Kit } {
 priv fn picked(tag: i64) -> Option<Event> {
     match tag {
         TAG_MENU => .Some(.Icon)
+        TAG_UPDATE => .Some(.Menu(.Update))
         TAG_SHOW => .Some(.Menu(.Show))
         TAG_SETTINGS => .Some(.Menu(.Settings))
         TAG_PERMISSIONS => .Some(.Menu(.Permissions))

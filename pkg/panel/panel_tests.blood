@@ -120,3 +120,11 @@ test "timers fire once, in order of time, and can be replaced" {
     assert due(mut timers, 9) == .Some(1)
     assert due(mut timers, 9) is .None
 }
+
+test "a newer version is the first item of the menu, and only while there is one" {
+    let with = menu_items(.English, "0.2.0")
+    let without = menu_items(.English, "")
+    assert with[0].0 == "Riffle 0.2.0 is available…" && picked(with[0].2) == .Some(.Menu(.Update))
+    assert with.len() == without.len() + 2 && with[2].2 == TAG_SHOW
+    assert without[0].2 == TAG_SHOW && without.find_index({ i => i.2 == TAG_UPDATE }) is .None
+}

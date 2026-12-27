@@ -44,6 +44,8 @@ pub struct App {
     priv buttons: Vec<Button> = []
     priv symbols: Symbols
     priv lang: l10n.Lang = .English
+    /// The newer version the menu offers, or `""`.
+    priv newer: str = ""
 
     priv scene: Scene
     priv visible: bool = false
