@@ -53,9 +53,10 @@ test "bad arguments say what is wrong" {
     assert complaint(["action", "close"]).contains("riffle action")
     for bad in ["0", "10", "x"] { assert complaint(["show", bad.clone()]).contains("from 1 to 9") }
     for bad in ["0m", "-1h", "169h", "99999999999999999999h", "soon"] {
-        assert complaint(["awake", "on", "--for", bad.clone()]).contains("such as 2h, 90m or 1h30m, a week at most, not '$bad'")
+        assert complaint(["awake", "on", "--for", bad.clone()]).contains("a length of time such as 2h, 90m or 1h30m, a week (168h) at most, not '$bad'")
     }
-    for bad in ["maybe", "on --for", "on 2h", "off now", "off --for 2h", "on --for 2h 3h"] {
+    assert complaint(["awake", "on", "--for"]).contains("a length of time such as 2h")
+    for bad in ["maybe", "on 2h", "off now", "off --for 2h", "on --for 2h 3h"] {
         assert complaint("awake $bad".split(" ")).contains("on, off or status")
     }
     assert complaint(["show", "1", "2"]).contains("at most")

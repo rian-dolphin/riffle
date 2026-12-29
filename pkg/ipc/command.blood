@@ -37,9 +37,10 @@ Commands:
   show [N]                  open the switcher for shortcut N (default 1);
                             it stays open
   awake [status]            say whether Riffle keeps the Mac awake
-  awake on [--for TIME]     keep it awake until turned off, or for a time such
-                            as 2h, 90m or 1h30m; the display may still sleep,
-                            and closing the lid still puts the Mac to sleep
+  awake on [--for LENGTH]   keep it awake until turned off, or for a length of
+                            time such as 2h, 90m or 1h30m, a week at most;
+                            the display may still sleep, and closing the lid
+                            still puts the Mac to sleep
   awake off                 let it sleep again
   import-alttab             copy AltTab's settings into the config file
   quit                      stop the running switcher
@@ -100,9 +101,10 @@ priv fn awake_ask(rest: [str]) -> awake.Ask fails { UsageError } {
             _ => {}
         }
     }
-    if rest.len() == 3 && rest[0] == "on" && rest[1] == "--for" {
-        if awake.parse_length(rest[2]) is .Some(length) { return .For { length } }
-        fail UsageError { message: "--for takes a time such as 2h, 90m or 1h30m, a week at most, not '${rest[2]}'" }
+    if (rest.len() == 2 || rest.len() == 3) && rest[0] == "on" && rest[1] == "--for" {
+        let given = if rest.len() == 3 { rest[2].clone() } else { "" }
+        if awake.parse_length(given) is .Some(length) { return .For { length } }
+        fail UsageError { message: "--for takes a length of time such as 2h, 90m or 1h30m, a week (168h) at most, not '$given'" }
     }
     fail UsageError { message: "awake takes on, off or status: riffle awake on [--for 2h]" }
 }
