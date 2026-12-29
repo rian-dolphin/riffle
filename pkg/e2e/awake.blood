@@ -1,5 +1,5 @@
 /// `e2e.awake.main RIFFLE FOLDER`: "Keep Mac Awake" from the command line, as macOS sees it, in daemons with a config
-/// of their own. Takes a minute. Shows nothing and presses nothing, so the Mac can be in use. FOLDER has to be
+/// of their own. Takes a minute and a half. Shows nothing and presses nothing, so the Mac can be in use. FOLDER has to be
 /// a short path.
 namespace e2e.awake
 
@@ -28,14 +28,17 @@ case "${0##*/} $1" in
 	'osascript '*)
 		while [ "$1" = -e ]; do shift 2; done
 		echo "$2" >>"$f/prompts"
-		[ ! -e "$f/cancel" ] || exit 1
+		while [ -e "$f/hold" ]; do sleep 0.1; done
+		[ ! -e "$f/cancel" ] || { echo cancelled; exit; }
+		[ ! -e "$f/fail" ] || exit 1
 		/bin/sh -c "$(printf %s "$1" | /usr/bin/sed -e "s|/Library/Application Support/Riffle|$f/helper|g" -e "s|/Library/LaunchDaemons|$f|g" -e "s|/bin/launchctl|$f/bin/launchctl|g" -e "s|/usr/sbin/chown|$f/bin/chown|g" -e "s|/usr/bin/pmset|$f/bin/pmset|g")" || exit 1
-		[ ! -d "$f/helper" ] || cp "$f/original" "$f/helper/riffle-lid-helper"
+		[ ! -d "$f/helper" ] || { cp "$f/original" "$f/helper/riffle-lid-helper"; cp "$f/original.plist" "$f/io.github.rian-dolphin.riffle.lid.plist"; }
+		echo done
 		;;
 	'launchctl bootstrap') /bin/sh "$f/staged" >/dev/null 2>&1 & echo $! >"$f/helper.pid" ;;
 	'launchctl bootout') kill "$(cat "$f/helper.pid")" 2>/dev/null ;;
 	'launchctl print') kill -0 "$(cat "$f/helper.pid")" 2>/dev/null ;;
-	'pmset -g') if [ -n "$2" ]; then cat "$f/power"; else [ ! -e "$f/sleep-off" ]; echo " SleepDisabled $?"; fi ;;
+	'pmset -g') if [ -n "$2" ]; then cat "$f/power"; else [ ! -e "$f/sleep-off" ]; printf " SleepDisabled $?\nCurrently in use:\n"; fi ;;
 	'pmset -a') if [ "$3" = 1 ]; then : >"$f/sleep-off"; else rm -f "$f/sleep-off"; fi ;;
 	'ioreg '*) ;;
 	'notifyutil '*) echo "$2 0" ;;
@@ -134,6 +137,7 @@ priv fn lid(mut r: Rig) needs { mac.Sys, e2e.Post, std.sys.Clock, std.sys.Fs, st
     let end = std.time.wall_ns() / 1_000_000_000 + 180
     std.sys.Fs.write_atomic("$f/tool", std.bytes.of_str(TOOLS.replace("@F@", f).replace("@END@", "$end")))?
     std.sys.Fs.write_atomic("$f/original", std.bytes.of_str(awake.helper_text()))?
+    std.sys.Fs.write_atomic("$f/original.plist", std.bytes.of_str(awake.plist_text()))?
     let staged = awake.helper_text().replace(awake.HELPER_DIR, "$f/helper").replace("/bin/sleep 5", "/bin/sleep 1")
     for (t, name) in [("/usr/bin/pmset", "pmset"), ("/usr/sbin/ioreg", "ioreg"), ("/usr/bin/notifyutil", "notifyutil"), ("/bin/date", "date"), ("/bin/launchctl", "launchctl")] {
         staged = staged.replace(t, "$f/bin/$name")
@@ -143,17 +147,48 @@ priv fn lid(mut r: Rig) needs { mac.Sys, e2e.Post, std.sys.Clock, std.sys.Fs, st
     r.check("a pretended Mac", ready)
 
     let (c, said) = r.start()?
-    let pid = c.pid().to_i32()
     r.check("off, and no word of the lid", said == "off\n")
-    r.check("there is nothing to remove", r.ask("awake lid remove") == "off\n")
+    r.check("there is nothing to remove", r.ask("awake lid remove").starts_with("1: riffle: there is nothing to remove"))
+    let _ = r.sh(": >\"$$1/config.toml.no-lid\"")
+    e2e.stop(move c)
+    let (c, _) = r.start()?
+    r.check("without a lid there is nothing to cover", r.ask("awake lid on") == "1: riffle: this Mac has no lid\n" && e2e.read_log(f, "prompts") == "")
+    let _ = r.sh("rm \"$$1/config.toml.no-lid\"")
+    e2e.stop(move c)
+    let (c, _) = r.start()?
+    let pid = c.pid().to_i32()
     let answer = r.ask("awake lid on")
     r.check("the first time it takes a password", answer.contains("macOS is asking for an admin password"))
+    r.check("cancelled, it says so, and all is as before", r.comes_to("was cancelled", 4) && r.ask("awake").starts_with("off\n") && sleeps(f) && !(std.sys.Fs.exists("$f/awake-lid") ?? true) && !(std.sys.Fs.exists("$f/helper") ?? true))
+
+    let _ = r.sh("mv \"$$1/cancel\" \"$$1/fail\"")
+    r.check("the next attempt is told of instead", r.ask("awake lid on").contains("macOS is asking") && r.comes_to("lid helper failed", 4))
+
+    // What is chosen while the prompt is open.
+    let _ = r.sh("rm \"$$1/fail\"; : >\"$$1/hold\"")
+    let _ = r.ask("awake lid on")
+    r.check("a second prompt has to wait", r.ask("awake lid remove") == "1: riffle: Finish the password prompt first.\n")
+    let _ = r.ask("awake lid off")
+    let _ = r.sh("rm \"$$1/hold\"")
     mac.sleep_ms(2500)
-    r.check("cancelled, all is as before", r.ask("awake") == "off\n" && sleeps(f) && !(std.sys.Fs.exists("$f/awake-lid") ?? true) && !(std.sys.Fs.exists("$f/helper") ?? true))
-    let _ = r.sh("rm \"$$1/cancel\"")
+    r.check("lid off takes lid on back", r.ask("awake") == "off\n" && sleeps(f) && !(std.sys.Fs.exists("$f/awake-lid") ?? true))
+    let _ = r.sh(": >\"$$1/hold\"")
+    let _ = r.ask("awake lid on")
+    let _ = r.ask("awake on")
+    let _ = r.ask("awake off")
+    let _ = r.sh("rm \"$$1/hold\"")
+    mac.sleep_ms(3500)
+    r.check("an installation turns nothing on that was turned off meanwhile", (std.sys.Fs.exists("$f/helper") ?? false) && r.ask("awake") == "off\n" && holds(pid) == 0 && sleeps(f))
+    let _ = r.sh(": >\"$$1/hold\"")
+    let asking = r.ask("awake lid remove").contains("to remove the lid helper")
+    r.check("on has to wait for a removal", asking && r.ask("awake lid on") == "1: riffle: Finish the password prompt first.\n" && r.ask("awake lid off").contains("to remove the lid helper"))
+    let _ = r.sh("rm \"$$1/hold\"")
+    mac.sleep_ms(3500)
+    r.check("removed", r.ask("awake") == "off\n" && !(std.sys.Fs.exists("$f/helper") ?? true))
     let _ = r.ask("awake lid on")
     r.check("installed, it covers the lid and keeps the Mac awake", r.comes_to(COVERED, 8) && holds(pid) == 1 && !sleeps(f))
-    let _ = r.sh("echo \"Now drawing from 'Battery Power' 9%;\" >\"$$1/power\"")
+    let prompts = e2e.read_log(f, "prompts").lines().len()
+    let _ = r.sh("echo \"Now drawing from 'Battery Power' -InternalBattery-0 9%;\" >\"$$1/power\"")
     r.check("a low battery pauses it, and it says so", r.comes_to("paused, as the battery is low", 5) && sleeps(f))
     let _ = r.sh("echo \"Now drawing from 'AC Power' 9%;\" >\"$$1/power\"")
     r.check("the charger brings it back", r.comes_to(COVERED, 5))
@@ -161,7 +196,7 @@ priv fn lid(mut r: Rig) needs { mac.Sys, e2e.Post, std.sys.Clock, std.sys.Fs, st
     mac.sleep_ms(2500)
     r.check("and the Mac sleeps again", sleeps(f) && r.ask("awake") == "off\n")
     let _ = r.ask("awake on")
-    r.check("on again, the lid is still covered, without a password", r.comes_to(COVERED, 14) && e2e.read_log(f, "prompts").lines().len() == 2)
+    r.check("on again, the lid is still covered, without a password", r.comes_to(COVERED, 14) && e2e.read_log(f, "prompts").lines().len() == prompts)
     let _ = e2e.Post.kill(pid, 9)
     r.check("Riffle is killed", ended(move c))
     mac.sleep_ms(2500)
@@ -172,14 +207,17 @@ priv fn lid(mut r: Rig) needs { mac.Sys, e2e.Post, std.sys.Clock, std.sys.Fs, st
     let _ = r.sh("kill -9 $$(cat \"$$1/helper.pid\"); rm \"$$1/sleep-off\"")
     r.check("with the helper dead it doesn't claim a thing", r.ask("awake").contains("puts the Mac to sleep") && r.comes_to("the helper isn't running", 17))
     r.check("and has asked for it again", e2e.read_log(f, "daemon.log").contains("lid: asking the helper again"))
-    let _ = r.sh("\"$$1/bin/launchctl\" bootstrap")
+    let _ = r.sh("mv \"$$1\"/io*.plist \"$$1/gone\"")
+    r.check("without its plist it isn't installed", r.comes_to("the helper isn't installed", 3))
+    let _ = r.sh("mv \"$$1/gone\" \"$$1/io.github.rian-dolphin.riffle.lid.plist\"; \"$$1/bin/launchctl\" bootstrap")
     r.check("one that is back gets on with it", r.comes_to(COVERED, 4))
     r.check("lid off leaves the Mac awake", r.ask("awake lid off").starts_with("on, until") && r.comes_to(ON, 4) && sleeps(f))
     let _ = r.ask("awake lid remove")
     mac.sleep_ms(2500)
-    r.check("removed, nothing is left", !(std.sys.Fs.exists("$f/helper") ?? true) && !r.sh("ls \"$$1\"/*.plist") && r.ask("awake") == ON)
+    r.check("removed, nothing is left", !(std.sys.Fs.exists("$f/helper") ?? true) && !r.sh("ls \"$$1\"/io*.plist") && r.ask("awake") == ON)
     e2e.stop(move c)
-    let _ = r.sh("kill -9 $$(cat \"$$1/helper.pid\")")
+    // Its watchdogs too.
+    let _ = r.sh("/usr/bin/pkill -f \"$$1/staged\"")
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
@@ -197,7 +235,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Proc
         // No keyboard. No pictures either: killed while it takes one, an app has macOS ask the user about it.
         for what in ["no-tap", "no-record"] { std.sys.Fs.write_atomic("$config.$what", [])? }
         // They end by themselves, whatever happens to this program.
-        let r = Rig { riffle: args[0].clone(), folder: folder.clone(), env: ["RIFFLE_CONFIG=$config", "RIFFLE_TRACE=1", "RIFFLE_SECONDS=40"] }
+        let r = Rig { riffle: args[0].clone(), folder: folder.clone(), env: ["RIFFLE_CONFIG=$config", "RIFFLE_TRACE=1", "RIFFLE_SECONDS=90"] }
         for v in ["HOME", "PATH", "TMPDIR", "USER"] { if std.sys.Env.var(v) is .Some(x) { r.env.push("$v=$x") } }
 
         r.check("without a daemon there is no answer", r.ask("awake on").starts_with("1: riffle: "))

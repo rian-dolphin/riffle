@@ -95,17 +95,26 @@ OS notices -> mac.Notice -> track.Event -> track.reduce -> effects, run after th
   macOS itself wants for an empty battery or a hot Mac. So a root helper (`awake/helper.blood`, a shell script under launchd)
   owns both the setting and those two reasons to end it, and works without Riffle.
   - *Request*: the target text of the symbolic link `request/wish`, in a folder of the user's inside root's. Root only calls
-    `readlink` on it, which opens nothing, can't hang and is bounded; the shell has no open without following links. The text
-    is compared, never run. Riffle looks at it every second, and rewrites it if it differs or if the helper hasn't acted in
+    `readlink` on it, which opens nothing and is bounded; the shell has no open without following links. The text is compared,
+    never run. Riffle looks at it every second, and rewrites it if it differs or if the helper hasn't acted in
     10 s, as launchd's `WatchPaths` can miss a change. Once running, the helper reads it every 5 s by itself.
   - *Its files*: `held` exists while the setting is its own; only then is it undone, also by the next helper after a crash or
     restart. `paused` says why it isn't in force. It exits when nothing is wanted, and with an error on SIGTERM, after giving
     sleep back, so launchd starts it again unless the job was taken away.
+  - *Hangs*: anything the helper calls can hang, such as a look at an app on a dead network volume, or `readlink` if the user
+    mounts one over `request`. A second process gives each turn 60 s, then allows sleep and kills the helper, which launchd
+    starts again. Every look comes before the call that turns sleep off, so one that still hangs doesn't get that far. Only a
+    `pmset -a disablesleep 0` that hangs itself can't be helped.
   - *Heat*: it pauses at thermal pressure 3 of `OSThermalNotification.h` (trapping). 4 (sleeping) is where macOS would force
-    sleep, 2 (heavy) is what long hard work reaches. It resumes at 1, on battery only with the charger, so neither flaps.
+    sleep, 2 (heavy) is what long hard work reaches. It resumes at 1, and after a low battery only
+    with the charger; the two are kept apart, so neither flaps nor ends the other. What can't be read pauses it while that lasts.
   - *Installing* is one `do shell script ... with administrator privileges` in an `osascript` child. The scripts are arguments,
     never files. It replaces an earlier installation, another user's too. A new Riffle goes on with an older helper until the
-    user next turns the lid mode on.
+    user next turns the lid mode on. What the user chooses while the password prompt is open wins over what it was opened
+    for; whatever would need a second prompt is refused until the first is done.
+  - *Removing*: with the app gone for ten minutes the helper removes itself, files by name only, as `request` is the user's. It
+    only runs while something is wanted, after a change of `request` and when the Mac starts, so an app deleted with the lid
+    mode off is noticed at the next start.
   - *The menu* shows a check mark only while macOS says that sleep is off (`awake.Signs`).
 - **The permission to control apps** has a new name and place since macOS 27, and another since 27.3; `model.ControlEra`
   says which applies. Up to 26 a click on Grant brings macOS's prompt, and System Settings only when there can't be one.

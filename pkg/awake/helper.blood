@@ -2,12 +2,14 @@
 /// two scripts that put them there and take them away. Only text here; `lid.blood` has what Riffle makes of it.
 ///
 /// Riffle asks through a symbolic link, `request/wish`, in a folder of the user's inside root's. Its target is the
-/// request itself, `on END APP` or `off 0 APP`: the shell can't open a file without following links or hanging on a
+/// request itself, `on END APP` or `off 0 APP`: the shell can't open a file without following links or waiting for a
 /// pipe, but `readlink` opens nothing, reads 1 KB at most, and what it returns is only compared.
 namespace awake
 
 pub const HELPER_DIR: str = "/Library/Application Support/Riffle"
 pub const HELPER_NAME: str = "riffle-lid-helper"
+/// Beside it, for a test, or in `/Library/LaunchDaemons`.
+pub const PLIST_NAME: str = "io.github.rian-dolphin.riffle.lid.plist"
 pub const PLIST_PATH: str = "/Library/LaunchDaemons/io.github.rian-dolphin.riffle.lid.plist"
 
 priv const HEAD: str = r#"PATH=/usr/bin:/bin:/usr/sbin:/sbin
@@ -18,10 +20,10 @@ dir='/Library/Application Support/Riffle'
 plist=/Library/LaunchDaemons/io.github.rian-dolphin.riffle.lid.plist
 job=system/io.github.rian-dolphin.riffle.lid
 
+# By name only: the user can have put anything into `request`, or mounted a volume there.
 remove() {
-	/bin/rm -f "$plist" "$dir/riffle-lid-helper" "$dir/held" "$dir/paused"
-	/bin/rm -rf "$dir/request"
-	/bin/rmdir "$dir" 2>/dev/null
+	/bin/rm -f "$plist" "$dir/riffle-lid-helper" "$dir/held" "$dir/paused" "$dir/request/wish" "$dir/request/new"
+	/bin/rmdir "$dir/request" "$dir" 2>/dev/null
 }
 "#
 
@@ -30,7 +32,13 @@ priv const HELPER: str = r#"#!/bin/sh
 # Keeps the Mac awake with its lid shut while Riffle's user wants that. launchd runs it as root.
 # https://github.com/rian-dolphin/riffle#with-the-lid-shut
 @HEAD@
-disabled() { /usr/bin/pmset -g | /usr/bin/awk '$1 == "SleepDisabled" { on = $2 } END { exit on != 1 }'; }
+# Prints 1 or 0, or nothing if it can't be told. macOS leaves the line out until the setting is first made.
+sleep_off() {
+	/usr/bin/pmset -g | /usr/bin/awk '
+		/^Currently in use:/ { whole = 1 }
+		$1 == "SleepDisabled" { off = $2 }
+		END { if (whole) print off + 0 }'
+}
 
 # The lid is shut, and no other display is in use.
 dark() {
@@ -50,11 +58,35 @@ let_go() {
 	[ "$1" = stay ] || ! dark || /usr/bin/pmset sleepnow
 }
 
-pause= told= shut= idle=0 missing=0
+# Whatever is called here can hang, `ls` on a dead network volume for one, and then nobody would look at battery and heat
+# while sleep is off. So a turn may take 60 s. After that sleep is allowed first of all, and launchd starts over.
+# `held` stays, in case what hangs still does its work.
+watch() {
+	unwatch
+	(
+		last=$!
+		trap '[ "$!" = "$last" ] || kill "$!"; exit' TERM
+		/bin/sleep 60 &
+		wait "$!"
+		case $(/bin/ps -o command= -p $$) in *"$0"*) ;; *) exit ;; esac
+		kill -STOP $$
+		[ ! -e "$dir/held" ] || /usr/bin/pmset -a disablesleep 0 &
+		/bin/sleep 3
+		kill -KILL $$
+	) >/dev/null 2>&1 &
+	dog=$!
+}
+unwatch() {
+	[ -z "$dog" ] || { kill "$dog"; wait "$dog"; } 2>/dev/null
+	dog=
+}
+
+pause= told= low= hot= shut= dog= idle=0 missing=0
 /bin/rm -f "$dir/paused"
-trap 'let_go stay; /bin/rm -f "$dir/paused"; exit 1' HUP INT TERM
+trap 'watch; let_go stay; /bin/rm -f "$dir/paused"; unwatch; exit 1' HUP INT TERM
 
 while :; do
+	watch
 	wish=$(/usr/bin/readlink "$dir/request/wish")
 	want=${wish%% *} app=${wish#* }
 	end=${app%% *} app=${app#* }
@@ -63,6 +95,10 @@ while :; do
 	now=$(/bin/date +%s)
 	# An end more than a week away is a clock that is wrong.
 	[ "$end" -eq 0 ] || { [ "$end" -gt "$now" ] && [ "$end" -le $((now + 604800)) ]; } || want=
+	if [ "$want" = on ]; then idle=0; else
+		idle=$((idle + 1)) pause= low= hot= shut=
+		let_go sleep
+	fi
 
 	# An update takes the app away for a moment. One that can't be looked at isn't gone.
 	case $app$(/bin/ls -d "${app:-/}" 2>&1 >/dev/null) in
@@ -73,54 +109,60 @@ while :; do
 		let_go sleep
 		if [ ! -e "$dir/held" ]; then
 			remove
+			unwatch
 			exec /bin/launchctl bootout "$job"
 		fi
 	fi
 
 	if [ "$want" = on ]; then
-		idle=0
 		power=$(/usr/bin/pmset -g batt)
-		left=${power%%\%*}
-		left=${left##*[!0-9]}
+		# Not that of a UPS, which can be listed first.
+		left=$(printf '%s\n' "$power" | /usr/bin/sed -n 's/.*InternalBattery.*[^0-9]\([0-9]\{1,3\}\)%.*/\1/p')
 		heat=$(/usr/bin/notifyutil -g com.apple.system.thermalpressurelevel)
-		heat=${heat##* }
-		case $heat in [0-9]) ;; *) heat=3 ;; esac
-		case $power in *"'AC Power'"*) plugged=yes ;; *) plugged= ;; esac
-		# macOS's own sleep for an empty battery or a hot Mac is off while we hold. 3 is "trapping", the last level
-		# before the one at which it would sleep; heavy work gets to 2.
-		case $pause in
-			battery) [ -z "$plugged" ] || pause= ;;
-			heat) [ "$heat" -gt 1 ] || pause= ;;
+		# macOS's own sleep for an empty battery or a hot Mac is off while we hold. Each has its own way back, or
+		# we would go on and off. What can't be read pauses too, for as long as that lasts.
+		unsure=
+		case $power in
+			*"'AC Power'"*) low= ;;
+			*) case $left in '' | *[!0-9]*) unsure=yes ;; *) [ "$left" -gt 20 ] || low=yes ;; esac ;;
 		esac
-		[ "$heat" -lt 3 ] || pause=heat
-		[ -n "$plugged" ] || [ "${left:-0}" -gt 20 ] || pause=battery
-	else
-		idle=$((idle + 1)) pause=
+		# 3 is "trapping", the last level before the one at which macOS would sleep; heavy work gets to 2.
+		case ${heat##* } in [01]) hot= ;; 2) ;; [3-9]) hot=yes ;; *) unsure=yes ;; esac
+		pause=${unsure:+unsure}
+		[ -z "$hot" ] || pause=heat
+		[ -z "$low" ] || pause=battery
 	fi
 	if [ "$pause" != "$told" ]; then
 		if [ -n "$pause" ]; then printf %s "$pause" >"$dir/paused"; else /bin/rm -f "$dir/paused"; fi
 		told=$pause
 	fi
 
-	if [ "$want" = on ] && [ -z "$pause" ]; then
-		# Again and again, as other apps clear it. One that somebody else made stays theirs.
-		disabled || { /usr/bin/touch "$dir/held" && /usr/bin/pmset -a disablesleep 1; }
+	if [ -n "$pause" ]; then
+		let_go sleep
+		shut=
+	elif [ "$want" = on ]; then
 		# The built-in display stays lit under the lid.
 		if ! dark; then shut=; elif [ -z "$shut" ]; then
 			/usr/bin/pmset displaysleepnow
 			shut=yes
 		fi
-	else
-		let_go sleep
-		shut=
+		# Last, so that a turn that hangs doesn't get here. Again and again, as other apps clear it. One that somebody
+		# else made stays theirs.
+		if [ "$(sleep_off)" = 0 ]; then
+			/usr/bin/touch "$dir/held" && /usr/bin/pmset -a disablesleep 1
+		fi
 	fi
 	# Not at once: a request may just have come, and launchd wants its jobs to last ten seconds.
-	[ "$idle" -lt 4 ] || [ "$missing" -gt 0 ] || [ -e "$dir/held" ] || exit 0
+	if [ "$idle" -ge 4 ] && [ "$missing" -eq 0 ] && [ ! -e "$dir/held" ]; then
+		unwatch
+		exit 0
+	fi
 	/bin/sleep 5 &
 	wait $!
 done
 "#
 
+/// `ExitTimeOut` is longer than a turn may take: launchd would end the helper without giving sleep back.
 priv const PLIST: str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -140,6 +182,8 @@ priv const PLIST: str = r#"<?xml version="1.0" encoding="UTF-8"?>
 		<key>SuccessfulExit</key>
 		<false/>
 	</dict>
+	<key>ExitTimeOut</key>
+	<integer>90</integer>
 	<key>WatchPaths</key>
 	<array>
 		<string>/Library/Application Support/Riffle/request</string>
@@ -158,7 +202,7 @@ fail() {
 tries=0
 while /bin/launchctl print "$job" >/dev/null 2>&1; do
 	tries=$((tries + 1))
-	[ "$tries" -lt 60 ] || fail "The helper that is running doesn't end."
+	[ "$tries" -lt 200 ] || fail "The helper that is running doesn't end."
 	/bin/sleep 0.5
 done
 [ ! -e "$dir/held" ] || /usr/bin/pmset -a disablesleep 0 || fail "Sleep can't be turned on again."
@@ -175,12 +219,19 @@ undo() {
 /bin/mkdir -p "$dir" && /usr/sbin/chown root:wheel "$dir" && /bin/chmod 755 "$dir" || undo "$dir can't be made."
 printf %s @HELPER@ >"$dir/riffle-lid-helper" && /usr/sbin/chown root:wheel "$dir/riffle-lid-helper" &&
 	/bin/chmod 755 "$dir/riffle-lid-helper" || undo "The helper can't be written."
-/bin/mkdir "$dir/request" && /usr/sbin/chown @UID@ "$dir/request" || undo "The helper's folder can't be made."
+# One that couldn't be removed has something else in it. As $dir is root's, nobody can swap it.
+if [ -d "$dir/request" ] && [ ! -L "$dir/request" ]; then
+	[ "$(/usr/bin/stat -f %u "$dir/request")" = @UID@ ] || undo "$dir/request is another user's and not empty."
+else
+	/bin/mkdir "$dir/request" && /usr/sbin/chown @UID@ "$dir/request" || undo "The helper's folder can't be made."
+fi
 printf %s @PLIST@ >"$plist" && /usr/sbin/chown root:wheel "$plist" && /bin/chmod 644 "$plist" || undo "$plist can't be written."
 said=$(/bin/launchctl bootstrap system "$plist" 2>&1) || undo "macOS doesn't start the helper. Look for Riffle in System Settings > General > Login Items. ($said)"
 "#
 
 pub fn helper_text() -> str { HELPER.replace("@HEAD@", HEAD) }
+
+pub fn plist_text() -> str { PLIST.clone() }
 
 /// For root's shell, as one argument: nothing of it goes through a file the user could change. `uid` is who may ask
 /// the helper; an earlier installation goes, whoever made it.

@@ -1,0 +1,25 @@
+namespace riffle
+
+test "a helper counts as installed only with its plist, and hears each request once" {
+    provide { std.sys.Host, mac.Sys } {
+        let dir = std.r#test.TempDir.with_prefix("riffle")?
+        defer { dir.close() ?? () }
+        let at = dir.path().clone()
+        std.sys.Fs.make_dir_all("$at/helper/request")?
+        let (helper, plist) = ("$at/helper/${awake.HELPER_NAME}", "$at/${awake.PLIST_NAME}")
+        std.sys.write_text(helper, "")?
+        let l = open_lid(Paths { config: "", socket: "$at/sock", is_test: true }, "/Applications/Riffle.app/Contents/MacOS/riffle")
+        let app = l.app.clone()
+        let alone = tell_helper(mut l, "on 0 /a", 5, false)
+        std.sys.write_text(plist, "") ?? ()
+        let both = tell_helper(mut l, "on 0 /a", 6, false)
+        let same = tell_helper(mut l, "on 0 /a", 7, false)
+        let (since, asked) = (l.since, l.asked)
+        std.sys.Fs.remove(helper) ?? ()
+        let plist_only = tell_helper(mut l, "on 0 /a", 8, false)
+        stop_lid(move l)
+        assert app == "/Applications/Riffle.app"
+        assert !alone && both && same && !plist_only && since == 6 && asked == 6
+        assert std.sys.Fs.read_link("$at/helper/request/wish")? == "on 0 /a"
+    }
+}

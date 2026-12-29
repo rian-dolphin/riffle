@@ -171,6 +171,7 @@ test "whether sleep is off, as pmset says it" {
         cmd.args.push("-g")
         let said = std.sys.Process.run(cmd)?.stdout
         let line = said.lines().filter { l => l.contains("SleepDisabled") }
-        assert line.len() == 1 && sleep_off() == line[0].trim().ends_with("1")
+        // A Mac where nobody ever made the setting has no such line.
+        assert sleep_off() == (line.len() == 1 && line[0].trim().ends_with("1"))
     }
 }

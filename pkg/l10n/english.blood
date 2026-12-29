@@ -243,6 +243,7 @@ priv fn english(k: Key) -> str {
         .LidSleeps => "Shutting the lid puts the Mac to sleep"
         .LidLowBattery => "Paused, the battery is low: shutting the lid puts the Mac to sleep"
         .LidTooHot => "Paused, the Mac is too hot: shutting the lid puts it to sleep"
+        .LidUnsure => "Paused, battery or heat can't be read: shutting the lid puts the Mac to sleep"
         .LidNoHelper => "Not working: allow Riffle in System Settings > General > Login Items"
         .LidMissing => "Not working: choose this again to install Riffle's helper"
         .LidSleepOff => "Sleep is turned off, also with the lid shut"
@@ -252,6 +253,7 @@ priv fn english(k: Key) -> str {
         .LidRemovePrompt => "Riffle wants to remove the helper that keeps this Mac awake with its lid shut."
         .LidFailed => "Riffle's helper couldn't be installed or removed."
         .LidMoveApp => "Move Riffle to the Applications folder and open it there first."
+        .LidFinishPrompt => "Finish the password prompt first."
         // Permission window
         .PermissionsTitle => "Riffle requires some permissions"
         .PermissionsGuide => "Riffle needs access to all apps to switch between their windows."

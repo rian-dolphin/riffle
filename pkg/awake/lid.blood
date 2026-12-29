@@ -18,11 +18,19 @@ pub enum Lid {
     Silent
     /// it isn't installed, or for another user,
     Missing
-    /// or it waits for the charger, or for the Mac to cool down.
+    /// or it waits for the charger, for the Mac to cool down, or to be able to tell.
     LowBattery
     TooHot
-    /// Not wanted, but sleep is turned off all the same.
+    Unsure
+    /// Not wanted, but sleep is turned off: the helper is about to end that,
+    Ending
+    /// or somebody else did it.
     SleepOff
+    /// Off, and the user is being asked for a password to remove the helper.
+    Removing
+    /// Off, as the last installation or removal came to nothing.
+    Cancelled
+    Failed
     /// This Mac has none.
     None
 }
@@ -36,6 +44,9 @@ pub struct Signs {
     pub installed: bool
     /// An installation is under way.
     pub asking: bool = false
+    pub removing: bool = false
+    /// `Cancelled` or `Failed`, until the next attempt.
+    pub last: Option<Lid> = .None
     /// macOS says that sleep is turned off.
     pub sleep_off: bool = false
     /// It was the helper that did it.
@@ -47,7 +58,11 @@ pub struct Signs {
 
 pub fn Signs.lid(s: Signs) -> Lid {
     if s.asking { return .Asking }
-    if !s.wanted { return if s.sleep_off { .SleepOff } else { .Off } }
+    if !s.wanted {
+        if s.removing { return .Removing }
+        if s.sleep_off { return if s.held && !s.late { .Ending } else { .SleepOff } }
+        return s.last ?? .Off
+    }
     if !s.installed { return .Missing }
     if s.sleep_off { return .On }
     if s.paused is .Some(why) { return why }
@@ -62,6 +77,7 @@ pub fn paused_for(text: str) -> Option<Lid> {
     match text {
         "battery" => .Some(.LowBattery)
         "heat" => .Some(.TooHot)
+        "unsure" => .Some(.Unsure)
         _ => .None
     }
 }
@@ -78,14 +94,14 @@ pub fn wish(s: State, lid: bool, app: str) -> str {
 /// What a click on the menu's item asks for.
 pub fn Lid.clicked(l: Lid) -> LidAsk {
     match l {
-        .Off | .Missing | .SleepOff | .None => .On
-        .On | .Asking | .Starting | .Silent | .LowBattery | .TooHot => .Off
+        .Off | .Missing | .Ending | .SleepOff | .Removing | .Cancelled | .Failed | .None => .On
+        .On | .Asking | .Starting | .Silent | .LowBattery | .TooHot | .Unsure => .Off
     }
 }
 
 /// For the socket, and what `riffle awake` adds about the lid. An unwanted lid mode is only worth a word while `s`
 /// may have the user think otherwise.
-priv const LIDS: [(Lid, str, str); 10] = [
+priv const LIDS: [(Lid, str, str); 15] = [
     (.Off, "off", "Shutting the lid still puts the Mac to sleep; `riffle awake lid on` changes that."),
     (.On, "on", "Shutting the lid doesn't put the Mac to sleep either."),
     (.Asking, "asking", "Shutting the lid puts the Mac to sleep: macOS is asking for an admin password on its screen."),
@@ -94,7 +110,12 @@ priv const LIDS: [(Lid, str, str); 10] = [
     (.Missing, "missing", "Shutting the lid puts the Mac to sleep: the helper isn't installed. `riffle awake lid on` installs it."),
     (.LowBattery, "battery", "Shutting the lid puts the Mac to sleep: paused, as the battery is low, until the charger is connected."),
     (.TooHot, "heat", "Shutting the lid puts the Mac to sleep: paused until the Mac has cooled down."),
-    (.SleepOff, "sleep-off", "But sleep is turned off, also with the lid shut."),
+    (.Unsure, "unsure", "Shutting the lid puts the Mac to sleep: paused, as the battery or the heat can't be read."),
+    (.Ending, "ending", "Sleep is still turned off, also with the lid shut; that ends within seconds."),
+    (.SleepOff, "sleep-off", "But all sleep is still turned off, also with the lid shut, by another app or setting. To undo that: sudo pmset -a disablesleep 0"),
+    (.Removing, "removing", "macOS is asking for an admin password on its screen, to remove the lid helper."),
+    (.Cancelled, "cancelled", "Installing or removing the lid helper was cancelled. Shutting the lid puts the Mac to sleep."),
+    (.Failed, "failed", "Installing or removing the lid helper failed. Shutting the lid puts the Mac to sleep."),
     (.None, "none", ""),
 ]
 

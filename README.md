@@ -107,7 +107,11 @@ nothing runs until somebody unlocks the disk. It gives sleep back, and puts the 
 - when you turn it or Keep Mac Awake off, or the time is up,
 - while the Mac runs on battery and that is down to 20%, until the charger is connected,
 - while the Mac is so hot that macOS is close to putting it to sleep, until it has cooled down,
+- while the battery or the heat can't be read,
 - when Riffle.app has been gone from its place for ten minutes. The helper then also removes itself.
+
+While the lid mode is off the helper doesn't run. So if you delete Riffle then, the helper stays until the Mac next starts, and
+removes itself ten minutes after that. If something it asks macOS hangs, it lets the Mac sleep after a minute and starts over.
 
 If the menu says it isn't working, look for Riffle, or `riffle-lid-helper`, in System Settings > General > Login Items &
 Extensions, and allow it to run in the background.

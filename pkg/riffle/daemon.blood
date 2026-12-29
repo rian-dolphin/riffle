@@ -630,6 +630,7 @@ priv fn Daemon.follow_awake(mut d: Daemon) needs { mac.Sys, std.sys.Clock, std.s
 
 fn Daemon.ask_awake(mut d: Daemon, ask: awake.Ask) needs { mac.Sys, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
     let now = wall_seconds()
+    if ask != .Status { d.lid.turn_on = false }
     d.want_awake(d.awake.after(ask, now).at(now), ask != .Status)
 }
 
@@ -1304,8 +1305,10 @@ priv fn Daemon.on_request(mut d: Daemon, r: ipc.Request) -> ipc.Reply needs { Wo
             .Failed { message: "shortcut ${shortcut + 1} isn't set up" }
         }
         .Lid { ask } => {
+            if ask == .On && !d.lid.has_lid { return .Failed { message: "this Mac has no lid" } }
+            let nothing = ask == .Remove && d.lid.child is .None && !d.lid.has_remains()
             if d.ask_lid(ask) is .Some(why) { return .Failed { message: l10n.text(.English, why) } }
-            d.answer_awake(true)
+            if nothing { .Failed { message: "there is nothing to remove: the lid helper isn't installed" } } else { d.answer_awake(true) }
         }
         .Awake { ask } => {
             d.ask_awake(ask)

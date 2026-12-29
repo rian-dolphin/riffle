@@ -94,13 +94,14 @@ priv fn menu_items(lang: l10n.Lang, newer: str, awake: Awake) -> Vec<(str, str, 
 /// What shutting the lid does, unless the check mark says it all.
 priv fn lid_note(lid: awake.Lid) -> Option<l10n.Key> {
     match lid {
-        .Off | .Asking | .Starting => .Some(.LidSleeps)
+        .Off | .Asking | .Starting | .Cancelled | .Failed => .Some(.LidSleeps)
+        .Unsure => .Some(.LidUnsure)
         .LowBattery => .Some(.LidLowBattery)
         .TooHot => .Some(.LidTooHot)
         .Silent => .Some(.LidNoHelper)
         .Missing => .Some(.LidMissing)
-        .SleepOff => .Some(.LidSleepOff)
-        .On | .None => .None
+        .Ending | .SleepOff => .Some(.LidSleepOff)
+        .On | .Removing | .None => .None
     }
 }
 
@@ -108,8 +109,8 @@ priv fn lid_note(lid: awake.Lid) -> Option<l10n.Key> {
 priv fn lid_mark(lid: awake.Lid) -> i64 {
     match lid {
         .On => 1
-        .Off | .SleepOff | .None => 0
-        _ => -1
+        .Off | .Ending | .SleepOff | .Removing | .Cancelled | .Failed | .None => 0
+        .Asking | .Starting | .Silent | .Missing | .LowBattery | .TooHot | .Unsure => -1
     }
 }
 
