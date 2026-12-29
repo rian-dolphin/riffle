@@ -260,14 +260,14 @@ priv fn italian(k: Key) -> str {
         .SwitcherNoWindows => "Nessuna finestra aperta"
         .SwitcherNoMatches => "Nessun risultato"
         .SwitcherLabel => "Selettore di finestre"
-        .KeepAwake => "Impedisci lo stop del Mac"
+        .KeepAwake => "Impedisci lo standby del Mac"
         .AwakeForever => "Finché non lo disattivo"
         .AwakeOneHour => "Per 1 ora"
         .AwakeTwoHours => "Per 2 ore"
         .AwakeFourHours => "Per 4 ore"
         .AwakeEightHours => "Per 8 ore"
         .AwakeOff => "Disattiva"
-        .AwakeUntil => "Impedisci lo stop del Mac (fino a {time})"
+        .AwakeUntil => "Impedisci lo standby del Mac (fino a {time})"
         _ => ""
     }
 }
