@@ -260,6 +260,14 @@ priv fn indonesian(k: Key) -> str {
         .SwitcherNoWindows => "Tidak ada jendela terbuka"
         .SwitcherNoMatches => "Tidak ada yang cocok"
         .SwitcherLabel => "Pengalih jendela"
+        .KeepAwake => "Cegah Mac tidur"
+        .AwakeForever => "Sampai saya nonaktifkan"
+        .AwakeOneHour => "Selama 1 jam"
+        .AwakeTwoHours => "Selama 2 jam"
+        .AwakeFourHours => "Selama 4 jam"
+        .AwakeEightHours => "Selama 8 jam"
+        .AwakeOff => "Nonaktifkan"
+        .AwakeUntil => "Cegah Mac tidur (sampai {time})"
         _ => ""
     }
 }

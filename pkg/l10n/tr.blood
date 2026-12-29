@@ -260,6 +260,14 @@ priv fn turkish(k: Key) -> str {
         .SwitcherNoWindows => "Açık pencere yok"
         .SwitcherNoMatches => "Eşleşme yok"
         .SwitcherLabel => "Pencere değiştirici"
+        .KeepAwake => "Mac’in uyumasını engelle"
+        .AwakeForever => "Ben devre dışı bırakana kadar"
+        .AwakeOneHour => "1 saat boyunca"
+        .AwakeTwoHours => "2 saat boyunca"
+        .AwakeFourHours => "4 saat boyunca"
+        .AwakeEightHours => "8 saat boyunca"
+        .AwakeOff => "Devre dışı bırak"
+        .AwakeUntil => "Mac’in uyumasını engelle (bitiş: {time})"
         _ => ""
     }
 }

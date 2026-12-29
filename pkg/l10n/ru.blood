@@ -260,6 +260,14 @@ priv fn russian(k: Key) -> str {
         .SwitcherNoWindows => "Нет открытых окон"
         .SwitcherNoMatches => "Нет совпадений"
         .SwitcherLabel => "Переключатель окон"
+        .KeepAwake => "Не давать Mac засыпать"
+        .AwakeForever => "Пока я не отключу"
+        .AwakeOneHour => "На 1 час"
+        .AwakeTwoHours => "На 2 часа"
+        .AwakeFourHours => "На 4 часа"
+        .AwakeEightHours => "На 8 часов"
+        .AwakeOff => "Отключить"
+        .AwakeUntil => "Не давать Mac засыпать (до {time})"
         _ => ""
     }
 }

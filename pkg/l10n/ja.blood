@@ -260,6 +260,14 @@ priv fn japanese(k: Key) -> str {
         .SwitcherNoWindows => "開いているウインドウはありません"
         .SwitcherNoMatches => "一致する項目はありません"
         .SwitcherLabel => "ウインドウスイッチャー"
+        .KeepAwake => "Mac をスリープさせない"
+        .AwakeForever => "オフにするまで"
+        .AwakeOneHour => "1 時間"
+        .AwakeTwoHours => "2 時間"
+        .AwakeFourHours => "4 時間"
+        .AwakeEightHours => "8 時間"
+        .AwakeOff => "オフにする"
+        .AwakeUntil => "Mac をスリープさせない({time} まで)"
         _ => ""
     }
 }

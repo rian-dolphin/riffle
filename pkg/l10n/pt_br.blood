@@ -260,6 +260,14 @@ priv fn portuguese_brazil(k: Key) -> str {
         .SwitcherNoWindows => "Nenhuma janela aberta"
         .SwitcherNoMatches => "Nenhum resultado"
         .SwitcherLabel => "Seletor de janelas"
+        .KeepAwake => "Impedir repouso do Mac"
+        .AwakeForever => "Até eu desativar"
+        .AwakeOneHour => "Por 1 hora"
+        .AwakeTwoHours => "Por 2 horas"
+        .AwakeFourHours => "Por 4 horas"
+        .AwakeEightHours => "Por 8 horas"
+        .AwakeOff => "Desativar"
+        .AwakeUntil => "Impedir repouso do Mac (até {time})"
         _ => ""
     }
 }

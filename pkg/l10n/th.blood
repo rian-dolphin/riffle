@@ -260,6 +260,14 @@ priv fn thai(k: Key) -> str {
         .SwitcherNoWindows => "ไม่มีหน้าต่างที่เปิดอยู่"
         .SwitcherNoMatches => "ไม่มีรายการที่ตรงกัน"
         .SwitcherLabel => "ตัวสลับหน้าต่าง"
+        .KeepAwake => "ไม่ให้ Mac พักเครื่อง"
+        .AwakeForever => "จนกว่าฉันจะปิดใช้งาน"
+        .AwakeOneHour => "เป็นเวลา 1 ชั่วโมง"
+        .AwakeTwoHours => "เป็นเวลา 2 ชั่วโมง"
+        .AwakeFourHours => "เป็นเวลา 4 ชั่วโมง"
+        .AwakeEightHours => "เป็นเวลา 8 ชั่วโมง"
+        .AwakeOff => "ปิดใช้งาน"
+        .AwakeUntil => "ไม่ให้ Mac พักเครื่อง (จนถึง {time})"
         _ => ""
     }
 }

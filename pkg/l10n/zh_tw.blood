@@ -260,6 +260,14 @@ priv fn chinese_traditional(k: Key) -> str {
         .SwitcherNoWindows => "沒有開啟的視窗"
         .SwitcherNoMatches => "沒有符合的項目"
         .SwitcherLabel => "視窗切換器"
+        .KeepAwake => "防止 Mac 進入睡眠"
+        .AwakeForever => "直到我停用"
+        .AwakeOneHour => "1 小時"
+        .AwakeTwoHours => "2 小時"
+        .AwakeFourHours => "4 小時"
+        .AwakeEightHours => "8 小時"
+        .AwakeOff => "停用"
+        .AwakeUntil => "防止 Mac 進入睡眠（直到 {time}）"
         _ => ""
     }
 }

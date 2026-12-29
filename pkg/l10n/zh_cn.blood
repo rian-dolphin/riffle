@@ -260,6 +260,14 @@ priv fn chinese_simplified(k: Key) -> str {
         .SwitcherNoWindows => "没有打开的窗口"
         .SwitcherNoMatches => "没有匹配项"
         .SwitcherLabel => "窗口切换器"
+        .KeepAwake => "阻止 Mac 睡眠"
+        .AwakeForever => "直到我停用"
+        .AwakeOneHour => "1 小时"
+        .AwakeTwoHours => "2 小时"
+        .AwakeFourHours => "4 小时"
+        .AwakeEightHours => "8 小时"
+        .AwakeOff => "停用"
+        .AwakeUntil => "阻止 Mac 睡眠（直到 {time}）"
         _ => ""
     }
 }

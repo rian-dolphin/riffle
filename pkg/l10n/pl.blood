@@ -260,6 +260,14 @@ priv fn polish(k: Key) -> str {
         .SwitcherNoWindows => "Brak otwartych okien"
         .SwitcherNoMatches => "Brak wyników"
         .SwitcherLabel => "Przełącznik okien"
+        .KeepAwake => "Nie usypiaj Maca"
+        .AwakeForever => "Do odwołania"
+        .AwakeOneHour => "Przez 1 godzinę"
+        .AwakeTwoHours => "Przez 2 godziny"
+        .AwakeFourHours => "Przez 4 godziny"
+        .AwakeEightHours => "Przez 8 godzin"
+        .AwakeOff => "Dezaktywuj"
+        .AwakeUntil => "Nie usypiaj Maca (do {time})"
         _ => ""
     }
 }

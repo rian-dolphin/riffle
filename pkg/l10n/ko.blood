@@ -260,6 +260,14 @@ priv fn korean(k: Key) -> str {
         .SwitcherNoWindows => "열린 윈도우가 없습니다"
         .SwitcherNoMatches => "일치하는 항목이 없습니다"
         .SwitcherLabel => "윈도우 전환기"
+        .KeepAwake => "Mac 잠자기 방지"
+        .AwakeForever => "내가 끌 때까지"
+        .AwakeOneHour => "1시간 동안"
+        .AwakeTwoHours => "2시간 동안"
+        .AwakeFourHours => "4시간 동안"
+        .AwakeEightHours => "8시간 동안"
+        .AwakeOff => "끄기"
+        .AwakeUntil => "Mac 잠자기 방지({time}까지)"
         _ => ""
     }
 }

@@ -260,6 +260,14 @@ priv fn hebrew(k: Key) -> str {
         .SwitcherNoWindows => "אין חלונות פתוחים"
         .SwitcherNoMatches => "אין התאמות"
         .SwitcherLabel => "מחליף חלונות"
+        .KeepAwake => "מניעת מצב שינה ב‑Mac"
+        .AwakeForever => "עד לביטול ידני"
+        .AwakeOneHour => "למשך שעה"
+        .AwakeTwoHours => "למשך שעתיים"
+        .AwakeFourHours => "למשך 4 שעות"
+        .AwakeEightHours => "למשך 8 שעות"
+        .AwakeOff => "השבתה"
+        .AwakeUntil => "מניעת מצב שינה ב‑Mac (עד {time})"
         _ => ""
     }
 }

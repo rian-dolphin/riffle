@@ -260,6 +260,14 @@ priv fn german(k: Key) -> str {
         .SwitcherNoWindows => "Keine geöffneten Fenster"
         .SwitcherNoMatches => "Keine Treffer"
         .SwitcherLabel => "Fensterumschalter"
+        .KeepAwake => "Ruhezustand verhindern"
+        .AwakeForever => "Bis ich es deaktiviere"
+        .AwakeOneHour => "Für 1 Stunde"
+        .AwakeTwoHours => "Für 2 Stunden"
+        .AwakeFourHours => "Für 4 Stunden"
+        .AwakeEightHours => "Für 8 Stunden"
+        .AwakeOff => "Deaktivieren"
+        .AwakeUntil => "Ruhezustand verhindern (bis {time})"
         _ => ""
     }
 }

@@ -260,6 +260,14 @@ priv fn arabic(k: Key) -> str {
         .SwitcherNoWindows => "لا توجد نوافذ مفتوحة"
         .SwitcherNoMatches => "لا توجد نتائج مطابقة"
         .SwitcherLabel => "مُبدّل النوافذ"
+        .KeepAwake => "منع سكون Mac"
+        .AwakeForever => "حتى أعطّله"
+        .AwakeOneHour => "لمدة ساعة واحدة"
+        .AwakeTwoHours => "لمدة ساعتين"
+        .AwakeFourHours => "لمدة 4 ساعات"
+        .AwakeEightHours => "لمدة 8 ساعات"
+        .AwakeOff => "تعطيل"
+        .AwakeUntil => "منع سكون Mac (حتى {time})"
         _ => ""
     }
 }

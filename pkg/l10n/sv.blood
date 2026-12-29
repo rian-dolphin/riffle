@@ -260,6 +260,14 @@ priv fn swedish(k: Key) -> str {
         .SwitcherNoWindows => "Inga öppna fönster"
         .SwitcherNoMatches => "Inga träffar"
         .SwitcherLabel => "Fönsterväxlare"
+        .KeepAwake => "Förhindra vila på Mac"
+        .AwakeForever => "Tills jag inaktiverar det"
+        .AwakeOneHour => "I 1 timme"
+        .AwakeTwoHours => "I 2 timmar"
+        .AwakeFourHours => "I 4 timmar"
+        .AwakeEightHours => "I 8 timmar"
+        .AwakeOff => "Inaktivera"
+        .AwakeUntil => "Förhindra vila på Mac (till {time})"
         _ => ""
     }
 }

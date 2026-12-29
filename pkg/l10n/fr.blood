@@ -260,6 +260,14 @@ priv fn french(k: Key) -> str {
         .SwitcherNoWindows => "Aucune fenêtre ouverte"
         .SwitcherNoMatches => "Aucun résultat"
         .SwitcherLabel => "Sélecteur de fenêtres"
+        .KeepAwake => "Empêcher la suspension d'activité"
+        .AwakeForever => "Jusqu'à désactivation"
+        .AwakeOneHour => "Pendant 1 heure"
+        .AwakeTwoHours => "Pendant 2 heures"
+        .AwakeFourHours => "Pendant 4 heures"
+        .AwakeEightHours => "Pendant 8 heures"
+        .AwakeOff => "Désactiver"
+        .AwakeUntil => "Empêcher la suspension d'activité (jusqu'à {time})"
         _ => ""
     }
 }

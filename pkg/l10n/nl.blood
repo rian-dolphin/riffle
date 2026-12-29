@@ -260,6 +260,14 @@ priv fn dutch(k: Key) -> str {
         .SwitcherNoWindows => "Geen open vensters"
         .SwitcherNoMatches => "Geen resultaten"
         .SwitcherLabel => "Vensterwisselaar"
+        .KeepAwake => "Sluimerstand voorkomen"
+        .AwakeForever => "Tot ik dit deactiveer"
+        .AwakeOneHour => "Gedurende 1 uur"
+        .AwakeTwoHours => "Gedurende 2 uur"
+        .AwakeFourHours => "Gedurende 4 uur"
+        .AwakeEightHours => "Gedurende 8 uur"
+        .AwakeOff => "Deactiveer"
+        .AwakeUntil => "Sluimerstand voorkomen (tot {time})"
         _ => ""
     }
 }

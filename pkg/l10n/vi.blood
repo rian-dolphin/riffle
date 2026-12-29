@@ -260,6 +260,14 @@ priv fn vietnamese(k: Key) -> str {
         .SwitcherNoWindows => "Không có cửa sổ đang mở"
         .SwitcherNoMatches => "Không có kết quả khớp"
         .SwitcherLabel => "Bộ chuyển đổi cửa sổ"
+        .KeepAwake => "Không cho Mac ngủ"
+        .AwakeForever => "Cho đến khi tôi tắt tính năng"
+        .AwakeOneHour => "Trong 1 giờ"
+        .AwakeTwoHours => "Trong 2 giờ"
+        .AwakeFourHours => "Trong 4 giờ"
+        .AwakeEightHours => "Trong 8 giờ"
+        .AwakeOff => "Tắt tính năng"
+        .AwakeUntil => "Không cho Mac ngủ (đến {time})"
         _ => ""
     }
 }
