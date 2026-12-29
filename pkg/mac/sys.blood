@@ -104,6 +104,14 @@ pub shareable extern service Sys {
     priv fn spaces_of_windows(cid: u32, mask: u32, ids: Ref) -> Option<Ref> = "CGSCopySpacesForWindows";
     priv fn menu_bar_display(cid: u32) -> Option<Ref> = "CGSCopyActiveMenuBarDisplayIdentifier";
 
+    // Power, and the time
+    priv fn assertion_new(kind: Ref, level: u32, name: Ref, mut id: u32) -> i32 = "IOPMAssertionCreateWithName";
+    priv fn assertion_end(id: u32) -> i32 = "IOPMAssertionRelease";
+    priv fn user_locale() -> Option<Ref> = "CFLocaleCopyCurrent";
+    priv fn forget_time_zone() = "CFTimeZoneResetSystem";
+    priv fn date_format(alloc: u64, locale: Option<Ref>, date: i64, time: i64) -> Ref = "CFDateFormatterCreate";
+    priv fn date_string(alloc: u64, f: Ref, at: f64) -> Option<Ref> = "CFDateFormatterCreateStringWithAbsoluteTime";
+
     // Displays and AppKit
     priv fn display_uuid(id: u32) -> Option<Ref> = "CGDisplayCreateUUIDFromDisplayID";
     priv fn display_bounds(id: u32) -> Box4 = "CGDisplayBounds";

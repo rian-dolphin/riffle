@@ -1,0 +1,39 @@
+/// Keeping the Mac awake, and telling the time the user's way.
+namespace mac
+
+/// `kIOPMAssertionLevelOn`.
+priv const ASSERTION_ON: u32 = 255
+
+/// Holds off the sleep an idle Mac falls into, but not the display's, nor that of a shut lid, the Apple menu or an
+/// empty battery. macOS ends it with this process, however that dies.
+@derive(Copy)
+pub struct Wakefulness { priv id: u32 }
+
+/// `reason` is what `pmset -g assertions` shows. `.None` when macOS refuses.
+pub fn keep_awake(reason: str) -> Option<Wakefulness> needs { Sys } {
+    pooled() {
+        let id: u32 = 0
+        if Sys.assertion_new(cf("PreventUserIdleSystemSleep"), ASSERTION_ON, cf(reason), mut id) == 0 { .Some(Wakefulness { id }) } else { .None }
+    }
+}
+
+pub fn Wakefulness.end(w: Wakefulness) needs { Sys } { let _ = Sys.assertion_end(w.id) }
+
+/// From 1970, where the calendar's clock starts, to 2001, where CoreFoundation's does.
+priv const CF_EPOCH: i64 = 978_307_200
+
+/// The time of day `at`, in seconds since 1970, in the user's own format; with the date unless that is `now`'s.
+pub fn time_text(at: i64, now: i64) -> str needs { Sys } {
+    pooled() {
+        // Or a process keeps the time zone it started in.
+        Sys.forget_time_zone()
+        let day = date_text(at, 1, 0)
+        date_text(at, if day == date_text(now, 1, 0) { 0 } else { 1 }, 1)
+    }
+}
+
+/// Styles: 0 leaves the date or the time out, 1 is short.
+priv fn date_text(at: i64, date: i64, time: i64) -> str needs { Sys } {
+    let f = Sys.autorelease(Sys.date_format(0, own(Sys.user_locale()), date, time))
+    text(own(Sys.date_string(0, f, (at - CF_EPOCH).to_f64())))
+}

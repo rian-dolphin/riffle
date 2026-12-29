@@ -140,3 +140,27 @@ test "a fresh copy's answer survives its exit code, and other codes are no answe
     for a in [model.ControlAccess.None, .Limited, .Full] { assert access_from_code(access_code(a)) == .Some(a) }
     for code in [0u8, 1, 2, 101, 255] { assert access_from_code(code) is .None }
 }
+
+test "the time has the date with it when that is another day's" {
+    provide { Sys } {
+        // Noon in London, when no time zone is within a minute before midnight.
+        let noon = 1_800_014_400i64
+        let today = time_text(noon, noon + 60)
+        assert today != "" && today == time_text(noon, noon)
+        let later = time_text(noon + 86_400, noon)
+        assert later.ends_with(today) || later.starts_with(today)
+        assert later.len() > today.len() && time_text(noon + 7 * 86_400, noon) != later
+    }
+}
+
+test "the Mac is held awake, and let go" {
+    provide { Sys } {
+        let held = keep_awake("Riffle: a test")
+        assert held is .Some(w) && w.id != 0
+        if held is .Some(w) {
+            assert Sys.assertion_end(w.id) == 0
+            // It is gone.
+            assert Sys.assertion_end(w.id) != 0
+        }
+    }
+}
