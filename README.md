@@ -19,6 +19,7 @@ has used it every day yet. [docs/parity.md](docs/parity.md) compares it with Alt
 - Exceptions per app: leave its windows out, or let it keep the shortcuts.
 - A trackpad swipe can open it (not tried on a real trackpad yet).
 - Settings in a window or in a text file, which is read again whenever it is saved.
+- [Keep the Mac awake](#keep-mac-awake), for some hours or until you turn it off.
 - 21 languages, right-to-left ones included. Much of the text was machine-translated and needs a native speaker's eye.
 - Works without Screen Recording, with app icons for thumbnails.
 
@@ -65,6 +66,22 @@ ignore = "fullscreen"
 
 `riffle import-alttab` copies the settings of AltTab into this file.
 
+## Keep Mac Awake
+
+In the menu-bar icon's menu: until you turn it off, or for 1, 2, 4 or 8 hours. The item has a check mark while Riffle
+really keeps the Mac awake, and says until when. `riffle awake on --for 1h30m` does the same with any time up to a week.
+
+It stops the sleep that comes from leaving the Mac alone. The display may still turn off. It lasts through quitting or
+updating Riffle, a crash and a restart of the Mac: while Riffle isn't running the Mac may sleep, and the next time it
+starts, it goes on.
+
+It does **not** keep the Mac awake or running when:
+
+- the lid is shut,
+- you or an app put it to sleep, as with Apple menu > Sleep,
+- the battery runs low,
+- macOS restarts to install an update.
+
 ## Command line
 
 The binary is in the app: `Riffle.app/Contents/MacOS/riffle`.
@@ -76,6 +93,9 @@ riffle list [--json]            print the open windows
 riffle focus <WINDOW>           switch to a window from the list
 riffle action <ACTION> <WINDOW> close, minimize, fullscreen, hide or quit
 riffle show [N]                 open the switcher for shortcut N, and leave it open
+riffle awake                    say whether Riffle keeps the Mac awake
+riffle awake on [--for 2h]      keep it awake, until turned off or for a time
+riffle awake off                let it sleep again
 riffle import-alttab            copy AltTab's settings
 riffle quit                     stop the switcher
 ```
@@ -151,7 +171,8 @@ The permission is broad: macOS would let an app that has it see and control near
   follow focus.
 
 Window titles, search text and thumbnails are kept in memory and not sent anywhere. On disk Riffle keeps its settings
-file, a socket for its [command line](#command-line) and a marker for unfinished setup. Other programs running as you
+file, a socket for its [command line](#command-line), a marker for unfinished setup and, while it is on, a note of
+[Keep Mac Awake](#keep-mac-awake). Other programs running as you
 can use that socket, or the command line, to list your window titles and act on windows. If you start Riffle with
 `RIFFLE_TRACE` set, it also prints titles and search text to its error output, for debugging.
 

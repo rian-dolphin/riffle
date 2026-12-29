@@ -21,7 +21,8 @@ turn OS state into `model` values and `model` values into OS calls.
 | `pick` | pure | which windows to show, in what order, exceptions, search, and the selected row |
 | `layout` | pure | tile grid geometry, appearance sizes, panel placement, title truncation |
 | `update` | pure | whether GitHub's answer names a newer release, and that release's page |
-| `mac` | native | CoreFoundation, CoreGraphics, Accessibility, SkyLight, event taps, capture, workspace, run loop, permissions, login item |
+| `awake` | pure | "Keep Mac Awake": off, on or until when, its state file, lengths of time, expiry |
+| `mac` | native | CoreFoundation, CoreGraphics, Accessibility, SkyLight, event taps, capture, workspace, run loop, permissions, login item, keeping the Mac awake |
 | `panel` | native | `NSApplication`, the switcher panel and its layers, the preview panel, the menu-bar item |
 | `settings` | native | the settings window |
 | `ipc` | sockets | command-line parsing, the request protocol, the daemon's Unix socket server and its client |
@@ -84,6 +85,11 @@ OS notices -> mac.Notice -> track.Event -> track.reduce -> effects, run after th
   it once a second and never waits. Any failure means no news until the next day. This is the app's only network request,
   it names nobody but "Riffle", and `check_for_updates = false` under `[general]` stops it. The link is built from our
   own address and the three numbers of the tag. Quitting kills the child; if we are killed, its 10 s run out.
+- **Keep Mac Awake** is one `PreventUserIdleSystemSleep` assertion, which macOS ends with the process. What the user wants
+  is in the file `awake` beside the socket, there only while it is on: quitting leaves it, and the next start takes the
+  assertion again, before and without the permission to control apps. The end is a time of the calendar, looked at once a
+  second and after waking; if the clock is set back, at most the length asked for starts again. The menu and
+  `riffle awake` call it on only while the assertion is held; one that is refused is tried again every second.
 - **The permission to control apps** has a new name and place since macOS 27, and another since 27.3; `model.ControlEra`
   says which applies. Up to 26 a click on Grant brings macOS's prompt, and System Settings only when there can't be one.
   From 27 on it always does both, as the prompt may not come; from 27.3 on, asking is what lists Riffle under "Recently
@@ -106,6 +112,7 @@ For tests: `RIFFLE_CONFIG` names the config file; the socket moves beside it and
 `RIFFLE_SECONDS` makes the daemon quit by itself. `RIFFLE_TRACE` prints openings, switches and their timings.
 `RIFFLE_UPDATE_FEED` is the `http` or `file` address asked about updates in place of GitHub; with `RIFFLE_CONFIG` and
 without it, nobody is asked. `e2e.update.main` tests that against a server of its own, without touching the keyboard.
+`e2e.awake.main` tests Keep Mac Awake the same way, asking `pmset -g assertions`.
 `RIFFLE_MACOS`, such as `27.3`, is the macOS version whose name and steps for the permission to control apps are shown.
 `FILE.no-control` and `FILE.no-record` beside that config act as a missing permission, `FILE.no-tap` as a refused event
 tap, and `FILE.stall` makes the main thread hang while it exists, for 30 s at most.
