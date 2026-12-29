@@ -68,6 +68,8 @@ watch() {
 		trap '[ "$!" = "$last" ] || kill "$!"; exit' TERM
 		/bin/sleep 60 &
 		wait "$!"
+		# From here on it ends what it began: a stopped helper that nobody kills would hold sleep off for good.
+		trap '' TERM
 		case $(/bin/ps -o command= -p $$) in *"$0"*) ;; *) exit ;; esac
 		kill -STOP $$
 		[ ! -e "$dir/held" ] || /usr/bin/pmset -a disablesleep 0 &
