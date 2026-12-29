@@ -1,5 +1,5 @@
 /// `e2e.awake.main RIFFLE FOLDER`: "Keep Mac Awake" from the command line, as macOS sees it, in daemons with a config
-/// of their own. Takes ten seconds. Shows nothing and presses nothing, so the Mac can be in use. FOLDER has to be
+/// of their own. Takes twenty seconds. Shows nothing and presses nothing, so the Mac can be in use. FOLDER has to be
 /// a short path.
 namespace e2e.awake
 
@@ -50,6 +50,14 @@ priv fn holds(pid: i32) -> u64 needs { std.sys.Process, std.sys.Stdio } {
     n
 }
 
+/// Whether the folder now lets files be made and removed in it, or not.
+priv fn Rig.writable(r: Rig, on: bool) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command("/bin/chmod")
+    for a in [if on { "700" } else { "500" }, r.folder.clone()] { cmd.args.push(a.clone()) }
+    let done: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+    done is .Some(_)
+}
+
 /// A daemon that answers, and what it says of itself.
 priv fn Rig.start(r: Rig) -> (std.sys.IoChild, str) needs { mac.Sys, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
     let c = e2e.child(r.riffle, [], "${r.folder}/daemon.log", .Some(r.env.clone()))?
@@ -89,7 +97,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Proc
         for v in ["HOME", "PATH", "TMPDIR", "USER"] { if std.sys.Env.var(v) is .Some(x) { r.env.push("$v=$x") } }
 
         r.check("without a daemon there is no answer", r.ask("awake on").starts_with("1: riffle: "))
-        r.check("a bad time is refused", r.ask("awake on --for 0m").starts_with("2: riffle: --for takes a time"))
+        r.check("a bad time is refused", r.ask("awake on --for 0m").starts_with("2: riffle: --for takes a length of time"))
 
         let (first, said) = r.start()?
         let pid = first.pid().to_i32()
@@ -132,6 +140,37 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Proc
             r.check("$what means off", said == "off\n" && holds(pid) == 0)
             e2e.stop(move c)
         }
+
+        let (last, _) = r.start()?
+        let pid = last.pid().to_i32()
+        r.check("on, before the folder is locked", r.ask("awake on") == "on, until you turn it off\n" && r.writable(false))
+        for _ in 0..2 {
+            r.check("off that can't be saved says so, every time", r.ask("awake off").starts_with("1: riffle: done, but ") && holds(pid) == 0)
+        }
+        r.check("the file still says on, the status what is true", (std.sys.Fs.read_text(file) ?? "") == "on" && r.ask("awake") == "off\n")
+        mac.sleep_ms(2500)
+        let unlocked = r.writable(true)
+        mac.sleep_ms(2500)
+        r.check("unlocked, the file goes by itself", unlocked && !(std.sys.Fs.exists(file) ?? true))
+        let locked = r.writable(false)
+        r.check("nor is on said to be saved", locked && r.ask("awake on").starts_with("1: riffle: done, but ") && holds(pid) == 1)
+        let unlocked = r.writable(true)
+        mac.sleep_ms(2500)
+        r.check("unlocked, the file comes by itself", unlocked && (std.sys.Fs.read_text(file) ?? "") == "on")
+        r.check("off again", r.ask("awake off") == "off\n" && !(std.sys.Fs.exists(file) ?? true))
+        e2e.stop(move last)
+        r.check("each time only the first failure is logged", e2e.read_log(folder, "daemon.log").split("can't change ").len() == 3)
+
+        // With something in it, or turning off removes it.
+        std.sys.Fs.create_dir(file)?
+        std.sys.Fs.write_atomic("$file/x", [])?
+        let (blocked, said) = r.start()?
+        let pid = blocked.pid().to_i32()
+        r.check("a folder in the file's place means off", said == "off\n" && holds(pid) == 0)
+        r.check("and off isn't said to be saved", r.ask("awake off").starts_with("1: riffle: done, but "))
+        r.check("nor is on", r.ask("awake on").starts_with("1: riffle: done, but ") && holds(pid) == 1)
+        r.check("nor off after that", r.ask("awake off").starts_with("1: riffle: done, but ") && holds(pid) == 0)
+        e2e.stop(move blocked)
         std.sys.Stdio.eprintln("${r.failed} failed")
         if r.failed == 0 { 0 } else { 1 }
     }
