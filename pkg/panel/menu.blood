@@ -8,9 +8,15 @@ priv fn symbol_image(name: str, size: f64, weight: f64) -> Option<Obj> needs { K
     }
 }
 
-/// Whether Riffle keeps the Mac awake now, and until when: `""` for no end.
+/// Whether Riffle keeps the Mac awake now.
 @derive(Eq, Show)
-pub enum Awake { Off, On { until: str } }
+pub enum Awake {
+    Off
+    /// It should, but macOS doesn't let it.
+    Refused
+    /// `""` for no end.
+    On { until: str }
+}
 
 /// Opens the menu under the icon; returns once it has closed. The item only has a menu for that long, or it
 /// would open on a right click too.
@@ -85,21 +91,21 @@ priv fn menu_items(lang: l10n.Lang, newer: str, awake: Awake) -> Vec<(str, str, 
     all
 }
 
-priv fn awake_items(lang: l10n.Lang, on: bool) -> Vec<(str, str, i64)> {
+priv fn awake_items(lang: l10n.Lang, wanted: bool) -> Vec<(str, str, i64)> {
     let items: Vec<(str, str, i64)> = []
     for i in 0..AWAKE.len() {
         let (key, ask) = AWAKE[i]
-        if ask != .Off || on { items.push((l10n.text(lang, key), "", TAG_AWAKE + i.to_i64())) }
+        if ask != .Off || wanted { items.push((l10n.text(lang, key), "", TAG_AWAKE + i.to_i64())) }
     }
     items
 }
 
 priv fn make_menu(target: Obj, lang: l10n.Lang, newer: str, awake: Awake) -> Obj needs { Kit } {
-    let on = awake != .Off
     let menu = fill_menu(target, menu_items(lang, newer, awake))
     if Kit.item_with_tag(menu, TAG_AWAKE) is .Some(item) {
-        Kit.set_submenu(item, fill_menu(target, awake_items(lang, on)))
-        Kit.set_state(item, if on { 1 } else { 0 })
+        Kit.set_submenu(item, fill_menu(target, awake_items(lang, awake != .Off)))
+        // `NSControlStateValueMixed` is a dash.
+        Kit.set_state(item, match awake { .Off => 0, .Refused => -1, .On { .. } => 1 })
     }
     menu
 }
