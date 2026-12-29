@@ -240,6 +240,21 @@ pub enum Key {
     AwakeOff
     /// `KeepAwake` while it is on until a set time.
     AwakeUntil
+    /// A choice below those of `KeepAwake`, with one of the lines up to `LidSleepOff` under it.
+    LidAwake
+    LidSleeps
+    LidLowBattery
+    LidTooHot
+    LidNoHelper
+    LidMissing
+    LidSleepOff
+    /// Before macOS asks for an admin password, and what it asks with.
+    LidExplain
+    Continue
+    LidPrompt
+    LidRemovePrompt
+    LidFailed
+    LidMoveApp
     // Permission window
     PermissionsTitle
     PermissionsGuide
