@@ -1,0 +1,316 @@
+/// Runs the helper as it is installed, but for the paths in its text, which here lead to a folder of the test's and to
+/// tools that play a Mac. The installed copy has no such way in: it takes nothing from its environment.
+namespace awake
+
+/// All tools in one, by the name it is called with. The Mac is a few files; `sleep` lets 5 s pass on its clock, then
+/// runs `step.N` after the Nth, and stops a helper that would go on for ever. The log has `N:what` for each change.
+priv const TOOLS: str = r#"#!/bin/sh
+w=@W@
+n=$(cat "$w/n")
+say() { printf '%s ' "$n:$1" >>"$w/log"; }
+wish() { rm -rf "$w/root/request/wish"; ln -s "$1" "$w/root/request/wish"; }
+case "${0##*/} $*" in
+	'pmset -g') printf 'System-wide power settings:\n SleepDisabled\t\t%s\nCurrently in use:\n standby              1\n' "$(cat "$w/sleep")" ;;
+	'pmset -g batt') cat "$w/power" ;;
+	'pmset -a disablesleep '*) say "$3"; echo "$3" >"$w/sleep" ;;
+	'pmset '*) say "$1" ;;
+	'ioreg '*IOPMrootDomain*) printf '  "AppleClamshellCausesSleep" = No\n  "AppleClamshellState" = %s\n' "$(cat "$w/lid")" ;;
+	'ioreg '*) cat "$w/displays" ;;
+	notifyutil*) echo "$2 $(cat "$w/heat")" ;;
+	date*) cat "$w/now" ;;
+	launchctl*) say "$1"; [ "$1" != print ] ;;
+	chown*) ;;
+	sleep*)
+		n=$((n + 1))
+		echo $n >"$w/n"
+		echo $(($(cat "$w/now") + 5)) >"$w/now"
+		[ ! -e "$w/step.$n" ] || . "$w/step.$n"
+		[ $n -lt "$(cat "$w/limit")" ] || kill -9 $PPID
+		;;
+	*) say "unknown:$0" ;;
+esac
+"#
+
+priv const START: str = r#"set -e
+cd "$1"
+mkdir -p bin root/request daemons Riffle.app
+chmod 755 tool
+for t in pmset ioreg notifyutil date sleep launchctl chown; do ln -s ../tool bin/$t; done
+echo 0 >n; echo 0 >sleep; echo No >lid; echo 0 >heat; echo 1800000000 >now; echo 12 >limit; : >log
+printf "Now drawing from 'AC Power'\n -InternalBattery-0 (id=22544483)\t99%%; charging; 0:03 remaining present: true\n" >power
+printf '+-o A  <class A>\n  "DisplayAttributes" = {"ProductAttributes"={}}\n+-o B  <class A>\n  "external" = Yes\n' >displays
+"#
+
+priv const ON_BATTERY: str = r#"printf "Now drawing from 'Battery Power'\n -InternalBattery-0 (id=22544483)\t@N@%%; discharging; 1:03 remaining present: true\n" >"$w/power""#
+
+priv struct Mac { at: str }
+
+/// The text with every path led into `at`.
+priv fn staged(text: str, at: str) -> str {
+    let s = text.replace(HELPER_DIR, "$at/root").replace("/Library/LaunchDaemons", "$at/daemons")
+    for t in ["/usr/bin/pmset", "/usr/sbin/ioreg", "/usr/bin/notifyutil", "/bin/date", "/bin/sleep", "/bin/launchctl", "/usr/sbin/chown"] {
+        let parts = t.split("/")
+        s = s.replace(t, "$at/bin/${parts[parts.len() - 1]}")
+    }
+    s
+}
+
+priv fn sh(args: [str]) -> str needs { std.sys.Process } {
+    let cmd = std.sys.command("/bin/sh")
+    for a in args { cmd.args.push(a.clone()) }
+    // What a caller could try to lead it astray with.
+    cmd.env = .Some(["PATH=/nowhere", "ENV=/nowhere", "dir=/nowhere", "want=on", "pause=heat", "missing=9999", "IFS=/"])
+    let out = std.sys.Process.run(cmd) catch {
+        std.sys.Nonzero { output } => return "failed: ${output.stderr}"
+        std.sys.IoError { .. } => return "not run"
+    }
+    "${out.stdout}${out.stderr}"
+}
+
+priv fn mac(at: str) -> Mac needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    std.sys.write_text("$at/tool", TOOLS.replace("@W@", "'$at'"))?
+    let said = sh(["-c", "PATH=/bin:/usr/bin; $START", "sh", "$at"])
+    assert said == ""
+    std.sys.write_text("$at/root/$HELPER_NAME", staged(helper_text(), at))?
+    Mac { at: at.clone() }
+}
+
+/// Runs shell text that knows `$w`, the Mac's folder, and `wish`.
+priv fn Mac.set(m: Mac, what: str) needs { std.sys.Process } {
+    let said = sh(["-c", "PATH=/bin:/usr/bin; w=$$1; wish() { rm -rf \"$$w/root/request/wish\"; ln -s \"$$1\" \"$$w/root/request/wish\"; }; $what", "sh", "${m.at}"])
+    assert said == ""
+}
+
+/// `what` happens after the helper's `n`th sleep.
+priv fn Mac.later(m: Mac, n: u64, what: str) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.write_text("${m.at}/step.$n", "$what\n")? }
+
+/// What a run of the helper changes, until it ends or has slept `limit` times. The steps count on from the last run.
+priv fn Mac.run(m: Mac) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
+    std.sys.write_text("${m.at}/log", "")?
+    let said = sh(["${m.at}/root/$HELPER_NAME"])
+    assert said == "" || said == "failed: "
+    std.sys.Fs.read_text("${m.at}/log")?.trim()
+}
+
+priv fn Mac.has(m: Mac, file: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists("${m.at}/root/$file") ?? false }
+
+test "on, then off: what it set it takes back, and it ends once nothing is wanted" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("riffle-lid")?
+        defer { dir.close() ?? () }
+        let m = mac(dir.path())?
+        m.set("wish \"on 0 $$w/Riffle.app\"")
+        m.later(3, "wish \"off 0 $$w/Riffle.app\"")?
+        assert m.run()? == "0:1 3:0"
+        assert !m.has("held") && std.sys.Fs.read_text("${m.at}/n")?.trim() == "6"
+    }
+}
+
+test "without a request it touches nothing and ends" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("riffle-lid")?
+        defer { dir.close() ?? () }
+        let m = mac(dir.path())?
+        m.set("echo 1 >\"$$w/sleep\"; echo Yes >\"$$w/lid\"")
+        assert m.run()? == "" && std.sys.Fs.read_text("${m.at}/n")?.trim() == "3"
+    }
+}
+
+test "its time ends it, and with the lid shut the Mac then sleeps" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("riffle-lid")?
+        defer { dir.close() ?? () }
+        let m = mac(dir.path())?
+        m.set("wish \"on 1800000010 $$w/Riffle.app\"; echo Yes >\"$$w/lid\"")
+        assert m.run()? == "0:1 0:displaysleepnow 2:0 2:sleepnow"
+        // Over: a restart brings nothing back.
+        assert m.run()? == ""
+        // More than a week: the clock is wrong.
+        m.set("wish \"on 1801000000 $$w/Riffle.app\"")
+        assert m.run()? == ""
+    }
+}
+
+test "a low battery pauses it until the charger is there, whatever the battery says meanwhile" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("riffle-lid")?
+        defer { dir.close() ?? () }
+        let m = mac(dir.path())?
+        m.set("wish \"on 0 $$w/Riffle.app\"; echo Yes >\"$$w/lid\"")
+        m.later(1, ON_BATTERY.replace("@N@", "21"))?
+        m.later(2, ON_BATTERY.replace("@N@", "20"))?
+        m.later(3, "cp \"$$w/root/paused\" \"$$w/seen\"\n${ON_BATTERY.replace("@N@", "24")}")?
+        m.later(6, "printf \"Now drawing from 'AC Power'\\n\\t4%%;\\n\" >\"$$w/power\"")?
+        assert m.run()? == "0:1 0:displaysleepnow 2:0 2:sleepnow 6:1 6:displaysleepnow"
+        assert std.sys.Fs.read_text("${m.at}/seen")? == "battery" && !m.has("paused")
+        // A battery that can't be read counts as empty; no battery at all doesn't.
+        m.set("echo 20 >\"$$w/limit\"; echo 'Now drawing from ?' >\"$$w/power\"")
+        assert m.run()? == "12:0 12:sleepnow"
+        m.set("echo 28 >\"$$w/limit\"; echo \"Now drawing from 'AC Power'\" >\"$$w/power\"; echo No >\"$$w/lid\"")
+        assert m.run()? == "20:1"
+    }
+}
+
+test "heat pauses it at the last level before macOS would sleep, until it is well below" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("riffle-lid")?
+        defer { dir.close() ?? () }
+        let m = mac(dir.path())?
+        m.set("wish \"on 0 $$w/Riffle.app\"; echo 2 >\"$$w/heat\"")
+        for (at, level) in [(2u64, "3"), (4u64, "2"), (6u64, "1"), (8u64, "4"), (10u64, "?")] { m.later(at, "echo '$level' >\"$$w/heat\"")? }
+        assert m.run()? == "0:1 2:0 6:1 8:0"
+        assert std.sys.Fs.read_text("${m.at}/root/paused")? == "heat"
+    }
+}
+
+test "what another app clears is set again, and what another app set stays" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("riffle-lid")?
+        defer { dir.close() ?? () }
+        let m = mac(dir.path())?
+        m.set("wish \"on 0 $$w/Riffle.app\"")
+        m.later(2, "echo 0 >\"$$w/sleep\"")?
+        m.later(4, "wish \"off 0 $$w/Riffle.app\"")?
+        assert m.run()? == "0:1 2:1 4:0"
+        m.set("echo 30 >\"$$w/limit\"; echo 1 >\"$$w/sleep\"; wish \"on 0 $$w/Riffle.app\"")
+        m.later(9, "wish \"off 0 $$w/Riffle.app\"")?
+        assert m.run()? == "" && std.sys.Fs.read_text("${m.at}/sleep")?.trim() == "1"
+    }
+}
+
+test "killed while it holds, the next one goes on, or gives back what the last one took" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("riffle-lid")?
+        defer { dir.close() ?? () }
+        let m = mac(dir.path())?
+        m.set("wish \"on 0 $$w/Riffle.app\"; echo 2 >\"$$w/limit\"")
+        assert m.run()? == "0:1" && m.has("held")
+        m.set("echo 4 >\"$$w/limit\"")
+        assert m.run()? == "" && m.has("held")
+        m.set("echo 20 >\"$$w/limit\"; wish \"off 0 $$w/Riffle.app\"")
+        assert m.run()? == "4:0" && !m.has("held")
+    }
+}
+
+test "told to end, it gives sleep back at once, and launchd starts it again if it still has the job" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("riffle-lid")?
+        defer { dir.close() ?? () }
+        let m = mac(dir.path())?
+        m.set("wish \"on 0 $$w/Riffle.app\"; echo Yes >\"$$w/lid\"")
+        m.later(2, "kill -TERM $$PPID")?
+        assert m.run()? == "0:1 0:displaysleepnow 2:0" && !m.has("held")
+        assert sh(["-c", "PATH=/bin:/usr/bin; echo 0 >\"$$1/n\"; /bin/sh \"$$1/root/$HELPER_NAME\"; echo $$?", "sh", "${m.at}"]) == "1\n"
+    }
+}
+
+test "the display goes off once each time the lid is shut, but not with another one in use" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("riffle-lid")?
+        defer { dir.close() ?? () }
+        let m = mac(dir.path())?
+        m.set("wish \"on 0 $$w/Riffle.app\"")
+        m.later(1, "echo Yes >\"$$w/lid\"")?
+        m.later(3, "echo No >\"$$w/lid\"")?
+        m.later(4, "echo Yes >\"$$w/lid\"")?
+        m.later(5, "cp \"$$w/displays\" \"$$w/none\"; echo '  \"DisplayAttributes\" = {\"ProductAttributes\"={}}' >>\"$$w/displays\"")?
+        m.later(7, "wish \"off 0 $$w/Riffle.app\"")?
+        assert m.run()? == "0:1 1:displaysleepnow 4:displaysleepnow 7:0"
+    }
+}
+
+test "an app missing for ten minutes takes the helper with it; an update doesn't" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("riffle-lid")?
+        defer { dir.close() ?? () }
+        let m = mac(dir.path())?
+        m.set("wish \"on 0 $$w/Riffle.app\"; echo 200 >\"$$w/limit\"")
+        m.later(1, "mv \"$$w/Riffle.app\" \"$$w/old\"")?
+        m.later(60, "mv \"$$w/old\" \"$$w/Riffle.app\"")?
+        m.later(62, "rm -r \"$$w/Riffle.app\"")?
+        assert m.run()? == "0:1 181:0 181:bootout"
+        let left = sh(["-c", "/bin/ls \"$$1/daemons\"; /bin/ls -d \"$$1/root\" 2>/dev/null; :", "sh", "${m.at}"])
+        assert left == ""
+    }
+}
+
+test "removed while it was off, the app takes it along too" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("riffle-lid")?
+        defer { dir.close() ?? () }
+        let m = mac(dir.path())?
+        m.set("wish 'off 0 /nowhere/Riffle.app'; echo 200 >\"$$w/limit\"")
+        assert m.run()? == "119:bootout" && !m.has(HELPER_NAME)
+    }
+}
+
+test "anything but a request means off, and nothing it names is touched" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("riffle-lid")?
+        defer { dir.close() ?? () }
+        let m = mac(dir.path())?
+        let long = std.text.show(Vec.filled<u64>(200, 1)).replace(", ", "")
+        for bad in ["/etc/passwd", "on", "on 0", "on 0 ", "on 0 Riffle.app", "on -1 /", "on 1x /", "on  /", "on 999999999999999999999 /", "ON 0 /", "on\n0 /", "$$(touch pwned) 0 /", "on 0;touch$${IFS}pwned /", "yes 0 /", "on 0 ../root", "on $long /"] {
+            let quoted_bad = quoted(bad)
+            m.set("rm -f \"$$w/root/request/wish\"; ln -s $quoted_bad \"$$w/root/request/wish\"; echo 0 >\"$$w/n\"")
+            let did = m.run()?
+            assert did == ""
+        }
+        // Not a link: a large file, one that names something else, a pipe that would never answer, a folder.
+        for bad in ["/usr/bin/yes on | /usr/bin/head -c 3000000 >\"$$f\"", "echo \"on 0 /\" >\"$$f\"", "/usr/bin/mkfifo \"$$f\"", "mkdir \"$$f\"", "rmdir \"$$w/root/request\""] {
+            m.set("f=\"$$w/root/request/wish\"; rm -rf \"$$f\"; $bad; echo 0 >\"$$w/n\"")
+            let did = m.run()?
+            assert did == ""
+        }
+        assert !(std.sys.Fs.exists("${m.at}/pwned") ?? true) && !(std.sys.Fs.exists("pwned") ?? true)
+    }
+}
+
+test "installing puts in place exactly these files, again over an older one, and removing leaves none" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("riffle-lid")?
+        defer { dir.close() ?? () }
+        let m = mac(dir.path())?
+        // One that died holding, with a request in it.
+        m.set("wish 'on 0 /old.app'; touch \"$$w/root/held\"; echo 1 >\"$$w/sleep\"; echo old >\"$$w/root/$HELPER_NAME\"; echo old >\"$$w/daemons/x\"")
+        let said = sh(["-c", staged(install_script(501), m.at)])
+        assert said == ""
+        assert std.sys.Fs.read_text("${m.at}/root/$HELPER_NAME")? == staged(helper_text(), m.at)
+        assert std.sys.Fs.read_text("${m.at}/daemons/io.github.rian-dolphin.riffle.lid.plist")? == staged(PLIST, m.at)
+        assert !m.has("held") && !m.has("request/wish") && m.has("request")
+        assert std.sys.Fs.read_text("${m.at}/log")? == "0:bootout 0:print 0:0 0:bootstrap "
+        let mode = sh(["-c", "/usr/bin/stat -f %Lp \"$$1/root\" \"$$1/root/$HELPER_NAME\" \"$$1/root/request\" \"$$1\"/daemons/io*", "sh", "${m.at}"])
+        assert mode == "755\n755\n755\n644\n"
+        let said = sh(["-c", staged(uninstall_script(), m.at)])
+        assert said == "" && !(std.sys.Fs.exists("${m.at}/root") ?? true)
+        assert std.sys.Fs.list("${m.at}/daemons")?.len() == 1
+    }
+}
+
+test "an installation that launchd refuses leaves nothing" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("riffle-lid")?
+        defer { dir.close() ?? () }
+        let m = mac(dir.path())?
+        m.set("rm \"$$w/bin/launchctl\"; printf '#!/bin/sh\\necho no\\nexit 5\\n' >\"$$w/bin/launchctl\"; chmod 755 \"$$w/bin/launchctl\"")
+        let said = sh(["-c", staged(install_script(501), m.at)])
+        assert said.contains("macOS doesn't start the helper") && said.contains("(no)")
+        assert !(std.sys.Fs.exists("${m.at}/root") ?? true) && std.sys.Fs.list("${m.at}/daemons")?.len() == 0
+    }
+}
+
+test "the scripts are sound for every shell macOS may use, and the property list for launchd" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("riffle-lid")?
+        defer { dir.close() ?? () }
+        let m = mac(dir.path())?
+        for (name, text) in [("helper", helper_text()), ("install", install_script(501)), ("remove", uninstall_script())] {
+            std.sys.write_text("${m.at}/$name", text)?
+            let said = sh(["-c", "for s in /bin/sh /bin/bash /bin/dash /bin/zsh; do $$s -n \"$$1\" || echo $$s; done", "sh", "${m.at}/$name"])
+            assert said == ""
+            assert !text.contains("@")
+        }
+        std.sys.write_text("${m.at}/plist", PLIST)?
+        assert sh(["-c", "/usr/bin/plutil -lint -s \"$$1\"", "sh", "${m.at}/plist"]) == ""
+    }
+}

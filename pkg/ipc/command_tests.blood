@@ -35,6 +35,8 @@ test "every command parses" {
     assert parsed(["awake"]) == .Some(.Awake { ask: .Status }) && parsed(["awake", "status"]) == .Some(.Awake { ask: .Status })
     assert parsed(["awake", "on"]) == .Some(.Awake { ask: .On }) && parsed(["awake", "off"]) == .Some(.Awake { ask: .Off })
     assert parsed(["awake", "on", "--for", "1h30m"]) == .Some(.Awake { ask: .For { length: 5400 } })
+    assert parsed(["awake", "lid", "on"]) == .Some(.Lid { ask: .On }) && parsed(["awake", "lid", "off"]) == .Some(.Lid { ask: .Off })
+    assert parsed(["awake", "lid", "remove"]) == .Some(.Lid { ask: .Remove })
     assert parsed(["import-alttab"]) == .Some(.ImportAltTab)
     assert parsed(["quit"]) == .Some(.Quit)
     for word in ["version", "--version"] { assert parsed([word.clone()]) == .Some(.Version) }
@@ -57,8 +59,9 @@ test "bad arguments say what is wrong" {
     }
     assert complaint(["awake", "on", "--for"]).contains("a length of time such as 2h")
     for bad in ["maybe", "on 2h", "off now", "off --for 2h", "on --for 2h 3h"] {
-        assert complaint("awake $bad".split(" ")).contains("on, off or status")
+        assert complaint("awake $bad".split(" ")).contains("on, off, status or lid")
     }
+    for bad in ["lid", "lid maybe", "lid on --for 2h"] { assert complaint("awake $bad".split(" ")).contains("awake lid takes on, off or remove") }
     assert complaint(["show", "1", "2"]).contains("at most")
 }
 

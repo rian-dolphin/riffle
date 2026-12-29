@@ -20,10 +20,10 @@ pub enum Awake {
 
 /// Opens the menu under the icon; returns once it has closed. The item only has a menu for that long, or it
 /// would open on a right click too.
-pub fn App.open_menu(a: App, awake: Awake) needs { Native } {
+pub fn App.open_menu(a: App, awake: Awake, lid: awake.Lid) needs { Native } {
     let .Some(item) = a.status_item else { return }
     pooled() {
-        Kit.give_menu(item, .Some(make_menu(a.target, a.lang, a.newer, awake)))
+        Kit.give_menu(item, .Some(make_menu(a.target, a.lang, a.newer, awake, lid)))
         Kit.press(Kit.item_button(item), .None)
         Kit.give_menu(item, .None)
     }
@@ -91,20 +91,48 @@ priv fn menu_items(lang: l10n.Lang, newer: str, awake: Awake) -> Vec<(str, str, 
     all
 }
 
-priv fn awake_items(lang: l10n.Lang, wanted: bool) -> Vec<(str, str, i64)> {
+/// What shutting the lid does, unless the check mark says it all.
+priv fn lid_note(lid: awake.Lid) -> Option<l10n.Key> {
+    match lid {
+        .Off | .Asking | .Starting => .Some(.LidSleeps)
+        .LowBattery => .Some(.LidLowBattery)
+        .TooHot => .Some(.LidTooHot)
+        .Silent => .Some(.LidNoHelper)
+        .Missing => .Some(.LidMissing)
+        .SleepOff => .Some(.LidSleepOff)
+        .On | .None => .None
+    }
+}
+
+/// `NSControlStateValueMixed` is a dash: wanted, but not so.
+priv fn lid_mark(lid: awake.Lid) -> i64 {
+    match lid {
+        .On => 1
+        .Off | .SleepOff | .None => 0
+        _ => -1
+    }
+}
+
+priv fn awake_items(lang: l10n.Lang, wanted: bool, lid: awake.Lid) -> Vec<(str, str, i64)> {
     let items: Vec<(str, str, i64)> = []
     for i in 0..AWAKE.len() {
         let (key, ask) = AWAKE[i]
         if ask != .Off || wanted { items.push((l10n.text(lang, key), "", TAG_AWAKE + i.to_i64())) }
     }
+    if lid != .None {
+        items.push(("", "", 0))
+        items.push((l10n.text(lang, .LidAwake), "", TAG_LID))
+        if lid_note(lid) is .Some(k) { items.push((l10n.text(lang, k), "", TAG_NOTE)) }
+    }
     items
 }
 
-priv fn make_menu(target: Obj, lang: l10n.Lang, newer: str, awake: Awake) -> Obj needs { Kit } {
+priv fn make_menu(target: Obj, lang: l10n.Lang, newer: str, awake: Awake, lid: awake.Lid) -> Obj needs { Kit } {
     let menu = fill_menu(target, menu_items(lang, newer, awake))
     if Kit.item_with_tag(menu, TAG_AWAKE) is .Some(item) {
-        Kit.set_submenu(item, fill_menu(target, awake_items(lang, awake != .Off)))
-        // `NSControlStateValueMixed` is a dash.
+        let below = fill_menu(target, awake_items(lang, awake != .Off, lid))
+        if Kit.item_with_tag(below, TAG_LID) is .Some(l) { Kit.set_state(l, lid_mark(lid)) }
+        Kit.set_submenu(item, below)
         Kit.set_state(item, match awake { .Off => 0, .Refused => -1, .On { .. } => 1 })
     }
     menu
@@ -117,8 +145,9 @@ priv fn fill_menu(target: Obj, items: Vec<(str, str, i64)>) -> Obj needs { Kit }
             Kit.add_item(menu, Kit.separator(class(c"NSMenuItem")))
             continue
         }
-        let item = Kit.add_menu_item(menu, ns(i.0), Kit.selector(c"pick:"), ns(i.1))
-        Kit.set_target(item, target)
+        // AppKit greys out an item that nobody has the action of.
+        let item = Kit.add_menu_item(menu, ns(i.0), Kit.selector(if i.2 == TAG_NOTE { c"riffleNote:" } else { c"pick:" }), ns(i.1))
+        if i.2 != TAG_NOTE { Kit.set_target(item, target) }
         Kit.set_tag(item, i.2)
     }
     menu

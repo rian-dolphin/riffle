@@ -1,6 +1,9 @@
-/// `awake`: whether the Mac is to be kept awake, until when, and how that is written down.
+/// `awake`: whether the Mac is to be kept awake, until when, and how that is written down;
+/// and the helper that covers a shut lid, as text.
 Package {
     name: "awake"
     version: "0.1.0"
     caps: []
+    // The helper's tests run it.
+    test_caps: [.Fs, .Process, .Env, .Clock, .Random, .Stdio]
 }

@@ -19,6 +19,22 @@ pub fn keep_awake(reason: str) -> Option<Wakefulness> needs { Sys } {
 
 pub fn Wakefulness.end(w: Wakefulness) needs { Sys } { let _ = Sys.assertion_end(w.id) }
 
+/// Whether sleep is turned off altogether, a shut lid's too: the `SleepDisabled` of `pmset -g`, asked the same way.
+pub fn sleep_off() -> bool needs { Sys } {
+    pooled() { if own(Sys.power_settings()) is .Some(d) { boolean(get(d, "SleepDisabled")) == .Some(true) } else { false } }
+}
+
+pub fn has_lid() -> bool needs { Sys } {
+    pooled() {
+        // Finding the service uses `matching` up.
+        let root = Sys.service(0, Sys.service_matching(c"IOPMrootDomain"))
+        if root == 0 { return false }
+        let state = own(Sys.service_property(root, cf("AppleClamshellState"), 0, 0))
+        let _ = Sys.service_release(root)
+        state is .Some(_)
+    }
+}
+
 /// From 1970, where the calendar's clock starts, to 2001, where CoreFoundation's does.
 priv const CF_EPOCH: i64 = 978_307_200
 

@@ -9,7 +9,7 @@ Package {
     ffi: Ffi {
         symbols: [
             "mac_*", "malloc", "free", "memcpy", "pipe", "read", "write", "fcntl", "close", "getpid", "blood_objc_try", "signal", "_NSGetExecutablePath", "dlsym", "abort", "usleep", "_exit", "kill", "kqueue", "kevent",
-            "CF*", "kCF*", "CG*", "kCG*", "SLS*", "SLPS*", "TCCAccessPreflight", "_SLPS*", "AX*", "_AX*", "kAX*", "NS*", "SM*", "IOPM*", "pthread_set_qos_class_self_np",
+            "CF*", "kCF*", "CG*", "kCG*", "SLS*", "SLPS*", "TCCAccessPreflight", "_SLPS*", "AX*", "_AX*", "kAX*", "NS*", "SM*", "IOPM*", "IOService*", "IORegistryEntryCreateCFProperty", "IOObjectRelease", "pthread_set_qos_class_self_np",
             "TIS*", "kTIS*", "UCKeyTranslate", "LMGetKbdType", "IsSecureEventInputEnabled", "RegisterEventHotKey", "UnregisterEventHotKey", "InstallEventHandler", "GetEventDispatcherTarget", "GetEventParameter", "GetEventKind", "GetProcessForPID", "GetProcessInformation",
             "objc_*", "class_*", "object_*", "sel_registerName",
             "retain", "release", "alloc", "init", "count", "objectAtIndex:", "allObjects", "objectForKey:",

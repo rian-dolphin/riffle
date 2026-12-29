@@ -1,0 +1,39 @@
+namespace awake
+
+test "a check mark only while sleep really is off, by a helper that is there" {
+    let fine = Signs { wanted: true, installed: true, sleep_off: true, held: true }
+    assert fine.lid() == .On && Signs { late: true, ..fine }.lid() == .On
+    assert Signs { sleep_off: false, ..fine }.lid() == .Starting && Signs { sleep_off: false, late: true, ..fine }.lid() == .Silent
+    assert Signs { sleep_off: false, paused: .Some(.LowBattery), late: true, ..fine }.lid() == .LowBattery
+    assert Signs { installed: false, ..fine }.lid() == .Missing && Signs { asking: true, ..fine }.lid() == .Asking
+    assert Signs { wanted: false, installed: false }.lid() == .Off && Signs { wanted: false, installed: false, asking: true }.lid() == .Asking
+    // The line that says a shut lid means sleep would be wrong here, whoever did it.
+    assert Signs { wanted: false, ..fine }.lid() == .SleepOff && Signs { wanted: false, installed: false, sleep_off: true }.lid() == .SleepOff
+}
+
+test "a request is made again until the helper has done it" {
+    let s = Signs { wanted: true, installed: true }
+    assert !s.settled() && Signs { sleep_off: true, ..s }.settled() && Signs { paused: .Some(.TooHot), ..s }.settled()
+    assert !Signs { wanted: false, held: true, ..s }.settled() && Signs { wanted: false, sleep_off: true, ..s }.settled()
+    assert Signs { installed: false, ..s }.settled()
+}
+
+test "the request" {
+    assert wish(.On, true, "/A b.app") == "on 0 /A b.app" && wish(.Until { end: 7, length: 5 }, true, "/A.app") == "on 7 /A.app"
+    for s in [State.Off, .On, .Until { end: 7, length: 5 }] { assert wish(s, false, "/A.app") == "off 0 /A.app" }
+    assert wish(.Off, true, "/A.app") == "off 0 /A.app"
+}
+
+test "every state has a name and, while awake, a sentence that says what a shut lid does" {
+    for (l, name, _) in LIDS {
+        assert parse_lid(name) == .Some(l) && l.text() == name
+        if l != .None { assert l.sentence(.On).contains("lid") }
+    }
+    assert parse_lid("") is .None && Lid.Off.sentence(.Off) == ""
+    assert Lid.Off.sentence(.On).contains("still puts the Mac to sleep")
+}
+
+test "a click turns off what is wanted, and on what isn't or has to be installed" {
+    for l in [Lid.Off, .SleepOff, .Missing] { assert l.clicked() == .On }
+    for l in [Lid.On, .Asking, .Starting, .Silent, .LowBattery, .TooHot] { assert l.clicked() == .Off }
+}

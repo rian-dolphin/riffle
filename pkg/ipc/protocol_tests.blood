@@ -25,6 +25,7 @@ test "every request survives the wire" {
     let id = model.WindowId { raw: std.u32.MAX }
     for r in [Request.List, .Quit, .Show { shortcut: 8 }, .Recording { on: true, pid: 7 }, .Recording { on: false, pid: 7 }] { assert back(r) == .Some(r) }
     for ask in [awake.Ask.Status, .Off, .On, .For { length: 5400 }] { assert back(.Awake { ask }) == .Some(.Awake { ask }) }
+    for ask in [awake.LidAsk.On, .Off, .Remove] { assert back(.Lid { ask }) == .Some(.Lid { ask }) }
     for a in [model.WindowAction.Focus, .Close, .ToggleMinimize, .ToggleFullscreen, .ToggleHideApp, .QuitApp] {
         assert back(.Act { action: a, window: id }) == .Some(.Act { action: a, window: id })
     }
@@ -33,7 +34,11 @@ test "every request survives the wire" {
 
 test "every reply survives the wire" {
     let rows: Vec<Row> = [Row { id: 3, app: "Café \u{7}", title: "one\ntwo \"three\" \\", minimized: true, hidden: true, fullscreen: true, tabbed: true }]
-    for state in [awake.State.Off, .On, .Until { end: 1_800_000_000, length: 60 }] { assert reply_back(.Awake { state }) == .Some(.Awake { state }) }
+    for state in [awake.State.Off, .On, .Until { end: 1_800_000_000, length: 60 }] {
+        for lid in [awake.Lid.Off, .On, .LowBattery] { assert reply_back(.Awake { state, lid }) == .Some(.Awake { state, lid }) }
+    }
+    let old: Option<Reply> = try decode_reply(b"{\"v\":1,\"ok\":true,\"awake\":\"on\"}")
+    assert old == .Some(.Awake { state: .On, lid: .Off })
     for r in [Reply.Done, .Windows { rows: [] }, .Windows { rows: rows }, .Failed { message: "no" }] {
         assert reply_back(r) == .Some(r.clone())
     }

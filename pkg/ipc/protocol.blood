@@ -21,6 +21,7 @@ pub enum Request {
     Act { action: model.WindowAction, window: model.WindowId }
     Show { shortcut: u64 }
     Awake { ask: awake.Ask }
+    Lid { ask: awake.LidAsk }
     /// The settings window, process `pid`, starts or stops recording a shortcut, which has to reach it instead
     /// of us. It says so once when it opens too: its path need not be ours.
     Recording { on: bool, pid: i32 }
@@ -65,7 +66,7 @@ pub enum Reply {
     Done
     Windows { rows: Vec<Row> }
     /// What the daemon really does, not only what was asked of it.
-    Awake { state: awake.State }
+    Awake { state: awake.State, lid: awake.Lid }
     Failed { message: str }
 }
 
@@ -117,6 +118,9 @@ priv struct WireReply {
     /// As `awake.State.text` writes it.
     @std.Json(omit_empty)
     awake: str = ""
+    /// As `awake.Lid.text` writes it.
+    @std.Json(omit_empty)
+    lid: str = ""
 }
 
 priv const OPS: [(str, model.WindowAction); 6] = [
@@ -141,6 +145,7 @@ pub fn encode_request(r: Request) -> str {
             .On => WireRequest { v: VERSION, op: "awake-on" }
             .For { length } => WireRequest { v: VERSION, op: "awake-on", seconds: .Some(length) }
         }
+        .Lid { ask } => WireRequest { v: VERSION, op: match ask { .On => "awake-lid-on", .Off => "awake-lid-off", .Remove => "awake-lid-remove" } }
         .Recording { on, pid } => WireRequest { v: VERSION, op: if on { "record" } else { "recorded" }, pid: .Some(pid) }
         .Act { action, window } => WireRequest { v: VERSION, op: op_of(action), window: .Some(window.raw) }
     }
@@ -161,6 +166,9 @@ pub fn decode_request(line: [u8]) -> Request fails { ProtocolError } {
             if !awake.is_length(length) { fail ProtocolError.Garbled }
             .Awake { ask: .For { length } }
         }
+        "awake-lid-on" => .Lid { ask: .On }
+        "awake-lid-off" => .Lid { ask: .Off }
+        "awake-lid-remove" => .Lid { ask: .Remove }
         "record" | "recorded" => {
             let .Some(pid) = wire.pid else { fail ProtocolError.Garbled }
             .Recording { on: wire.op == "record", pid }
@@ -192,7 +200,7 @@ pub fn encode_reply(r: Reply) -> str {
     let wire: WireReply = match r {
         .Done => WireReply { v: VERSION, ok: true }
         .Windows { rows } => WireReply { v: VERSION, ok: true, windows: .Some(rows.clone()) }
-        .Awake { state } => WireReply { v: VERSION, ok: true, awake: state.text() }
+        .Awake { state, lid } => WireReply { v: VERSION, ok: true, awake: state.text(), lid: lid.text() }
         .Failed { message } => WireReply { v: VERSION, ok: false, error: message.clone() }
     }
     std.json.encode(wire)
@@ -205,7 +213,9 @@ pub fn decode_reply(line: [u8]) -> Reply fails { ProtocolError } {
     if !wire.ok { return .Failed { message: wire.error.clone() } }
     if wire.awake != "" {
         let .Some(state) = awake.parse(wire.awake) else { fail ProtocolError.Garbled }
-        return .Awake { state }
+        // A daemon from before there was a lid mode doesn't say, and has none.
+        let .Some(lid) = awake.parse_lid(if wire.lid == "" { "off" } else { wire.lid.clone() }) else { fail ProtocolError.Garbled }
+        return .Awake { state, lid }
     }
     if wire.windows is .Some(rows) { .Windows { rows: rows.clone() } } else { .Done }
 }

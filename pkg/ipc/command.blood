@@ -11,6 +11,7 @@ pub enum Command {
     /// `shortcut` counts from `0`; the command line counts from `1`.
     Show { shortcut: u64 }
     Awake { ask: awake.Ask }
+    Lid { ask: awake.LidAsk }
     ImportAltTab
     Quit
     Version
@@ -36,11 +37,17 @@ Commands:
                             minimize, fullscreen and hide toggle
   show [N]                  open the switcher for shortcut N (default 1);
                             it stays open
-  awake [status]            say whether Riffle keeps the Mac awake
+  awake [status]            say whether Riffle keeps the Mac awake, and whether
+                            that covers a shut lid
   awake on [--for LENGTH]   keep it awake until turned off, or for a length of
                             time such as 2h, 90m or 1h30m, a week at most;
-                            the display may still sleep, and closing the lid
-                            still puts the Mac to sleep
+                            the display may still sleep, and shutting the lid
+                            still puts the Mac to sleep, unless you ran:
+  awake lid on              cover a shut lid too, and keep the Mac awake; the
+                            first time macOS asks for an admin password. Keep
+                            the Mac out of a bag meanwhile: it can overheat
+  awake lid off             shutting the lid puts it to sleep again
+  awake lid remove          remove the helper that `lid on` installed
   awake off                 let it sleep again
   import-alttab             copy AltTab's settings into the config file
   quit                      stop the running switcher
@@ -86,7 +93,13 @@ pub fn parse(args: [str]) -> Command fails { UsageError } {
             if n < 1 || n > prefs.MAX_SHORTCUTS { usage("show takes a shortcut number from 1 to ${prefs.MAX_SHORTCUTS}, not '${rest[0]}'")? }
             .Show { shortcut: n - 1 }
         }
-        "awake" => .Awake { ask: awake_ask(rest)? }
+        "awake" => {
+            if rest.len() > 0 && rest[0] == "lid" {
+                if rest.len() != 2 { usage("awake lid takes on, off or remove")? }
+                return .Lid { ask: match rest[1] { "on" => .On, "off" => .Off, "remove" => .Remove, _ => return usage("awake lid takes on, off or remove, not '${rest[1]}'")? } }
+            }
+            .Awake { ask: awake_ask(rest)? }
+        }
         _ => usage("unknown command '$verb'; see `riffle help`")?
     }
 }
@@ -106,7 +119,7 @@ priv fn awake_ask(rest: [str]) -> awake.Ask fails { UsageError } {
         if awake.parse_length(given) is .Some(length) { return .For { length } }
         fail UsageError { message: "--for takes a length of time such as 2h, 90m or 1h30m, a week (168h) at most, not '$given'" }
     }
-    fail UsageError { message: "awake takes on, off or status: riffle awake on [--for 2h]" }
+    fail UsageError { message: "awake takes on, off, status or lid: riffle awake on [--for 2h]" }
 }
 
 priv fn usage(message: str) -> Command fails { UsageError } { fail UsageError { message: message.clone() } }
@@ -142,6 +155,7 @@ pub fn Command.request(c: Command) -> Option<Request> {
         .Act { action, window } => .Some(.Act { action, window })
         .Show { shortcut } => .Some(.Show { shortcut })
         .Awake { ask } => .Some(.Awake { ask })
+        .Lid { ask } => .Some(.Lid { ask })
         .Quit => .Some(.Quit)
         .Daemon | .Settings | .ImportAltTab | .Version | .Help => .None
     }

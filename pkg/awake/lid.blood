@@ -1,0 +1,116 @@
+/// Whether a shut lid is covered, as Riffle sees it.
+namespace awake
+
+@derive(Copy, Eq, Show)
+pub enum LidAsk { On, Off, Remove }
+
+@derive(Copy, Eq, Show)
+pub enum Lid {
+    /// Shutting it puts the Mac to sleep, and that is how it should be.
+    Off
+    /// It doesn't.
+    On
+    /// Wanted, but not in force, so shutting the lid does put the Mac to sleep: the user is being asked for a password,
+    Asking
+    /// the helper hasn't had the time,
+    Starting
+    /// it doesn't react,
+    Silent
+    /// it isn't installed, or for another user,
+    Missing
+    /// or it waits for the charger, or for the Mac to cool down.
+    LowBattery
+    TooHot
+    /// Not wanted, but sleep is turned off all the same.
+    SleepOff
+    /// This Mac has none.
+    None
+}
+
+/// What there is to see.
+@derive(Copy)
+pub struct Signs {
+    /// Riffle's request is that a shut lid be covered.
+    pub wanted: bool
+    /// The helper can be given requests.
+    pub installed: bool
+    /// An installation is under way.
+    pub asking: bool = false
+    /// macOS says that sleep is turned off.
+    pub sleep_off: bool = false
+    /// It was the helper that did it.
+    pub held: bool = false
+    pub paused: Option<Lid> = .None
+    /// The request has been there long enough to be carried out.
+    pub late: bool = false
+}
+
+pub fn Signs.lid(s: Signs) -> Lid {
+    if s.asking { return .Asking }
+    if !s.wanted { return if s.sleep_off { .SleepOff } else { .Off } }
+    if !s.installed { return .Missing }
+    if s.sleep_off { return .On }
+    if s.paused is .Some(why) { return why }
+    if s.late { .Silent } else { .Starting }
+}
+
+/// Whether the helper has done what it was asked. launchd can miss a request, so one it hasn't is made again.
+pub fn Signs.settled(s: Signs) -> bool { !s.installed || (if s.wanted { s.sleep_off || s.paused is .Some(_) } else { !s.held }) }
+
+/// What the helper's `paused` file says.
+pub fn paused_for(text: str) -> Option<Lid> {
+    match text {
+        "battery" => .Some(.LowBattery)
+        "heat" => .Some(.TooHot)
+        _ => .None
+    }
+}
+
+/// The request to the helper: whether to hold, until when (0: no end), and the app without which it removes itself.
+pub fn wish(s: State, lid: bool, app: str) -> str {
+    match s {
+        .On if lid => "on 0 $app"
+        .Until { end, .. } if lid => "on $end $app"
+        _ => "off 0 $app"
+    }
+}
+
+/// What a click on the menu's item asks for.
+pub fn Lid.clicked(l: Lid) -> LidAsk {
+    match l {
+        .Off | .Missing | .SleepOff | .None => .On
+        .On | .Asking | .Starting | .Silent | .LowBattery | .TooHot => .Off
+    }
+}
+
+/// For the socket, and what `riffle awake` adds about the lid. An unwanted lid mode is only worth a word while `s`
+/// may have the user think otherwise.
+priv const LIDS: [(Lid, str, str); 10] = [
+    (.Off, "off", "Shutting the lid still puts the Mac to sleep; `riffle awake lid on` changes that."),
+    (.On, "on", "Shutting the lid doesn't put the Mac to sleep either."),
+    (.Asking, "asking", "Shutting the lid puts the Mac to sleep: macOS is asking for an admin password on its screen."),
+    (.Starting, "starting", "Shutting the lid still puts the Mac to sleep: the helper is only starting. Ask again in a few seconds."),
+    (.Silent, "silent", "Shutting the lid puts the Mac to sleep: the helper isn't running. Allow Riffle in System Settings > General > Login Items."),
+    (.Missing, "missing", "Shutting the lid puts the Mac to sleep: the helper isn't installed. `riffle awake lid on` installs it."),
+    (.LowBattery, "battery", "Shutting the lid puts the Mac to sleep: paused, as the battery is low, until the charger is connected."),
+    (.TooHot, "heat", "Shutting the lid puts the Mac to sleep: paused until the Mac has cooled down."),
+    (.SleepOff, "sleep-off", "But sleep is turned off, also with the lid shut."),
+    (.None, "none", ""),
+]
+
+pub fn Lid.text(l: Lid) -> str {
+    for (known, name, _) in LIDS { if known == l { return name.clone() } }
+    ""
+}
+
+pub fn parse_lid(text: str) -> Option<Lid> {
+    for (known, name, _) in LIDS { if name == text { return .Some(known) } }
+    .None
+}
+
+/// A sentence for the command line, or `""`.
+pub fn Lid.sentence(l: Lid, s: State) -> str {
+    if s == .Off && l == .Off { return "" }
+    for (known, _, says) in LIDS { if known == l { return says.clone() } }
+    ""
+}

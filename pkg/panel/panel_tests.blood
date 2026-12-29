@@ -133,8 +133,8 @@ test "the menu says until when it keeps the Mac awake, and offers to stop only t
     for (state, title) in [(Awake.Off, "Keep Mac Awake"), (.Refused, "Keep Mac Awake"), (.On { until: "" }, "Keep Mac Awake"), (.On { until: "17:30" }, "Keep Mac Awake (until 17:30)")] {
         assert menu_items(.English, "", state)[1].0 == title
     }
-    let on = awake_items(.English, true)
-    assert on.len() == 6 && awake_items(.English, false).len() == 5
+    let on = awake_items(.English, true, .None)
+    assert on.len() == 6 && awake_items(.English, false, .None).len() == 5
     assert on[0].0 == "Until I Turn It Off" && picked(on[0].2) == .Some(.Menu(.Awake(.On)))
     assert on[2].0 == "For 2 Hours" && picked(on[2].2) == .Some(.Menu(.Awake(.For { length: 7200 })))
     assert on[5].0 == "Turn Off" && picked(on[5].2) == .Some(.Menu(.Awake(.Off)))
@@ -154,7 +154,7 @@ test "the steps name what to pick and what not to, in every language" {
 /// What AppKit makes of the item: its title and check mark, and whether one can turn it off below it.
 priv fn awake_item(awake: Awake) -> (str, str, bool) needs { Kit } {
     pooled() {
-        let menu = make_menu(Kit.autorelease(Kit.new(class(c"NSObject"))), .English, "", awake)
+        let menu = make_menu(Kit.autorelease(Kit.new(class(c"NSObject"))), .English, "", awake, .Off)
         let item = Kit.item_with_tag(menu, TAG_AWAKE) ?? menu
         let state = Kit.value_for(item, ns("state")) ?? menu
         let below = Kit.value_for(item, ns("submenu")) ?? menu
@@ -169,3 +169,34 @@ test "AppKit takes the submenu, and its check mark" {
         assert awake_item(.On { until: "17:30" }) == ("Keep Mac Awake (until 17:30)", "1", true)
     }
 }
+
+test "under the choice for the lid it says what shutting it does, whenever that isn't staying awake" {
+    let titles = [i.0.clone() for i in awake_items(.English, true, .Off)]
+    assert titles[6] == "" && titles[7] == "Stay Awake With the Lid Shut" && titles[8] == "Shutting the lid puts the Mac to sleep" && titles.len() == 9
+    assert awake_items(.English, true, .On).len() == 8 && awake_items(.English, true, .None).len() == 6
+    assert picked(TAG_LID) == .Some(.Menu(.Lid)) && picked(TAG_NOTE) is .None
+    for l in [awake.Lid.Asking, .Starting, .Silent, .Missing, .LowBattery, .TooHot] { assert lid_mark(l) == -1 && lid_note(l) is .Some(_) }
+    assert lid_mark(.On) == 1 && lid_mark(.Off) == 0 && lid_mark(.SleepOff) == 0 && lid_note(.SleepOff) == .Some(.LidSleepOff)
+}
+
+test "AppKit marks the choice for the lid, and lets nobody choose the line below it" {
+    provide { Kit } {
+        pooled() {
+            // One that has the action, or every item would be greyed out.
+            register_classes()
+            let _ = app_object()
+            let target = Kit.autorelease(Kit.new(class(c"RiffleTarget")))
+            for (lid, mark) in [(awake.Lid.On, "1"), (.Off, "0"), (.LowBattery, "-1")] {
+                let menu = make_menu(target, .English, "", .On { until: "" }, lid)
+                let below = Kit.value_for(Kit.item_with_tag(menu, TAG_AWAKE) ?? menu, ns("submenu")) ?? menu
+                Kit.update_menu(below)
+                let item = Kit.item_with_tag(below, TAG_LID) ?? menu
+                assert shown(item, "state") == mark
+                assert shown(item, "enabled") == "1"
+                if Kit.item_with_tag(below, TAG_NOTE) is .Some(note) { assert lid != .On && shown(note, "enabled") == "0" } else { assert lid == .On }
+            }
+        }
+    }
+}
+
+priv fn shown(item: Obj, what: str) -> str needs { Kit } { text_of(Kit.value_for(Kit.value_for(item, ns(what)) ?? item, ns("description")) ?? item) }

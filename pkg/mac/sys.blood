@@ -107,6 +107,11 @@ pub shareable extern service Sys {
     // Power, and the time
     priv fn assertion_new(kind: Ref, level: u32, name: Ref, mut id: u32) -> i32 = "IOPMAssertionCreateWithName";
     priv fn assertion_end(id: u32) -> i32 = "IOPMAssertionRelease";
+    priv fn power_settings() -> Option<Ref> = "IOPMCopySystemPowerSettings";
+    priv fn service_matching(name: std.ffi.CStr) -> Option<Ref> = "IOServiceMatching";
+    priv fn service(port: u32, matching: Option<Ref>) -> u32 = "IOServiceGetMatchingService";
+    priv fn service_property(entry: u32, key: Ref, alloc: u64, options: u32) -> Option<Ref> = "IORegistryEntryCreateCFProperty";
+    priv fn service_release(entry: u32) -> i32 = "IOObjectRelease";
     priv fn user_locale() -> Option<Ref> = "CFLocaleCopyCurrent";
     priv fn forget_time_zone() = "CFTimeZoneResetSystem";
     priv fn date_format(alloc: u64, locale: Option<Ref>, date: i64, time: i64) -> Ref = "CFDateFormatterCreate";

@@ -34,7 +34,7 @@ pub enum Event {
 }
 
 @derive(Copy, Eq, Show)
-pub enum MenuItem { Update, Show, Settings, Permissions, Quit, Awake(awake.Ask) }
+pub enum MenuItem { Update, Show, Settings, Permissions, Quit, Awake(awake.Ask), Lid }
 
 @derive(Copy, Eq, Show)
 pub enum Permission { Accessibility, ScreenRecording }
@@ -56,8 +56,11 @@ priv const TAG_RECORDING: i64 = 6
 priv const TAG_CLOSED: i64 = 7
 priv const TAG_MENU: i64 = 8
 priv const TAG_UPDATE: i64 = 9
+priv const TAG_LID: i64 = 10
+/// Not to be chosen.
+priv const TAG_NOTE: i64 = 11
 /// The first of `AWAKE`; the others follow.
-priv const TAG_AWAKE: i64 = 10
+priv const TAG_AWAKE: i64 = 12
 
 /// The submenu of "Keep Mac Awake".
 priv const AWAKE: [(l10n.Key, awake.Ask); 6] = [
@@ -96,6 +99,7 @@ priv fn picked(tag: i64) -> Option<Event> {
     match tag {
         TAG_MENU => .Some(.Icon)
         TAG_UPDATE => .Some(.Menu(.Update))
+        TAG_LID => .Some(.Menu(.Lid))
         TAG_SHOW => .Some(.Menu(.Show))
         TAG_SETTINGS => .Some(.Menu(.Settings))
         TAG_PERMISSIONS => .Some(.Menu(.Permissions))
