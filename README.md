@@ -19,7 +19,7 @@ has used it every day yet. [docs/parity.md](docs/parity.md) compares it with Alt
 - Exceptions per app: leave its windows out, or let it keep the shortcuts.
 - A trackpad swipe can open it (not tried on a real trackpad yet).
 - Settings in a window or in a text file, which is read again whenever it is saved.
-- [Keep the Mac awake](#keep-mac-awake), for some hours or until you turn it off.
+- [Keep the Mac awake](#keep-mac-awake), for some hours or until you turn it off, if you like also with its lid shut.
 - 21 languages, right-to-left ones included. Much of the text was machine-translated and needs a native speaker's eye.
 - Works without Screen Recording, with app icons for thumbnails.
 
@@ -79,10 +79,46 @@ starts, it goes on.
 
 It does **not** keep the Mac awake or running when:
 
-- the lid is shut,
+- the lid is shut, unless you turn on [Stay Awake With the Lid Shut](#with-the-lid-shut),
 - you or an app put it to sleep, as with Apple menu > Sleep,
 - the battery runs low,
 - macOS restarts to install an update.
+
+### With the lid shut
+
+**Shutting the lid puts the Mac to sleep, also while Keep Mac Awake is on**, unless you choose Stay Awake With the Lid Shut
+in the same menu, or run `riffle awake lid on`. The menu says which it is: a check mark means that macOS really has sleep
+turned off, a dash that you want it but it isn't so at the moment, and the line below why. `riffle awake` says the same.
+
+**Keep the Mac out of a bag while this is on.** It goes on running in there and can overheat.
+
+Only an administrator can turn that sleep off. So the first time, macOS asks for an admin password, and Riffle installs a
+small helper that runs as root:
+
+- `/Library/LaunchDaemons/io.github.rian-dolphin.riffle.lid.plist`, which has macOS start it,
+- `/Library/Application Support/Riffle/`, with the helper itself, a [shell script](pkg/awake/helper.blood) you can read, and
+  the folder `request`, where Riffle leaves word of what you want.
+
+The helper sets `pmset -a disablesleep 1`, which turns off all sleep, so Apple menu > Sleep shouldn't work meanwhile either.
+When the lid is shut it turns the display off, unless another one is in use. It doesn't need Riffle to run, so the Mac also
+stays awake when Riffle quits or crashes, or while you update it. After a restart it goes on by itself, but with FileVault
+nothing runs until somebody unlocks the disk. It gives sleep back, and puts the Mac to sleep if the lid is shut:
+
+- when you turn it or Keep Mac Awake off, or the time is up,
+- while the Mac runs on battery and that is down to 20%, until the charger is connected,
+- while the Mac is so hot that macOS is close to putting it to sleep, until it has cooled down,
+- when Riffle.app has been gone from its place for ten minutes. The helper then also removes itself.
+
+If the menu says it isn't working, look for Riffle, or `riffle-lid-helper`, in System Settings > General > Login Items &
+Extensions, and allow it to run in the background.
+
+`riffle awake lid remove` takes everything away again, and asks for the password once more. By hand:
+
+```sh
+sudo launchctl bootout system/io.github.rian-dolphin.riffle.lid
+sudo pmset -a disablesleep 0
+sudo rm -r "/Library/Application Support/Riffle" /Library/LaunchDaemons/io.github.rian-dolphin.riffle.lid.plist
+```
 
 ## Command line
 
@@ -97,6 +133,9 @@ riffle action <ACTION> <WINDOW> close, minimize, fullscreen, hide or quit
 riffle show [N]                 open the switcher for shortcut N, and leave it open
 riffle awake                    say whether Riffle keeps the Mac awake
 riffle awake on [--for 2h]      keep it awake, until turned off or for a time
+riffle awake lid on             cover a shut lid too; the first time this takes an admin password
+riffle awake lid off            let a shut lid put it to sleep again
+riffle awake lid remove         remove the helper that took the password
 riffle awake off                let it sleep again
 riffle import-alttab            copy AltTab's settings
 riffle quit                     stop the switcher
@@ -173,10 +212,14 @@ The permission is broad: macOS would let an app that has it see and control near
   follow focus.
 
 Window titles, search text and thumbnails are kept in memory and not sent anywhere. On disk Riffle keeps its settings
-file, a socket for its [command line](#command-line), a marker for unfinished setup and, while it is on, a note of
-[Keep Mac Awake](#keep-mac-awake). Other programs running as you
+file, a socket for its [command line](#command-line), a marker for unfinished setup and, while they are on, notes of
+[Keep Mac Awake](#keep-mac-awake) and its lid mode. Other programs running as you
 can use that socket, or the command line, to list your window titles and act on windows. If you start Riffle with
 `RIFFLE_TRACE` set, it also prints titles and search text to its error output, for debugging.
+
+Riffle runs as you, never as root. If you choose [Stay Awake With the Lid Shut](#with-the-lid-shut), a helper that does run
+as root is installed. It uses neither permission, and takes three things from Riffle: on or off, until when, and where the
+app is.
 
 Once a day Riffle asks GitHub whether there is a newer release and, if so, says so in its menu. It downloads and
 installs nothing by itself. This is Riffle's only network request, and it sends no identifiers. Turn it off with

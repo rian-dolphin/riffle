@@ -179,24 +179,29 @@ test "under the choice for the lid it says what shutting it does, whenever that 
     assert lid_mark(.On) == 1 && lid_mark(.Off) == 0 && lid_mark(.SleepOff) == 0 && lid_note(.SleepOff) == .Some(.LidSleepOff)
 }
 
-test "AppKit marks the choice for the lid, and lets nobody choose the line below it" {
-    provide { Kit } {
-        pooled() {
-            // One that has the action, or every item would be greyed out.
-            register_classes()
-            let _ = app_object()
-            let target = Kit.autorelease(Kit.new(class(c"RiffleTarget")))
-            for (lid, mark) in [(awake.Lid.On, "1"), (.Off, "0"), (.LowBattery, "-1")] {
-                let menu = make_menu(target, .English, "", .On { until: "" }, lid)
-                let below = Kit.value_for(Kit.item_with_tag(menu, TAG_AWAKE) ?? menu, ns("submenu")) ?? menu
-                Kit.update_menu(below)
-                let item = Kit.item_with_tag(below, TAG_LID) ?? menu
-                assert shown(item, "state") == mark
-                assert shown(item, "enabled") == "1"
-                if Kit.item_with_tag(below, TAG_NOTE) is .Some(note) { assert lid != .On && shown(note, "enabled") == "0" } else { assert lid == .On }
-            }
+/// Mark and whether it can be chosen, of the choice for the lid and of the line below it, as AppKit has them.
+priv fn lid_items(lid: awake.Lid) -> str needs { Kit } {
+    pooled() {
+        // AppKit asks the app, and the target, before it greys an item out.
+        let _ = app_object()
+        let target = Kit.autorelease(Kit.new(class(c"RiffleTarget")))
+        let menu = make_menu(target, .English, "", .On { until: "" }, lid)
+        let below = Kit.value_for(Kit.item_with_tag(menu, TAG_AWAKE) ?? menu, ns("submenu")) ?? menu
+        Kit.update_menu(below)
+        let out = ""
+        for tag in [TAG_LID, TAG_NOTE] {
+            let .Some(i) = Kit.item_with_tag(below, tag) else { continue }
+            for what in ["state", "enabled"] { out.push("${text_of(Kit.value_for(Kit.value_for(i, ns(what)) ?? i, ns("description")) ?? i)} ") }
         }
+        out
     }
 }
 
-priv fn shown(item: Obj, what: str) -> str needs { Kit } { text_of(Kit.value_for(Kit.value_for(item, ns(what)) ?? item, ns("description")) ?? item) }
+test "AppKit marks the choice for the lid, and lets nobody choose the line below it" {
+    provide { Kit } {
+        register_classes()
+        assert lid_items(.On) == "1 1 "
+        assert lid_items(.Off) == "0 1 0 0 "
+        assert lid_items(.LowBattery) == "-1 1 0 0 "
+    }
+}

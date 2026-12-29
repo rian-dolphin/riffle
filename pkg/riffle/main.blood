@@ -38,7 +38,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Cloc
             .ImportAltTab => import_alttab(paths.config)
             .Version => say("riffle $VERSION\n")
             .Help => say(ipc.HELP)
-            .List { .. } | .Act { .. } | .Show { .. } | .Awake { .. } | .Quit => {
+            .List { .. } | .Act { .. } | .Show { .. } | .Awake { .. } | .Lid { .. } | .Quit => {
                 let .Some(request) = command.request() else { return 2 }
                 ask(paths.socket, request, command == .List { json: true })
             }
@@ -58,11 +58,15 @@ priv fn ask(socket: str, request: ipc.Request, json: bool) -> u8 needs { mac.Sys
     match reply {
         .Done => 0
         .Windows { rows } => say(if json { "${ipc.format_json(rows)}\n" } else { ipc.format_table(rows) })
-        .Awake { state } => say(match state {
-            .Off => "off\n"
-            .On => "on, until you turn it off\n"
-            .Until { end, .. } => "on until ${mac.time_text(end, wall_seconds())}\n"
-        })
+        .Awake { state, lid } => {
+            let first = match state {
+                .Off => "off\n"
+                .On => "on, until you turn it off\n"
+                .Until { end, .. } => "on until ${mac.time_text(end, wall_seconds())}\n"
+            }
+            let more = lid.sentence(state)
+            say(if more == "" { first } else { "$first$more\n" })
+        }
         .Failed { message } => {
             std.sys.Stdio.eprintln("riffle: $message")
             1

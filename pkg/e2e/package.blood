@@ -6,6 +6,7 @@ Package {
     deps: [
         Dep { name: "model" }
         Dep { name: "prefs" }
+        Dep { name: "awake" }
         Dep { name: "ipc", allow_ffi: true, caps: [.Fs, .Net, .Clock] }
         Dep { name: "mac", allow_ffi: true, caps: [.Stdio, .Env, .Clock, .Process, .Scheduler] }
     ]

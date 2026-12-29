@@ -5,7 +5,7 @@ namespace riffle
 /// Everything the main thread touches.
 priv bundle World = { mac.Sys, panel.Native }
 
-priv linear struct Daemon {
+linear struct Daemon {
     hub: mac.Hub
     app: panel.App
     board: Shared<Mutex<Board>>
@@ -20,6 +20,7 @@ priv linear struct Daemon {
     awake_saved: bool = true
     /// What makes `awake` true.
     wakefulness: Option<mac.Wakefulness> = .None
+    lid: LidMode
     paths: Paths
     file: ConfigFile
     prefs: prefs.Prefs
@@ -123,7 +124,7 @@ priv fn daemon(paths: Paths, reopened: bool) -> u8 needs { World, std.sys.Signal
         hub, app, paths: paths.clone(), file, bindings, screens, trace: std.sys.Env.var("RIFFLE_TRACE") is .Some(_),
         board: Shared.new_mutex(Board { bindings }), tap: .None, command_tab: .None, settings_child: .None, opener: .None,
         updates: Updates { feed: feed_for(paths), child: .None, not_before: mac.now() + SETTLE_NS },
-        awake: load_awake(paths),
+        awake: load_awake(paths), lid: open_lid(paths, mac.exe_path()),
         lang: l10n.choose(p.general.language, mac.languages()), prefs: p,
         state: track.State.new(mac.own_pid()), own_exe: mac.exe_path(), era: control_era(), can_control: false, reopened, can_record: may_record(paths),
         ends_at: if std.sys.Env.var(SECONDS_VAR) is .Some(n) { mac.now() + (std.num.parse_u64(n) ?? 0) * 1_000_000_000 } else { std.u64.MAX },
@@ -256,9 +257,10 @@ priv fn first_look(p: prefs.Prefs, screens: [model.Screen]) -> panel.Look {
 }
 
 priv fn Daemon.close(move d: Daemon) needs { World, std.sys.Process } {
-    let Daemon { hub, app, board, tap, command_tab, settings_child, opener, updates, fresh, wakefulness, .. } = d
+    let Daemon { hub, app, board, tap, command_tab, settings_child, opener, updates, fresh, wakefulness, lid, .. } = d
     if wakefulness is .Some(w) { w.end() }
     stop_looking(move updates)
+    stop_lid(move lid)
     stop_asking(move fresh)
     app.hide(false)
     app.set_menu_icon(.None)
@@ -270,7 +272,7 @@ priv fn Daemon.close(move d: Daemon) needs { World, std.sys.Process } {
     mac.Hub.close(move hub)
 }
 
-priv fn Daemon.log(d: Daemon, line: str) needs { std.sys.Stdio } { if d.trace { std.sys.Stdio.eprintln("${mac.now() / 1000} $line") } }
+fn Daemon.log(d: Daemon, line: str) needs { std.sys.Stdio } { if d.trace { std.sys.Stdio.eprintln("${mac.now() / 1000} $line") } }
 
 /// The middle of `r`, for the trace: a test has to know where to click.
 priv fn spot(r: model.Rect) -> str { " @ ${(r.x + r.w / 2.0).to_i64()} ${(r.y + r.h / 2.0).to_i64()} @" }
@@ -596,6 +598,8 @@ priv fn Daemon.poll(mut d: Daemon) needs { World, std.sys.Stdio, std.sys.Fs, std
     reap(mut d.opener)
     d.follow_updates()
     d.follow_awake()
+    d.reap_installer()
+    let _ = d.follow_lid()
 }
 
 /// Puts what the user wants in force: at the start, after a change, and when its time is up. It is written down
@@ -606,11 +610,7 @@ priv fn Daemon.want_awake(mut d: Daemon, wanted: awake.State, save: bool) needs 
         d.awake = wanted
         d.log("awake: ${wanted.text()}")
     }
-    if save || changed || !d.awake_saved {
-        let saved = save_awake(d.paths, wanted)
-        if !saved && d.awake_saved { std.sys.Stdio.eprintln("riffle: can't change ${awake_file(d.paths)}; trying again every second") }
-        d.awake_saved = saved
-    }
+    if save || changed || !d.awake_saved { d.keep_awake_files() }
     match d.wakefulness {
         .None => if wanted != .Off { d.wakefulness = mac.keep_awake("Riffle: Keep Mac Awake") }
         .Some(w) => if wanted == .Off {
@@ -620,9 +620,15 @@ priv fn Daemon.want_awake(mut d: Daemon, wanted: awake.State, save: bool) needs 
     }
 }
 
+fn Daemon.keep_awake_files(mut d: Daemon) needs { std.sys.Fs, std.sys.Stdio } {
+    let saved = save_awake(d.paths, d.awake) && save_note(lid_file(d.paths), if d.lid.chosen { "on" } else { "" })
+    if !saved && d.awake_saved { std.sys.Stdio.eprintln("riffle: can't change ${awake_file(d.paths)}; trying again every second") }
+    d.awake_saved = saved
+}
+
 priv fn Daemon.follow_awake(mut d: Daemon) needs { mac.Sys, std.sys.Clock, std.sys.Fs, std.sys.Stdio } { d.want_awake(d.awake.at(wall_seconds()), false) }
 
-priv fn Daemon.ask_awake(mut d: Daemon, ask: awake.Ask) needs { mac.Sys, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+fn Daemon.ask_awake(mut d: Daemon, ask: awake.Ask) needs { mac.Sys, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
     let now = wall_seconds()
     d.want_awake(d.awake.after(ask, now).at(now), ask != .Status)
 }
@@ -1227,7 +1233,7 @@ priv fn Daemon.on_panel(mut d: Daemon, e: panel.Event) needs { World, std.sys.Cl
             let from = mac.now()
             d.app.open_menu(if d.wakefulness is .None { if d.awake == .Off { .Off } else { .Refused } } else {
                 .On { until: if d.awake is .Until { end, .. } { mac.time_text(end, wall_seconds()) } else { "" } }
-            })
+            }, d.follow_lid())
             d.log("the menu was open for ${(mac.now() - from) / MS} ms")
         }
         .Menu(.Update) => if d.updates.newer is .Some(v) { d.open_url(v.page()) }
@@ -1235,6 +1241,7 @@ priv fn Daemon.on_panel(mut d: Daemon, e: panel.Event) needs { World, std.sys.Cl
         .Menu(.Settings) => d.open_settings()
         .Menu(.Permissions) => d.show_permissions()
         .Menu(.Awake(ask)) => d.ask_awake(ask)
+        .Menu(.Lid) => if d.ask_lid(d.follow_lid().clicked()) is .Some(why) { d.explain(why) }
         .Menu(.Quit) => { d.quitting = true }
         .Grant(.Accessibility) => {
             if mac.ask_control(d.era, d.asked_control) { d.open_url(mac.control_settings(d.era)) }
@@ -1262,7 +1269,15 @@ priv fn Daemon.open_for(mut d: Daemon, slot: u64) -> bool needs { World, std.sys
     true
 }
 
-priv fn Daemon.on_request(mut d: Daemon, r: ipc.Request) -> ipc.Reply needs { World, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+priv fn Daemon.answer_awake(mut d: Daemon, changed: bool) -> ipc.Reply needs { mac.Sys, std.sys.Fs, std.sys.Stdio } {
+    if d.awake != .Off && d.wakefulness is .None {
+        .Failed { message: "macOS doesn't let Riffle keep the Mac awake; it goes on trying" }
+    } else if changed && !d.awake_saved {
+        .Failed { message: "done, but ${awake_file(d.paths)} can't be changed: a restart of Riffle would undo it. It goes on trying" }
+    } else { .Awake { state: d.awake, lid: d.follow_lid() } }
+}
+
+priv fn Daemon.on_request(mut d: Daemon, r: ipc.Request) -> ipc.Reply needs { World, std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.sys.Process } {
     match r {
         .List => {
             let apps = d.state.apps()
@@ -1288,13 +1303,13 @@ priv fn Daemon.on_request(mut d: Daemon, r: ipc.Request) -> ipc.Reply needs { Wo
         } else if d.open_for(shortcut) { .Done } else {
             .Failed { message: "shortcut ${shortcut + 1} isn't set up" }
         }
+        .Lid { ask } => {
+            if d.ask_lid(ask) is .Some(why) { return .Failed { message: l10n.text(.English, why) } }
+            d.answer_awake(true)
+        }
         .Awake { ask } => {
             d.ask_awake(ask)
-            if d.awake != .Off && d.wakefulness is .None {
-                .Failed { message: "macOS doesn't let Riffle keep the Mac awake; it goes on trying" }
-            } else if ask != .Status && !d.awake_saved {
-                .Failed { message: "done, but ${awake_file(d.paths)} can't be changed: a restart of Riffle would undo it. It goes on trying" }
-            } else { .Awake { state: d.awake } }
+            d.answer_awake(ask != .Status)
         }
         .Recording { on, pid } => {
             d.settings_pid = pid

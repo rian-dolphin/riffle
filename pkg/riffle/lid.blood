@@ -1,0 +1,159 @@
+/// "Stay Awake With the Lid Shut". Only root can turn that sleep off, so a small helper of root's does it, on its own
+/// once it knows what is wanted: see `awake.helper_text`. This file installs it, tells it, and looks at what became of it.
+namespace riffle
+
+/// launchd may take ten seconds to start the helper once more.
+priv const LID_LATE_NS: u64 = 15_000_000_000
+/// How often to repeat a request that wasn't heard.
+priv const LID_AGAIN_NS: u64 = 10_000_000_000
+
+/// Explains, then has macOS ask for the password. All text comes in as arguments: root's script, the prompt, the
+/// explanation (`""` for none), Cancel, Continue, and what to say if it fails.
+priv const AS_ROOT: [str; 10] = [
+    "on run a", "activate", "try",
+    "if item 3 of a is not \"\" then display dialog (item 3 of a) with title \"Riffle\" buttons {item 4 of a, item 5 of a} default button 2 cancel button 1 with icon caution",
+    "do shell script (item 1 of a) with prompt (item 2 of a) with administrator privileges",
+    "on error m number n",
+    "if n is not -128 then display alert (item 6 of a) message m as critical",
+    "error m number n", "end try", "end run",
+]
+
+priv linear struct LidMode {
+    /// Chosen by the user. In force only while the Mac is to be kept awake at all.
+    chosen: bool
+    /// The helper removes itself when this is gone.
+    app: str
+    dir: str
+    osascript: str
+    child: Option<std.sys.IoChild> = .None
+    installing: bool = false
+    /// When the request last changed, and was last made.
+    since: u64
+    asked: u64
+}
+
+/// A test has a helper, a password prompt and a sleep setting of its own, beside its config. It never asks for a password.
+priv fn open_lid(p: Paths, exe: str) -> LidMode needs { mac.Sys, std.sys.Fs } {
+    let folder = std.path.parent(p.socket) ?? "."
+    LidMode {
+        chosen: std.sys.Fs.exists(lid_file(p)) ?? false, app: bundle_of(exe) ?? exe.clone(),
+        dir: if p.is_test { "$folder/helper" } else { awake.HELPER_DIR.clone() },
+        osascript: if p.is_test { "$folder/osascript" } else { "/usr/bin/osascript" },
+        since: mac.now(), asked: mac.now(),
+    }
+}
+
+priv fn stop_lid(move l: LidMode) needs { std.sys.Process } {
+    let LidMode { child, .. } = l
+    if move child is .Some(c) { c.abort() }
+}
+
+/// False when the helper can't be told: it isn't there, or works for another user.
+priv fn tell_helper(mut l: LidMode, wish: str, now: u64, again: bool) -> bool needs { std.sys.Fs } {
+    if !(std.sys.Fs.exists("${l.dir}/${awake.HELPER_NAME}") ?? false) { return false }
+    let folder = "${l.dir}/request"
+    let same = (std.sys.Fs.read_link("$folder/wish") ?? "") == wish
+    if same && !again { return true }
+    if !same { l.since = now }
+    l.asked = now
+    std.sys.Fs.remove("$folder/new") ?? ()
+    try {
+        std.sys.Fs.symlink(wish, "$folder/new")?
+        std.sys.Fs.rename("$folder/new", "$folder/wish")?
+        std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(folder))?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+/// Tells the helper what is wanted, if it doesn't know, and says how things stand.
+fn Daemon.follow_lid(mut d: Daemon) -> awake.Lid needs { mac.Sys, std.sys.Fs, std.sys.Stdio } {
+    if !d.paths.is_test && !mac.has_lid() { return .None }
+    let now = mac.now()
+    let wish = awake.wish(d.awake, d.lid.chosen, d.lid.app)
+    let installed = tell_helper(mut d.lid, wish, now, false)
+    let signs = awake.Signs {
+        wanted: d.lid.chosen && d.awake != .Off, installed, asking: d.lid.child is .Some(_),
+        sleep_off: if d.paths.is_test { std.sys.Fs.exists("${d.lid.dir}/../sleep-off") ?? false } else { mac.sleep_off() },
+        held: std.sys.Fs.exists("${d.lid.dir}/held") ?? false,
+        paused: awake.paused_for(std.sys.Fs.read_text("${d.lid.dir}/paused") ?? ""),
+        late: now - d.lid.since >= LID_LATE_NS,
+    }
+    if !signs.settled() && now - d.lid.asked >= LID_AGAIN_NS {
+        d.log("lid: asking the helper again")
+        let _ = tell_helper(mut d.lid, wish, now, true)
+    }
+    signs.lid()
+}
+
+/// Whether the installed helper is this version's, and does what this user asks.
+fn Daemon.has_helper(mut d: Daemon) -> bool needs { mac.Sys, std.sys.Fs } {
+    let same = (std.sys.Fs.read_text("${d.lid.dir}/${awake.HELPER_NAME}") ?? "") == awake.helper_text()
+    same && tell_helper(mut d.lid, awake.wish(d.awake, d.lid.chosen, d.lid.app), mac.now(), true)
+}
+
+/// `.Some` is why it can't be done.
+fn Daemon.ask_lid(mut d: Daemon, ask: awake.LidAsk) -> Option<l10n.Key> needs { mac.Sys, std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.sys.Process } {
+    match ask {
+        .On => {
+            if d.lid.child is .Some(_) { return .None }
+            // macOS runs a download it doesn't trust yet from a place that is gone when it quits.
+            if d.lid.app.contains("/AppTranslocation/") { return .Some(.LidMoveApp) }
+            if d.has_helper() { d.cover_lid(true) } else {
+                let uid = std.os.current_euid() ?? 0
+                d.as_root(awake.install_script(uid), .LidPrompt, l10n.text(d.lang, .LidExplain), true)
+            }
+        }
+        .Off => {
+            if move std.mem.replace(mut d.lid.child, .None) is .Some(c) { c.abort() }
+            d.cover_lid(false)
+        }
+        .Remove => {
+            d.cover_lid(false)
+            if d.lid.child is .None && (std.sys.Fs.exists(d.lid.dir) ?? true) { d.as_root(awake.uninstall_script(), .LidRemovePrompt, "", false) }
+        }
+    }
+    .None
+}
+
+/// A shut lid can only be covered on a Mac that is kept awake.
+fn Daemon.cover_lid(mut d: Daemon, on: bool) needs { mac.Sys, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+    d.lid.chosen = on
+    d.log("lid: ${if on { "on" } else { "off" }}")
+    d.ask_awake(if on && d.awake.at(wall_seconds()) == .Off { .On } else { .Status })
+    d.keep_awake_files()
+    let _ = d.follow_lid()
+}
+
+fn Daemon.as_root(mut d: Daemon, script: str, prompt: l10n.Key, explain: str, installing: bool) needs { std.sys.Stdio, std.sys.Process } {
+    let cmd = std.sys.command(d.lid.osascript)
+    for line in AS_ROOT { for a in ["-e", line.clone()] { cmd.args.push(a.clone()) } }
+    for a in [script.clone(), l10n.text(d.lang, prompt), explain.clone(), l10n.text(d.lang, .Cancel), l10n.text(d.lang, .Continue), l10n.text(d.lang, .LidFailed)] { cmd.args.push(a.clone()) }
+    let how = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Inherit, own_group: true, reset_sigpipe: true }
+    let child = std.sys.spawn_io(cmd, how) catch {
+        std.sys.IoError { kind, .. } => return std.sys.Stdio.eprintln("riffle: can't ask for a password: $kind")
+    }
+    d.lid.installing = installing
+    if move std.mem.replace(mut d.lid.child, .Some(child)) is .Some(old) { old.abort() }
+}
+
+/// Says why it can't be done, in a window of macOS's own.
+fn Daemon.explain(mut d: Daemon, why: l10n.Key) needs { std.sys.Process } {
+    let cmd = std.sys.command(d.lid.osascript)
+    for a in ["-e", "on run a", "-e", "activate", "-e", "display alert (item 1 of a)", "-e", "end run", l10n.text(d.lang, why)] { cmd.args.push(a.clone()) }
+    let how = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Inherit, own_group: true, reset_sigpipe: true, detached: true }
+    let child = std.sys.spawn_io(cmd, how) catch { std.sys.IoError { .. } => return }
+    if move std.mem.replace(mut d.opener, .Some(child)) is .Some(old) { let_go(move old) }
+}
+
+/// Once the password prompt is done with. Cancelled or failed, everything stays as it was: the user was told.
+fn Daemon.reap_installer(mut d: Daemon) needs { mac.Sys, std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.sys.Process } {
+    let done = false
+    if move std.mem.replace(mut d.lid.child, .None) is .Some(c) {
+        let ended = c.try_wait() ?? .None
+        if ended is .Some(exit) {
+            let _ = c.close_exit() ?? .Unknown
+            done = exit is .Code { code: 0 }
+        } else if move std.mem.replace(mut d.lid.child, .Some(c)) is .Some(old) { old.abort() }
+    }
+    if done && d.lid.installing { d.cover_lid(true) }
+}

@@ -21,7 +21,7 @@ turn OS state into `model` values and `model` values into OS calls.
 | `pick` | pure | which windows to show, in what order, exceptions, search, and the selected row |
 | `layout` | pure | tile grid geometry, appearance sizes, panel placement, title truncation |
 | `update` | pure | whether GitHub's answer names a newer release, and that release's page |
-| `awake` | pure | "Keep Mac Awake": off, on or until when, its state file, lengths of time, expiry |
+| `awake` | pure | "Keep Mac Awake": off, on or until when, its state file, lengths of time, expiry; the root helper for a shut lid, as text |
 | `mac` | native | CoreFoundation, CoreGraphics, Accessibility, SkyLight, event taps, capture, workspace, run loop, permissions, login item, keeping the Mac awake |
 | `panel` | native | `NSApplication`, the switcher panel and its layers, the preview panel, the menu-bar item |
 | `settings` | native | the settings window |
@@ -91,6 +91,22 @@ OS notices -> mac.Notice -> track.Event -> track.reduce -> effects, run after th
   second; if the clock is set back, at most the length asked for starts again. The menu and `riffle awake` call it on
   only while the assertion is held. One that is refused (a dash in the menu), or a file that can't be changed, is tried
   again every second.
+- **A shut lid** needs `pmset -a disablesleep 1`, which only root can set, which stays set, and which also vetoes the sleep
+  macOS itself wants for an empty battery or a hot Mac. So a root helper (`awake/helper.blood`, a shell script under launchd)
+  owns both the setting and those two reasons to end it, and works without Riffle.
+  - *Request*: the target text of the symbolic link `request/wish`, in a folder of the user's inside root's. Root only calls
+    `readlink` on it, which opens nothing, can't hang and is bounded; the shell has no open without following links. The text
+    is compared, never run. Riffle looks at it every second, and rewrites it if it differs or if the helper hasn't acted in
+    10 s, as launchd's `WatchPaths` can miss a change. Once running, the helper reads it every 5 s by itself.
+  - *Its files*: `held` exists while the setting is its own; only then is it undone, also by the next helper after a crash or
+    restart. `paused` says why it isn't in force. It exits when nothing is wanted, and with an error on SIGTERM, after giving
+    sleep back, so launchd starts it again unless the job was taken away.
+  - *Heat*: it pauses at thermal pressure 3 of `OSThermalNotification.h` (trapping). 4 (sleeping) is where macOS would force
+    sleep, 2 (heavy) is what long hard work reaches. It resumes at 1, on battery only with the charger, so neither flaps.
+  - *Installing* is one `do shell script ... with administrator privileges` in an `osascript` child. The scripts are arguments,
+    never files. It replaces an earlier installation, another user's too. A new Riffle goes on with an older helper until the
+    user next turns the lid mode on.
+  - *The menu* shows a check mark only while macOS says that sleep is off (`awake.Signs`).
 - **The permission to control apps** has a new name and place since macOS 27, and another since 27.3; `model.ControlEra`
   says which applies. Up to 26 a click on Grant brings macOS's prompt, and System Settings only when there can't be one.
   From 27 on it always does both, as the prompt may not come; from 27.3 on, asking is what lists Riffle under "Recently
@@ -114,6 +130,9 @@ For tests: `RIFFLE_CONFIG` names the config file; the socket moves beside it and
 `RIFFLE_UPDATE_FEED` is the `http` or `file` address asked about updates in place of GitHub; with `RIFFLE_CONFIG` and
 without it, nobody is asked. `e2e.update.main` tests that against a server of its own, without touching the keyboard.
 `e2e.awake.main` tests Keep Mac Awake the same way, asking `pmset -g assertions`.
+With `RIFFLE_CONFIG` the lid helper, `osascript` and the sleep setting are `helper`, `osascript` and `sleep-off` beside that
+config, so a test never asks for a password. `awake`'s tests run the helper's text with its paths replaced; the installed copy
+sets its own `PATH` and uses nothing from its environment.
 `RIFFLE_MACOS`, such as `27.3`, is the macOS version whose name and steps for the permission to control apps are shown.
 `FILE.no-control` and `FILE.no-record` beside that config act as a missing permission, `FILE.no-tap` as a refused event
 tap, and `FILE.stall` makes the main thread hang while it exists, for 30 s at most.

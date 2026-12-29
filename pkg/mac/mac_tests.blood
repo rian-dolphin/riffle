@@ -164,3 +164,13 @@ test "the Mac is held awake, and let go" {
         }
     }
 }
+
+test "whether sleep is off, as pmset says it" {
+    provide { std.sys.Host, Sys } {
+        let cmd = std.sys.command("/usr/bin/pmset")
+        cmd.args.push("-g")
+        let said = std.sys.Process.run(cmd)?.stdout
+        let line = said.lines().filter { l => l.contains("SleepDisabled") }
+        assert line.len() == 1 && sleep_off() == line[0].trim().ends_with("1")
+    }
+}

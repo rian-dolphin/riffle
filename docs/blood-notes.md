@@ -49,6 +49,12 @@ WindowServer notifications (`News.WindowOrderedIn`, `SpaceChanged`, ...) reach u
 
 In `fn pick<T: std.Copy>(all: Vec<T>, mut out: T)`, `for c in all { out = c }` is refused with `unsupported ownership: a value that is kept ... must be owned`. So are `out = x`, `out = all[i]` and `list.push(c)`; `let y = c` and `return c` are fine. Write `out = c.clone()` (seen in 0.0.23 and 0.0.25).
 
+## Methods of a `priv` type aren't found from another file
+
+With `priv struct D` in `a.blood`, `d.f()` in `b.blood` is refused with `no method .f`, wherever `f` is and whether or not it is
+`priv` itself; `priv fn D.f` is only for its own file anyway. A type whose methods are spread over files is declared without
+`priv`, as are the methods the other file calls (0.0.25).
+
 ## `ui` as an external dependency
 
 It fetches at the toolchain's tag and builds first time (`Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }`). Things that weren't obvious:

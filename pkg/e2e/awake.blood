@@ -1,5 +1,5 @@
 /// `e2e.awake.main RIFFLE FOLDER`: "Keep Mac Awake" from the command line, as macOS sees it, in daemons with a config
-/// of their own. Takes twenty seconds. Shows nothing and presses nothing, so the Mac can be in use. FOLDER has to be
+/// of their own. Takes a minute. Shows nothing and presses nothing, so the Mac can be in use. FOLDER has to be
 /// a short path.
 namespace e2e.awake
 
@@ -14,6 +14,34 @@ check_for_updates = false
 hold = "ctrl+alt"
 next = "f19"
 """
+
+/// What `riffle awake` says while a shut lid isn't covered, and while it is.
+priv const ON: str = "on, until you turn it off\nShutting the lid still puts the Mac to sleep; `riffle awake lid on` changes that.\n"
+priv const COVERED: str = "on, until you turn it off\nShutting the lid doesn't put the Mac to sleep either.\n"
+
+/// Stands in for `osascript`, launchd and the tools of the lid helper, by the name it is called with, so that nothing here
+/// needs a password or changes the Mac. `FOLDER/sleep-off` is the sleep setting. The helper is the real one, but for its
+/// paths and a sleep of one second, and ends when the folder goes or three minutes are over.
+priv const TOOLS: str = r#"#!/bin/sh
+f=@F@
+case "${0##*/} $1" in
+	'osascript '*)
+		while [ "$1" = -e ]; do shift 2; done
+		echo "$2" >>"$f/prompts"
+		[ ! -e "$f/cancel" ] || exit 1
+		/bin/sh -c "$(printf %s "$1" | /usr/bin/sed -e "s|/Library/Application Support/Riffle|$f/helper|g" -e "s|/Library/LaunchDaemons|$f|g" -e "s|/bin/launchctl|$f/bin/launchctl|g" -e "s|/usr/sbin/chown|$f/bin/chown|g" -e "s|/usr/bin/pmset|$f/bin/pmset|g")" || exit 1
+		[ ! -d "$f/helper" ] || cp "$f/original" "$f/helper/riffle-lid-helper"
+		;;
+	'launchctl bootstrap') /bin/sh "$f/staged" >/dev/null 2>&1 & echo $! >"$f/helper.pid" ;;
+	'launchctl bootout') kill "$(cat "$f/helper.pid")" 2>/dev/null ;;
+	'launchctl print') kill -0 "$(cat "$f/helper.pid")" 2>/dev/null ;;
+	'pmset -g') if [ -n "$2" ]; then cat "$f/power"; else [ ! -e "$f/sleep-off" ]; echo " SleepDisabled $?"; fi ;;
+	'pmset -a') if [ "$3" = 1 ]; then : >"$f/sleep-off"; else rm -f "$f/sleep-off"; fi ;;
+	'ioreg '*) ;;
+	'notifyutil '*) echo "$2 0" ;;
+	'date '*) now=$(/bin/date +%s); [ -e "$f/config.toml" ] && [ "$now" -lt @END@ ] && echo "$now" || kill -9 $PPID ;;
+esac
+"#
 
 priv struct Rig { riffle: str, folder: str, env: Vec<str>, failed: u64 = 0 }
 
@@ -78,6 +106,82 @@ priv fn ended(move c: std.sys.IoChild) -> bool needs { std.sys.Process } {
     gone is .Some(_)
 }
 
+/// Asks for the status until it is `want`, for `seconds` at most.
+priv fn Rig.comes_to(r: Rig, want: str, seconds: u64) -> bool needs { mac.Sys, std.sys.Process, std.sys.Stdio } {
+    let said = ""
+    for _ in 0..seconds * 4 {
+        said = r.ask("awake")
+        if said.contains(want) { return true }
+        mac.sleep_ms(250)
+    }
+    std.sys.Stdio.eprintln("     $said")
+    false
+}
+
+priv fn sleeps(folder: str) -> bool needs { std.sys.Fs } { !(std.sys.Fs.exists("$folder/sleep-off") ?? true) }
+
+/// Runs shell text, in which `$1` is the folder.
+priv fn Rig.sh(r: Rig, script: str) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command("/bin/sh")
+    for a in ["-c", script.clone(), "sh", r.folder.clone()] { cmd.args.push(a.clone()) }
+    let done: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+    done is .Some(_)
+}
+
+/// "Stay Awake With the Lid Shut", on the pretended Mac of `TOOLS`.
+priv fn lid(mut r: Rig) needs { mac.Sys, e2e.Post, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let f = r.folder.clone()
+    let end = std.time.wall_ns() / 1_000_000_000 + 180
+    std.sys.Fs.write_atomic("$f/tool", std.bytes.of_str(TOOLS.replace("@F@", f).replace("@END@", "$end")))?
+    std.sys.Fs.write_atomic("$f/original", std.bytes.of_str(awake.helper_text()))?
+    let staged = awake.helper_text().replace(awake.HELPER_DIR, "$f/helper").replace("/bin/sleep 5", "/bin/sleep 1")
+    for (t, name) in [("/usr/bin/pmset", "pmset"), ("/usr/sbin/ioreg", "ioreg"), ("/usr/bin/notifyutil", "notifyutil"), ("/bin/date", "date"), ("/bin/launchctl", "launchctl")] {
+        staged = staged.replace(t, "$f/bin/$name")
+    }
+    std.sys.Fs.write_atomic("$f/staged", std.bytes.of_str(staged))?
+    let ready = r.sh("cd \"$$1\" && rm -rf awake && chmod 755 tool && mkdir bin && for t in pmset ioreg notifyutil date launchctl chown osascript; do ln -s ../tool bin/$$t; done && ln -s bin/osascript osascript && echo \"Now drawing from 'AC Power'\" >power && : >cancel")
+    r.check("a pretended Mac", ready)
+
+    let (c, said) = r.start()?
+    let pid = c.pid().to_i32()
+    r.check("off, and no word of the lid", said == "off\n")
+    r.check("there is nothing to remove", r.ask("awake lid remove") == "off\n")
+    let answer = r.ask("awake lid on")
+    r.check("the first time it takes a password", answer.contains("macOS is asking for an admin password"))
+    mac.sleep_ms(2500)
+    r.check("cancelled, all is as before", r.ask("awake") == "off\n" && sleeps(f) && !(std.sys.Fs.exists("$f/awake-lid") ?? true) && !(std.sys.Fs.exists("$f/helper") ?? true))
+    let _ = r.sh("rm \"$$1/cancel\"")
+    let _ = r.ask("awake lid on")
+    r.check("installed, it covers the lid and keeps the Mac awake", r.comes_to(COVERED, 8) && holds(pid) == 1 && !sleeps(f))
+    let _ = r.sh("echo \"Now drawing from 'Battery Power' 9%;\" >\"$$1/power\"")
+    r.check("a low battery pauses it, and it says so", r.comes_to("paused, as the battery is low", 5) && sleeps(f))
+    let _ = r.sh("echo \"Now drawing from 'AC Power' 9%;\" >\"$$1/power\"")
+    r.check("the charger brings it back", r.comes_to(COVERED, 5))
+    r.check("off is off for the lid too", r.ask("awake off").starts_with("off\n") && r.comes_to("off\n", 1))
+    mac.sleep_ms(2500)
+    r.check("and the Mac sleeps again", sleeps(f) && r.ask("awake") == "off\n")
+    let _ = r.ask("awake on")
+    r.check("on again, the lid is still covered, without a password", r.comes_to(COVERED, 14) && e2e.read_log(f, "prompts").lines().len() == 2)
+    let _ = e2e.Post.kill(pid, 9)
+    r.check("Riffle is killed", ended(move c))
+    mac.sleep_ms(2500)
+    r.check("without Riffle it goes on", !sleeps(f))
+
+    let (c, said) = r.start()?
+    r.check("and Riffle finds it so", said == COVERED)
+    let _ = r.sh("kill -9 $$(cat \"$$1/helper.pid\"); rm \"$$1/sleep-off\"")
+    r.check("with the helper dead it doesn't claim a thing", r.ask("awake").contains("puts the Mac to sleep") && r.comes_to("the helper isn't running", 17))
+    r.check("and has asked for it again", e2e.read_log(f, "daemon.log").contains("lid: asking the helper again"))
+    let _ = r.sh("\"$$1/bin/launchctl\" bootstrap")
+    r.check("one that is back gets on with it", r.comes_to(COVERED, 4))
+    r.check("lid off leaves the Mac awake", r.ask("awake lid off").starts_with("on, until") && r.comes_to(ON, 4) && sleeps(f))
+    let _ = r.ask("awake lid remove")
+    mac.sleep_ms(2500)
+    r.check("removed, nothing is left", !(std.sys.Fs.exists("$f/helper") ?? true) && !r.sh("ls \"$$1\"/*.plist") && r.ask("awake") == ON)
+    e2e.stop(move c)
+    let _ = r.sh("kill -9 $$(cat \"$$1/helper.pid\")")
+}
+
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
     let args = std.os.args()
     if args.len() != 2 { return 2 }
@@ -102,24 +206,24 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Proc
         let (first, said) = r.start()?
         let pid = first.pid().to_i32()
         r.check("off to begin with", said == "off\n" && holds(pid) == 0)
-        r.check("on", r.ask("awake on") == "on, until you turn it off\n" && holds(pid) == 1)
-        r.check("on again is still one hold", r.ask("awake on") == "on, until you turn it off\n" && holds(pid) == 1)
+        r.check("on", r.ask("awake on") == ON && holds(pid) == 1)
+        r.check("on again is still one hold", r.ask("awake on") == ON && holds(pid) == 1)
         r.check("off", r.ask("awake off") == "off\n" && holds(pid) == 0 && !(std.sys.Fs.exists(file) ?? true))
         r.check("for two hours", r.ask("awake on --for 2h").starts_with("on until ") && r.ask("awake status").starts_with("on until ") && holds(pid) == 1)
-        r.check("on, with no end again", r.ask("awake on") == "on, until you turn it off\n" && holds(pid) == 1)
+        r.check("on, with no end again", r.ask("awake on") == ON && holds(pid) == 1)
         let answer = r.ask("quit")
         r.check("quit ends it", ended(move first) && answer == "")
         r.check("and lets go", holds(pid) == 0)
 
         let (second, said) = r.start()?
         let pid = second.pid().to_i32()
-        r.check("back after a restart", said == "on, until you turn it off\n" && holds(pid) == 1)
+        r.check("back after a restart", said == ON && holds(pid) == 1)
         let _ = e2e.Post.kill(pid, 9)
         r.check("killed, it lets go", ended(move second) && holds(pid) == 0)
 
         let (third, said) = r.start()?
         let pid = third.pid().to_i32()
-        r.check("back after a kill", said == "on, until you turn it off\n" && holds(pid) == 1)
+        r.check("back after a kill", said == ON && holds(pid) == 1)
         e2e.stop(move third)
         r.check("a signal lets go, and the wish stays", holds(pid) == 0 && (std.sys.Fs.read_text(file) ?? "") == "on")
 
@@ -143,7 +247,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Proc
 
         let (last, _) = r.start()?
         let pid = last.pid().to_i32()
-        r.check("on, before the folder is locked", r.ask("awake on") == "on, until you turn it off\n" && r.writable(false))
+        r.check("on, before the folder is locked", r.ask("awake on") == ON && r.writable(false))
         for _ in 0..2 {
             r.check("off that can't be saved says so, every time", r.ask("awake off").starts_with("1: riffle: done, but ") && holds(pid) == 0)
         }
@@ -171,6 +275,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Proc
         r.check("nor is on", r.ask("awake on").starts_with("1: riffle: done, but ") && holds(pid) == 1)
         r.check("nor off after that", r.ask("awake off").starts_with("1: riffle: done, but ") && holds(pid) == 0)
         e2e.stop(move blocked)
+        lid(mut r)?
         std.sys.Stdio.eprintln("${r.failed} failed")
         if r.failed == 0 { 0 } else { 1 }
     }
