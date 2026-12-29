@@ -1,8 +1,8 @@
 /// A development tool. It draws every page, light and dark, into PNGs without opening a window:
-/// `blood build settings.shots.main -o shots && ./shots OUT_DIR [CONFIG]`. The config's language
+/// `blood build tools.shots.main -o shots && ./shots OUT_DIR [CONFIG]`. The config's language
 /// picks the language drawn.
 /// `./shots --window CONFIG` opens the real window, which closes itself after three seconds.
-namespace settings.shots
+namespace tools.shots
 
 priv fn shoot(mut s: settings.State, path: str, h: f32 = settings.WINDOW_H) -> bool needs { ui.WindowHost } {
     let theme: ui.tokens.Theme = if s.dark { .Dark } else { .Light }

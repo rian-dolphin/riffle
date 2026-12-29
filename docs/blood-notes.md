@@ -1,6 +1,6 @@
 # Blood on macOS: what works
 
-Measured with Blood 0.0.23 on macOS 26.6, arm64; what we work around was still so in 0.0.25. No C or Objective-C shim has been needed.
+Measured with Blood 0.0.23 on macOS 26.6, arm64; what we work around was still so in 0.0.26. No C or Objective-C shim has been needed.
 
 ## Calling the OS
 
@@ -47,7 +47,12 @@ WindowServer notifications (`News.WindowOrderedIn`, `SpaceChanged`, ...) reach u
 
 ## A value of a `std.Copy` type parameter isn't copied when it is kept
 
-In `fn pick<T: std.Copy>(all: Vec<T>, mut out: T)`, `for c in all { out = c }` is refused with `unsupported ownership: a value that is kept ... must be owned`. So are `out = x`, `out = all[i]` and `list.push(c)`; `let y = c` and `return c` are fine. Write `out = c.clone()` (seen in 0.0.23 and 0.0.25).
+In `fn pick<T: std.Copy>(all: Vec<T>, mut out: T)`, `for c in all { out = c }` is refused with `unsupported ownership: a value that is kept ... must be owned`. So are `out = x`, `out = all[i]` and `list.push(c)`; `let y = c` and `return c` are fine. Write `out = c.clone()` (seen in 0.0.23 to 0.0.26).
+
+## A package that others depend on has no programs
+
+Since 0.0.26 a `main` in a workspace member that another member lists in `deps` can't `provide` anything that needs a program's
+rights, and `blood check` refuses it. So the tools for development are in `pkg/tools`, which nothing depends on.
 
 ## Methods of a `priv` type aren't found from another file
 
@@ -69,6 +74,7 @@ It fetches at the toolchain's tag and builds first time (`Dep { name: "ui", sour
 - Right-to-left: a text leaf under `direction: .RightToLeft` is given `text_align: .Right`, and wrapped text
   aligned that way draws only its first line (the box still has room for all of them). Setting
   `text_align: .Some(.Left)` draws every line, and CoreText still puts Hebrew and Arabic flush right.
+  Fixed upstream after 0.0.26 (our #8089): with the next release, try taking it out.
 
 ## AppKit from Blood (`pkg/panel`)
 
@@ -86,7 +92,7 @@ It fetches at the toolchain's tag and builds first time (`Dep { name: "ui", sour
 
 - A `std.sys.Thread.spawn` closure can't use `std.sys.Unix`, even by providing it on the spot. `std.sys.Net` accepts Unix listeners and is shareable; for the peer's uid use `std.os.unix_peer` with `std.os.Libc`.
 - A test can only `provide { std.os.Libc }` if its package declares `ffi` (an empty `symbols` list will do).
-- `std.test.TempDir` paths under `blood test` are longer than the 103 bytes a Unix socket path can have (135 in 0.0.23, 107 in 0.0.25). Make socket folders with `std.os.temp_dir("/tmp", ..)`.
+- `std.test.TempDir` paths under `blood test` are longer than the 103 bytes a Unix socket path can have (135 in 0.0.23, 107 since 0.0.25). Make socket folders with `std.os.temp_dir("/tmp", ..)`.
 
 ## macOS input, found while wiring the app
 

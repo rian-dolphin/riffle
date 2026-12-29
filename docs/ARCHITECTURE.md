@@ -28,6 +28,7 @@ turn OS state into `model` values and `model` values into OS calls.
 | `ipc` | sockets | command-line parsing, the request protocol, the daemon's Unix socket server and its client |
 | `riffle` | app | `main`: the loop, the shared `Board`, sessions, picture cache, config file, command line |
 | `e2e` | test | a driver and a test app: the real daemon, synthetic keys, windows of its own |
+| `tools` | development | programs that show or print what `mac`, `panel` and `settings` do: `probe`, `live`, `demo`, `shots` |
 
 Dependencies point down this list's order only: pure packages depend on `model` (and `prefs` where they need
 settings), native packages on pure ones, `riffle` on everything.

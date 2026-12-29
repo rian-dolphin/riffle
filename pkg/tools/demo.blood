@@ -1,0 +1,7 @@
+/// Shows the switcher with made-up windows: see `panel.demo_run`.
+namespace tools.demo
+
+pub fn main() needs { std.sys.Stdio, std.sys.Env } {
+    let args = std.os.args()
+    provide { panel.Kit, panel.Draw } { panel.demo_run(args) }
+}

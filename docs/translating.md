@@ -49,7 +49,7 @@ string count as translated.
 Set the language in the settings window (General), or render every page to PNG:
 
 ```sh
-blood build settings.shots.main -o /tmp/riffle-shots
+blood build tools.shots.main -o /tmp/riffle-shots
 printf '[general]\nlanguage = "de"\n' > /tmp/de.toml
 mkdir -p /tmp/shots-de && /tmp/riffle-shots /tmp/shots-de /tmp/de.toml
 ```

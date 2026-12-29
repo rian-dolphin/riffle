@@ -258,7 +258,7 @@ Requirements:
 
 - macOS 15 or later on Apple Silicon.
 - Command Line Tools (`xcode-select --install`). Xcode is not needed.
-- Blood 0.0.25 ([install instructions](https://github.com/anomalyco/blood)). If `blood build` crashes with `SIGSEGV`, it may have
+- Blood 0.0.26 ([install instructions](https://github.com/anomalyco/blood)). If `blood build` crashes with `SIGSEGV`, it may have
   picked up an old Homebrew LLVM ([#8825](https://github.com/anomalyco/blood/issues/8825)): point `BLOOD_LIBLLVM` at a newer one.
 
 Build the app bundle:

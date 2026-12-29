@@ -4,7 +4,6 @@
 Package {
     name: "panel"
     version: "0.1.0"
-    entry: "panel.demo.main"
     caps: [.Stdio, .Env]
     deps: [
         Dep { name: "model" }

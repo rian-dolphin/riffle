@@ -41,8 +41,8 @@ priv fn open_target(path: str, link: Link) needs { std.sys.Process } {
 priv fn window_spec(dark: bool) -> ui.app.WindowSpec {
     ui.app.WindowSpec {
         kind: .Standard {
-            initial_size: ui.app.Size { w: WINDOW_W, h: WINDOW_H },
-            min: .Some(ui.app.Size { w: 760.0, h: 480.0 }),
+            initial_size: ui.Size { w: WINDOW_W, h: WINDOW_H },
+            min: .Some(ui.Size { w: 760.0, h: 480.0 }),
             toolbar: .Unified { sidebar_w: 0.0 },
         },
         theme: if dark { .Dark } else { .Light },
