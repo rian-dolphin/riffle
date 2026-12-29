@@ -37,6 +37,23 @@ priv fn set_setup_pending(p: Paths, on: bool) needs { std.sys.Fs } {
 
 priv fn setup_mark(p: Paths) -> str { std.path.join(std.path.parent(p.socket) ?? ".", "setup-pending") }
 
+/// Whether the Mac is to be kept awake. Not a setting: it is there only while that is on, and outlives the daemon.
+priv fn awake_file(p: Paths) -> str { std.path.join(std.path.parent(p.socket) ?? ".", "awake") }
+
+/// Off if there is no file, or one that makes no sense.
+priv fn load_awake(p: Paths) -> awake.State needs { std.sys.Fs } { awake.parse(std.sys.Fs.read_text(awake_file(p)) ?? "") ?? .Off }
+
+priv fn save_awake(p: Paths, s: awake.State) -> bool needs { std.sys.Fs } {
+    let path = awake_file(p)
+    try {
+        if s != .Off { std.sys.Fs.write_atomic(path, std.bytes.of_str(s.text()))? } else if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? }
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+/// Seconds since 1970.
+priv fn wall_seconds() -> i64 needs { std.sys.Clock } { std.time.wall_ns() / 1_000_000_000 }
+
 priv struct Paths { config: str, socket: str, is_test: bool }
 
 priv fn find_paths() -> Paths needs { std.sys.Env } {

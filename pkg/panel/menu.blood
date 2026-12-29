@@ -8,12 +8,16 @@ priv fn symbol_image(name: str, size: f64, weight: f64) -> Option<Obj> needs { K
     }
 }
 
+/// Whether Riffle keeps the Mac awake now, and until when: `""` for no end.
+@derive(Eq, Show)
+pub enum Awake { Off, On { until: str } }
+
 /// Opens the menu under the icon; returns once it has closed. The item only has a menu for that long, or it
 /// would open on a right click too.
-pub fn App.open_menu(a: App) needs { Native } {
+pub fn App.open_menu(a: App, awake: Awake) needs { Native } {
     let .Some(item) = a.status_item else { return }
     pooled() {
-        Kit.give_menu(item, .Some(make_menu(a.target, a.lang, a.newer)))
+        Kit.give_menu(item, .Some(make_menu(a.target, a.lang, a.newer, awake)))
         Kit.press(Kit.item_button(item), .None)
         Kit.give_menu(item, .None)
     }
@@ -64,10 +68,11 @@ pub fn App.set_menu_icon(mut a: App, icon: Option<prefs.MenubarIcon>) needs { Na
 /// Has the menu say from its next opening on that this version is available; `""` takes that back.
 pub fn App.offer_version(mut a: App, version: str) { a.newer = version.clone() }
 
-/// Title, key and tag of each item; a tag of 0 is a line.
-priv fn menu_items(lang: l10n.Lang, newer: str) -> Vec<(str, str, i64)> {
+/// Title, key and tag of each item; a tag of 0 is a line, and `TAG_AWAKE` has `awake_items` below it.
+priv fn menu_items(lang: l10n.Lang, newer: str, awake: Awake) -> Vec<(str, str, i64)> {
     let items: Vec<(str, str, i64)> = [
         (l10n.text(lang, .MenuShow), "", TAG_SHOW),
+        (if awake is .On { until } && until != "" { l10n.fill(lang, .AwakeUntil, [("time", until.clone())]) } else { l10n.text(lang, .KeepAwake) }, "", TAG_AWAKE),
         ("", "", 0),
         (l10n.text(lang, .MenuSettings), ",", TAG_SETTINGS),
         (l10n.text(lang, .MenuCheckPermissions), "", TAG_PERMISSIONS),
@@ -80,9 +85,28 @@ priv fn menu_items(lang: l10n.Lang, newer: str) -> Vec<(str, str, i64)> {
     all
 }
 
-priv fn make_menu(target: Obj, lang: l10n.Lang, newer: str) -> Obj needs { Kit } {
+priv fn awake_items(lang: l10n.Lang, on: bool) -> Vec<(str, str, i64)> {
+    let items: Vec<(str, str, i64)> = []
+    for i in 0..AWAKE.len() {
+        let (key, ask) = AWAKE[i]
+        if ask != .Off || on { items.push((l10n.text(lang, key), "", TAG_AWAKE + i.to_i64())) }
+    }
+    items
+}
+
+priv fn make_menu(target: Obj, lang: l10n.Lang, newer: str, awake: Awake) -> Obj needs { Kit } {
+    let on = awake != .Off
+    let menu = fill_menu(target, menu_items(lang, newer, awake))
+    if Kit.item_with_tag(menu, TAG_AWAKE) is .Some(item) {
+        Kit.set_submenu(item, fill_menu(target, awake_items(lang, on)))
+        Kit.set_state(item, if on { 1 } else { 0 })
+    }
+    menu
+}
+
+priv fn fill_menu(target: Obj, items: Vec<(str, str, i64)>) -> Obj needs { Kit } {
     let menu = Kit.autorelease(Kit.new(class(c"NSMenu")))
-    for i in menu_items(lang, newer) {
+    for i in items {
         if i.2 == 0 {
             Kit.add_item(menu, Kit.separator(class(c"NSMenuItem")))
             continue

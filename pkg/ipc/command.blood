@@ -10,6 +10,7 @@ pub enum Command {
     Act { action: model.WindowAction, window: model.WindowId }
     /// `shortcut` counts from `0`; the command line counts from `1`.
     Show { shortcut: u64 }
+    Awake { ask: awake.Ask }
     ImportAltTab
     Quit
     Version
@@ -35,13 +36,18 @@ Commands:
                             minimize, fullscreen and hide toggle
   show [N]                  open the switcher for shortcut N (default 1);
                             it stays open
+  awake [status]            say whether Riffle keeps the Mac awake
+  awake on [--for TIME]     keep it awake until turned off, or for a time such
+                            as 2h, 90m or 1h30m; the display may still sleep,
+                            and closing the lid still puts the Mac to sleep
+  awake off                 let it sleep again
   import-alttab             copy AltTab's settings into the config file
   quit                      stop the running switcher
   version                   print the version
   help                      print this help
 
 WINDOW is an id from the first column of `riffle list`.
-list, focus, action, show and quit need the switcher to be running.
+list, focus, action, show, awake and quit need the switcher to be running.
 "
 
 priv const ACTIONS: [(str, model.WindowAction); 5] = [
@@ -79,8 +85,26 @@ pub fn parse(args: [str]) -> Command fails { UsageError } {
             if n < 1 || n > prefs.MAX_SHORTCUTS { usage("show takes a shortcut number from 1 to ${prefs.MAX_SHORTCUTS}, not '${rest[0]}'")? }
             .Show { shortcut: n - 1 }
         }
+        "awake" => .Awake { ask: awake_ask(rest)? }
         _ => usage("unknown command '$verb'; see `riffle help`")?
     }
+}
+
+priv fn awake_ask(rest: [str]) -> awake.Ask fails { UsageError } {
+    if rest.len() == 0 { return .Status }
+    if rest.len() == 1 {
+        match rest[0] {
+            "status" => return .Status
+            "on" => return .On
+            "off" => return .Off
+            _ => {}
+        }
+    }
+    if rest.len() == 3 && rest[0] == "on" && rest[1] == "--for" {
+        if awake.parse_length(rest[2]) is .Some(length) { return .For { length } }
+        fail UsageError { message: "--for takes a time such as 2h, 90m or 1h30m, a week at most, not '${rest[2]}'" }
+    }
+    fail UsageError { message: "awake takes on, off or status: riffle awake on [--for 2h]" }
 }
 
 priv fn usage(message: str) -> Command fails { UsageError } { fail UsageError { message: message.clone() } }
@@ -115,6 +139,7 @@ pub fn Command.request(c: Command) -> Option<Request> {
         .List { .. } => .Some(.List)
         .Act { action, window } => .Some(.Act { action, window })
         .Show { shortcut } => .Some(.Show { shortcut })
+        .Awake { ask } => .Some(.Awake { ask })
         .Quit => .Some(.Quit)
         .Daemon | .Settings | .ImportAltTab | .Version | .Help => .None
     }

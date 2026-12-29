@@ -78,3 +78,20 @@ test "a first run copies the earlier folder's settings, except under a test conf
         assert std.sys.Fs.read_text(p.config)? == ""
     }
 }
+
+test "staying awake is remembered until it is turned off" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("riffle")?
+        defer { dir.close() ?? () }
+        let p = Paths { config: "", socket: std.path.join(dir.path(), "sock"), is_test: true }
+        assert load_awake(p) == .Off
+        for s in [awake.State.On, .Until { end: 1_800_000_000, length: 60 }] {
+            assert save_awake(p, s) && load_awake(p) == s
+        }
+        assert save_awake(p, .Off) && load_awake(p) == .Off && !std.sys.Fs.exists(awake_file(p))?
+        assert save_awake(p, .Off)
+        std.sys.Fs.write(awake_file(p), [0xFFu8, 0xFE])?
+        assert load_awake(p) == .Off
+        assert !save_awake(Paths { socket: std.path.join(dir.path(), "gone/sock"), ..p }, .On)
+    }
+}

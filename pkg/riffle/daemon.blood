@@ -15,6 +15,9 @@ priv linear struct Daemon {
     /// Handing a link to its app.
     opener: Option<std.sys.IoChild>
     updates: Updates
+    awake: awake.State
+    /// What makes `awake` true.
+    wakefulness: Option<mac.Wakefulness> = .None
     paths: Paths
     file: ConfigFile
     prefs: prefs.Prefs
@@ -118,6 +121,7 @@ priv fn daemon(paths: Paths, reopened: bool) -> u8 needs { World, std.sys.Signal
         hub, app, paths: paths.clone(), file, bindings, screens, trace: std.sys.Env.var("RIFFLE_TRACE") is .Some(_),
         board: Shared.new_mutex(Board { bindings }), tap: .None, command_tab: .None, settings_child: .None, opener: .None,
         updates: Updates { feed: feed_for(paths), child: .None, not_before: mac.now() + SETTLE_NS },
+        awake: load_awake(paths),
         lang: l10n.choose(p.general.language, mac.languages()), prefs: p,
         state: track.State.new(mac.own_pid()), own_exe: mac.exe_path(), era: control_era(), can_control: false, reopened, can_record: may_record(paths),
         ends_at: if std.sys.Env.var(SECONDS_VAR) is .Some(n) { mac.now() + (std.num.parse_u64(n) ?? 0) * 1_000_000_000 } else { std.u64.MAX },
@@ -137,6 +141,7 @@ priv fn daemon(paths: Paths, reopened: bool) -> u8 needs { World, std.sys.Signal
     }
     let board = d.board.share()
     d.apply_prefs()
+    d.follow_awake()
     d.start()
     // Turning Screen Recording on has macOS quit the app and open it again, which nobody would notice.
     if !d.can_control || reopened || (first_run && !d.can_record) || (d.can_record && setup_pending(d.paths)) { d.show_permissions() }
@@ -249,7 +254,8 @@ priv fn first_look(p: prefs.Prefs, screens: [model.Screen]) -> panel.Look {
 }
 
 priv fn Daemon.close(move d: Daemon) needs { World, std.sys.Process } {
-    let Daemon { hub, app, board, tap, command_tab, settings_child, opener, updates, fresh, .. } = d
+    let Daemon { hub, app, board, tap, command_tab, settings_child, opener, updates, fresh, wakefulness, .. } = d
+    if wakefulness is .Some(w) { w.end() }
     stop_looking(move updates)
     stop_asking(move fresh)
     app.hide(false)
@@ -587,6 +593,31 @@ priv fn Daemon.poll(mut d: Daemon) needs { World, std.sys.Stdio, std.sys.Fs, std
     reap(mut d.settings_child)
     reap(mut d.opener)
     d.follow_updates()
+    d.follow_awake()
+}
+
+/// Puts what the user wants in force: at the start, after a change, and when its time is up. It is written down
+/// before the Mac is held awake, so that no way of ending can forget it.
+priv fn Daemon.want_awake(mut d: Daemon, wanted: awake.State) needs { mac.Sys, std.sys.Fs, std.sys.Stdio } {
+    if wanted != d.awake {
+        d.awake = wanted
+        if !save_awake(d.paths, wanted) { std.sys.Stdio.eprintln("riffle: can't write ${awake_file(d.paths)}") }
+        d.log("awake: ${wanted.text()}")
+    }
+    match d.wakefulness {
+        .None => if wanted != .Off { d.wakefulness = mac.keep_awake("Riffle: Keep Mac Awake") }
+        .Some(w) => if wanted == .Off {
+            w.end()
+            d.wakefulness = .None
+        }
+    }
+}
+
+priv fn Daemon.follow_awake(mut d: Daemon) needs { mac.Sys, std.sys.Clock, std.sys.Fs, std.sys.Stdio } { d.want_awake(d.awake.at(wall_seconds())) }
+
+priv fn Daemon.ask_awake(mut d: Daemon, ask: awake.Ask) needs { mac.Sys, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+    let now = wall_seconds()
+    d.want_awake(d.awake.after(ask, now).at(now))
 }
 
 /// Has the menu offer a newer release, while the settings want that.
@@ -694,7 +725,11 @@ priv fn Daemon.on_notice(mut d: Daemon, n: mac.Notice) needs { World, std.sys.St
         .Woke | .Unlocked => {
             if d.tap is .Some(t) { t.tap.enable() }
             // The network isn't back yet.
-            if n.news is .Woke { d.updates.not_before = mac.now() + SETTLE_NS }
+            if n.news is .Woke {
+                d.updates.not_before = mac.now() + SETTLE_NS
+                // Its time may have come meanwhile.
+                d.next_poll = 0
+            }
         }
         // Asked to quit twice. One that still answers may be asking about unsaved work: let the user see that.
         .Probed { pid, hangs } => if d.quit_asked.contains(pid) {
@@ -1145,7 +1180,7 @@ priv fn Daemon.pick_row(mut d: Daemon, i: u64) needs { World, std.sys.Stdio } {
     d.select(.Some(i))
 }
 
-priv fn Daemon.on_panel(mut d: Daemon, e: panel.Event) needs { World, std.sys.Fs, std.sys.Stdio, std.sys.Process } {
+priv fn Daemon.on_panel(mut d: Daemon, e: panel.Event) needs { World, std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.sys.Process } {
     if d.trace && e is .Menu(_) { d.log("$e") }
     match e {
         .Hover(tile) => {
@@ -1187,13 +1222,16 @@ priv fn Daemon.on_panel(mut d: Daemon, e: panel.Event) needs { World, std.sys.Fs
         }
         .Icon => {
             let from = mac.now()
-            d.app.open_menu()
+            d.app.open_menu(if d.wakefulness is .None { .Off } else {
+                .On { until: if d.awake is .Until { end, .. } { mac.time_text(end, wall_seconds()) } else { "" } }
+            })
             d.log("the menu was open for ${(mac.now() - from) / MS} ms")
         }
         .Menu(.Update) => if d.updates.newer is .Some(v) { d.open_url(v.page()) }
         .Menu(.Show) => { let _ = d.open_for(0) }
         .Menu(.Settings) => d.open_settings()
         .Menu(.Permissions) => d.show_permissions()
+        .Menu(.Awake(ask)) => d.ask_awake(ask)
         .Menu(.Quit) => { d.quitting = true }
         .Grant(.Accessibility) => {
             if mac.ask_control(d.era, d.asked_control) { d.open_url(mac.control_settings(d.era)) }
@@ -1221,7 +1259,7 @@ priv fn Daemon.open_for(mut d: Daemon, slot: u64) -> bool needs { World, std.sys
     true
 }
 
-priv fn Daemon.on_request(mut d: Daemon, r: ipc.Request) -> ipc.Reply needs { World, std.sys.Stdio } {
+priv fn Daemon.on_request(mut d: Daemon, r: ipc.Request) -> ipc.Reply needs { World, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
     match r {
         .List => {
             let apps = d.state.apps()
@@ -1246,6 +1284,12 @@ priv fn Daemon.on_request(mut d: Daemon, r: ipc.Request) -> ipc.Reply needs { Wo
             .Failed { message: "Riffle needs the ${l10n.text(.English, panel.control_name(d.era))} permission first" }
         } else if d.open_for(shortcut) { .Done } else {
             .Failed { message: "shortcut ${shortcut + 1} isn't set up" }
+        }
+        .Awake { ask } => {
+            d.ask_awake(ask)
+            if d.awake != .Off && d.wakefulness is .None {
+                .Failed { message: "macOS doesn't let Riffle keep the Mac awake; it goes on trying" }
+            } else { .Awake { state: d.awake } }
         }
         .Recording { on, pid } => {
             d.settings_pid = pid

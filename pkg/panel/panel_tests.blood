@@ -122,11 +122,24 @@ test "timers fire once, in order of time, and can be replaced" {
 }
 
 test "a newer version is the first item of the menu, and only while there is one" {
-    let with = menu_items(.English, "0.2.0")
-    let without = menu_items(.English, "")
+    let with = menu_items(.English, "0.2.0", .Off)
+    let without = menu_items(.English, "", .Off)
     assert with[0].0 == "Riffle 0.2.0 is available…" && picked(with[0].2) == .Some(.Menu(.Update))
     assert with.len() == without.len() + 2 && with[2].2 == TAG_SHOW
     assert without[0].2 == TAG_SHOW && without.find_index({ i => i.2 == TAG_UPDATE }) is .None
+}
+
+test "the menu says until when it keeps the Mac awake, and offers to stop only then" {
+    for (state, title) in [(Awake.Off, "Keep Mac Awake"), (.On { until: "" }, "Keep Mac Awake"), (.On { until: "17:30" }, "Keep Mac Awake (until 17:30)")] {
+        assert menu_items(.English, "", state)[1].0 == title
+    }
+    let on = awake_items(.English, true)
+    assert on.len() == 6 && awake_items(.English, false).len() == 5
+    assert on[0].0 == "Until I Turn It Off" && picked(on[0].2) == .Some(.Menu(.Awake(.On)))
+    assert on[2].0 == "For 2 Hours" && picked(on[2].2) == .Some(.Menu(.Awake(.For { length: 7200 })))
+    assert on[5].0 == "Turn Off" && picked(on[5].2) == .Some(.Menu(.Awake(.Off)))
+    for (_, ask) in AWAKE { if ask is .For { length } { assert awake.is_length(length) } }
+    assert picked(TAG_AWAKE + 6) is .None && picked(0) is .None
 }
 
 test "the steps name what to pick and what not to, in every language" {
@@ -135,5 +148,23 @@ test "the steps name what to pick and what not to, in every language" {
         assert steps.len() == 4 && steps[0].contains(l10n.text(lang, control_name(.Override)))
         assert steps[2].contains(l10n.text(lang, .OverrideProtections)) && steps[2].contains(l10n.text(lang, .ChooseApps))
         for s in steps { assert !s.contains("{") }
+    }
+}
+
+/// What AppKit makes of the item: its title and check mark, and whether one can turn it off below it.
+priv fn awake_item(awake: Awake) -> (str, str, bool) needs { Kit } {
+    pooled() {
+        let menu = make_menu(Kit.autorelease(Kit.new(class(c"NSObject"))), .English, "", awake)
+        let item = Kit.item_with_tag(menu, TAG_AWAKE) ?? menu
+        let state = Kit.value_for(item, ns("state")) ?? menu
+        let below = Kit.value_for(item, ns("submenu")) ?? menu
+        (text_of(Kit.value_for(item, ns("title")) ?? menu), text_of(Kit.value_for(state, ns("description")) ?? menu), Kit.item_with_tag(below, TAG_AWAKE + 5).is_some())
+    }
+}
+
+test "AppKit takes the submenu, and its check mark" {
+    provide { Kit } {
+        assert awake_item(.Off) == ("Keep Mac Awake", "0", false)
+        assert awake_item(.On { until: "17:30" }) == ("Keep Mac Awake (until 17:30)", "1", true)
     }
 }

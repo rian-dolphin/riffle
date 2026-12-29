@@ -200,6 +200,8 @@ pub shareable extern service Kit {
     @objc("performClick:") priv fn press(b: Obj, sender: Option<Obj>)
     @objc("addItem:") priv fn add_item(m: Obj, i: Obj)
     @objc("addItemWithTitle:action:keyEquivalent:") priv fn add_menu_item(m: Obj, title: Obj, sel: Sel, key: Obj) -> Obj
+    @objc("itemWithTag:") priv fn item_with_tag(m: Obj, tag: i64) -> Option<Obj>
+    @objc("setSubmenu:") priv fn set_submenu(i: Obj, m: Obj)
     @objc("separatorItem") priv fn separator(c: Obj) -> Obj
 
     // Layers, text, colours, images

@@ -32,6 +32,9 @@ test "every command parses" {
     assert parsed(["action", "quit", "7"]) == .Some(.Act { action: .QuitApp, window: id })
     assert parsed(["show"]) == .Some(.Show { shortcut: 0 })
     assert parsed(["show", "3"]) == .Some(.Show { shortcut: 2 })
+    assert parsed(["awake"]) == .Some(.Awake { ask: .Status }) && parsed(["awake", "status"]) == .Some(.Awake { ask: .Status })
+    assert parsed(["awake", "on"]) == .Some(.Awake { ask: .On }) && parsed(["awake", "off"]) == .Some(.Awake { ask: .Off })
+    assert parsed(["awake", "on", "--for", "1h30m"]) == .Some(.Awake { ask: .For { length: 5400 } })
     assert parsed(["import-alttab"]) == .Some(.ImportAltTab)
     assert parsed(["quit"]) == .Some(.Quit)
     for word in ["version", "--version"] { assert parsed([word.clone()]) == .Some(.Version) }
@@ -49,12 +52,19 @@ test "bad arguments say what is wrong" {
     assert complaint(["action", "explode", "3"]).contains("unknown action 'explode'")
     assert complaint(["action", "close"]).contains("riffle action")
     for bad in ["0", "10", "x"] { assert complaint(["show", bad.clone()]).contains("from 1 to 9") }
+    for bad in ["0m", "-1h", "169h", "99999999999999999999h", "soon"] {
+        assert complaint(["awake", "on", "--for", bad.clone()]).contains("such as 2h, 90m or 1h30m, a week at most, not '$bad'")
+    }
+    for bad in ["maybe", "on --for", "on 2h", "off now", "off --for 2h", "on --for 2h 3h"] {
+        assert complaint("awake $bad".split(" ")).contains("on, off or status")
+    }
     assert complaint(["show", "1", "2"]).contains("at most")
 }
 
 test "only the daemon's commands become requests" {
     assert Command.request(.List { json: true }) == .Some(.List)
     assert Command.request(.Show { shortcut: 1 }) == .Some(.Show { shortcut: 1 })
+    assert Command.request(.Awake { ask: .On }) == .Some(.Awake { ask: .On })
     assert Command.request(.Quit) == .Some(.Quit)
     for c in [Command.Daemon, .Settings, .ImportAltTab, .Version, .Help] { assert c.request() == .None }
 }

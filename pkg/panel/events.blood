@@ -34,7 +34,7 @@ pub enum Event {
 }
 
 @derive(Copy, Eq, Show)
-pub enum MenuItem { Update, Show, Settings, Permissions, Quit }
+pub enum MenuItem { Update, Show, Settings, Permissions, Quit, Awake(awake.Ask) }
 
 @derive(Copy, Eq, Show)
 pub enum Permission { Accessibility, ScreenRecording }
@@ -56,6 +56,14 @@ priv const TAG_RECORDING: i64 = 6
 priv const TAG_CLOSED: i64 = 7
 priv const TAG_MENU: i64 = 8
 priv const TAG_UPDATE: i64 = 9
+/// The first of `AWAKE`; the others follow.
+priv const TAG_AWAKE: i64 = 10
+
+/// The submenu of "Keep Mac Awake".
+priv const AWAKE: [(l10n.Key, awake.Ask); 6] = [
+    (.AwakeForever, .On), (.AwakeOneHour, .For { length: 3600 }), (.AwakeTwoHours, .For { length: 7200 }),
+    (.AwakeFourHours, .For { length: 14_400 }), (.AwakeEightHours, .For { length: 28_800 }), (.AwakeOff, .Off),
+]
 
 /// `NSEventType`.
 priv const LEFT_DOWN: u64 = 1
@@ -83,6 +91,8 @@ pub fn wake(code: i64) needs { Kit } {
 }
 
 priv fn picked(tag: i64) -> Option<Event> {
+    let choice = tag - TAG_AWAKE
+    if choice >= 0 && choice < AWAKE.len().to_i64() { return .Some(.Menu(.Awake(AWAKE[choice.to_u64()].1))) }
     match tag {
         TAG_MENU => .Some(.Icon)
         TAG_UPDATE => .Some(.Menu(.Update))

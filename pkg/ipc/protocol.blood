@@ -20,6 +20,7 @@ pub enum Request {
     List
     Act { action: model.WindowAction, window: model.WindowId }
     Show { shortcut: u64 }
+    Awake { ask: awake.Ask }
     /// The settings window, process `pid`, starts or stops recording a shortcut, which has to reach it instead
     /// of us. It says so once when it opens too: its path need not be ours.
     Recording { on: bool, pid: i32 }
@@ -63,6 +64,8 @@ pub fn Row.of(w: model.Window, a: model.App) -> Row {
 pub enum Reply {
     Done
     Windows { rows: Vec<Row> }
+    /// What the daemon really does, not only what was asked of it.
+    Awake { state: awake.State }
     Failed { message: str }
 }
 
@@ -99,6 +102,8 @@ priv struct WireRequest {
     pid: Option<i32> = .None
     @std.Json(omit_empty)
     shortcut: Option<u64> = .None
+    @std.Json(omit_empty)
+    seconds: Option<i64> = .None
 }
 
 @derive(std.Json)
@@ -109,6 +114,9 @@ priv struct WireReply {
     error: str = ""
     @std.Json(omit_empty)
     windows: Option<Vec<Row>> = .None
+    /// As `awake.State.text` writes it.
+    @std.Json(omit_empty)
+    awake: str = ""
 }
 
 priv const OPS: [(str, model.WindowAction); 6] = [
@@ -127,6 +135,12 @@ pub fn encode_request(r: Request) -> str {
         .List => WireRequest { v: VERSION, op: "list" }
         .Quit => WireRequest { v: VERSION, op: "quit" }
         .Show { shortcut } => WireRequest { v: VERSION, op: "show", shortcut: .Some(shortcut) }
+        .Awake { ask } => match ask {
+            .Status => WireRequest { v: VERSION, op: "awake" }
+            .Off => WireRequest { v: VERSION, op: "awake-off" }
+            .On => WireRequest { v: VERSION, op: "awake-on" }
+            .For { length } => WireRequest { v: VERSION, op: "awake-on", seconds: .Some(length) }
+        }
         .Recording { on, pid } => WireRequest { v: VERSION, op: if on { "record" } else { "recorded" }, pid: .Some(pid) }
         .Act { action, window } => WireRequest { v: VERSION, op: op_of(action), window: .Some(window.raw) }
     }
@@ -140,6 +154,13 @@ pub fn decode_request(line: [u8]) -> Request fails { ProtocolError } {
     match wire.op {
         "list" => .List
         "quit" => .Quit
+        "awake" => .Awake { ask: .Status }
+        "awake-off" => .Awake { ask: .Off }
+        "awake-on" => {
+            let .Some(length) = wire.seconds else { return .Awake { ask: .On } }
+            if !awake.is_length(length) { fail ProtocolError.Garbled }
+            .Awake { ask: .For { length } }
+        }
         "record" | "recorded" => {
             let .Some(pid) = wire.pid else { fail ProtocolError.Garbled }
             .Recording { on: wire.op == "record", pid }
@@ -171,6 +192,7 @@ pub fn encode_reply(r: Reply) -> str {
     let wire: WireReply = match r {
         .Done => WireReply { v: VERSION, ok: true }
         .Windows { rows } => WireReply { v: VERSION, ok: true, windows: .Some(rows.clone()) }
+        .Awake { state } => WireReply { v: VERSION, ok: true, awake: state.text() }
         .Failed { message } => WireReply { v: VERSION, ok: false, error: message.clone() }
     }
     std.json.encode(wire)
@@ -181,5 +203,9 @@ pub fn decode_reply(line: [u8]) -> Reply fails { ProtocolError } {
     let text = check_version(line)?
     let wire: WireReply = try { std.json.decode<WireReply>(text)? } catch { std.json.Bad { .. } => fail .Garbled }
     if !wire.ok { return .Failed { message: wire.error.clone() } }
+    if wire.awake != "" {
+        let .Some(state) = awake.parse(wire.awake) else { fail ProtocolError.Garbled }
+        return .Awake { state }
+    }
     if wire.windows is .Some(rows) { .Windows { rows: rows.clone() } } else { .Done }
 }

@@ -24,6 +24,7 @@ priv fn reply_back(r: Reply) -> Option<Reply> {
 test "every request survives the wire" {
     let id = model.WindowId { raw: std.u32.MAX }
     for r in [Request.List, .Quit, .Show { shortcut: 8 }, .Recording { on: true, pid: 7 }, .Recording { on: false, pid: 7 }] { assert back(r) == .Some(r) }
+    for ask in [awake.Ask.Status, .Off, .On, .For { length: 5400 }] { assert back(.Awake { ask }) == .Some(.Awake { ask }) }
     for a in [model.WindowAction.Focus, .Close, .ToggleMinimize, .ToggleFullscreen, .ToggleHideApp, .QuitApp] {
         assert back(.Act { action: a, window: id }) == .Some(.Act { action: a, window: id })
     }
@@ -32,6 +33,7 @@ test "every request survives the wire" {
 
 test "every reply survives the wire" {
     let rows: Vec<Row> = [Row { id: 3, app: "Café \u{7}", title: "one\ntwo \"three\" \\", minimized: true, hidden: true, fullscreen: true, tabbed: true }]
+    for state in [awake.State.Off, .On, .Until { end: 1_800_000_000, length: 60 }] { assert reply_back(.Awake { state }) == .Some(.Awake { state }) }
     for r in [Reply.Done, .Windows { rows: [] }, .Windows { rows: rows }, .Failed { message: "no" }] {
         assert reply_back(r) == .Some(r.clone())
     }
@@ -61,6 +63,12 @@ test "any bytes are refused or read, never a crash" (seed: u64, mut t: std.Tape)
     }
     // Either way of answering is fine; trapping is not.
     assert request_error(line) != .Some(.TooLong)
+}
+
+test "a length nobody can ask for on the command line is refused here too" {
+    for n in ["0", "-60", "604801", "9223372036854775807"] {
+        assert request_error(std.bytes.of_str("{\"v\":1,\"op\":\"awake-on\",\"seconds\":$n}")) == .Some(.Garbled)
+    }
 }
 
 test "a shortcut number no settings can have is refused here" {

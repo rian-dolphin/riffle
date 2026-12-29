@@ -13,6 +13,7 @@ Package {
         Dep { name: "pick" }
         Dep { name: "layout" }
         Dep { name: "update" }
+        Dep { name: "awake" }
         Dep { name: "mac", allow_ffi: true, caps: [.Stdio, .Env, .Clock, .Process, .Scheduler] }
         Dep { name: "panel", allow_ffi: true, caps: [.Stdio, .Env] }
         Dep { name: "ipc", allow_ffi: true, caps: [.Fs, .Net, .Clock] }

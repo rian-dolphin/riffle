@@ -38,7 +38,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Cloc
             .ImportAltTab => import_alttab(paths.config)
             .Version => say("riffle $VERSION\n")
             .Help => say(ipc.HELP)
-            .List { .. } | .Act { .. } | .Show { .. } | .Quit => {
+            .List { .. } | .Act { .. } | .Show { .. } | .Awake { .. } | .Quit => {
                 let .Some(request) = command.request() else { return 2 }
                 ask(paths.socket, request, command == .List { json: true })
             }
@@ -51,13 +51,18 @@ priv fn say(text: str) -> u8 needs { std.sys.Stdio } {
     0
 }
 
-priv fn ask(socket: str, request: ipc.Request, json: bool) -> u8 needs { std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.Poll } {
+priv fn ask(socket: str, request: ipc.Request, json: bool) -> u8 needs { mac.Sys, std.sys.Clock, std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.Poll } {
     let reply = ipc.ask(socket, request, ASK_MS) catch {
         e => .Failed { message: e.message() }
     }
     match reply {
         .Done => 0
         .Windows { rows } => say(if json { "${ipc.format_json(rows)}\n" } else { ipc.format_table(rows) })
+        .Awake { state } => say(match state {
+            .Off => "off\n"
+            .On => "on, until you turn it off\n"
+            .Until { end, .. } => "on until ${mac.time_text(end, wall_seconds())}\n"
+        })
         .Failed { message } => {
             std.sys.Stdio.eprintln("riffle: $message")
             1
