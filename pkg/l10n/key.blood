@@ -231,6 +231,15 @@ pub enum Key {
     MenuSettings
     MenuCheckPermissions
     QuitSwitcher
+    KeepAwake
+    AwakeForever
+    AwakeOneHour
+    AwakeTwoHours
+    AwakeFourHours
+    AwakeEightHours
+    AwakeOff
+    /// `KeepAwake` while it is on until a set time.
+    AwakeUntil
     // Permission window
     PermissionsTitle
     PermissionsGuide
