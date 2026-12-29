@@ -1,0 +1,138 @@
+/// `e2e.awake.main RIFFLE FOLDER`: "Keep Mac Awake" from the command line, as macOS sees it, in daemons with a config
+/// of their own. Takes ten seconds. Shows nothing and presses nothing, so the Mac can be in use. FOLDER has to be
+/// a short path.
+namespace e2e.awake
+
+priv const CONFIG: str = """
+[general]
+menubar_icon_shown = false
+start_at_login = false
+capture_windows_in_background = false
+check_for_updates = false
+
+[[shortcuts]]
+hold = "ctrl+alt"
+next = "f19"
+"""
+
+priv struct Rig { riffle: str, folder: str, env: Vec<str>, failed: u64 = 0 }
+
+priv fn Rig.check(mut r: Rig, what: str, ok: bool) needs { std.sys.Stdio } {
+    if !ok { r.failed += 1 }
+    std.sys.Stdio.eprintln("${if ok { "ok  " } else { "FAIL" }} $what")
+}
+
+/// What `riffle ARGS` prints, or its exit code and complaint.
+priv fn Rig.ask(r: Rig, args: str) -> str needs { std.sys.Process } {
+    let cmd = std.sys.command(r.riffle)
+    cmd.args = args.split(" ")
+    cmd.env = .Some(r.env.clone())
+    let out = std.sys.Process.run(cmd) catch {
+        std.sys.Nonzero { output } => return "${if output.status is .Code { code } { code.to_i64() } else { -1 }}: ${output.stderr}"
+        std.sys.IoError { .. } => return "not run"
+    }
+    out.stdout
+}
+
+/// How many times macOS lists process `pid` as keeping the Mac awake; 99 if it can't be told, or it holds anything else.
+priv fn holds(pid: i32) -> u64 needs { std.sys.Process, std.sys.Stdio } {
+    let cmd = std.sys.command("/usr/bin/pmset")
+    for a in ["-g", "assertions"] { cmd.args.push(a.clone()) }
+    let out = std.sys.Process.run(cmd) catch {
+        std.sys.Nonzero { .. } | std.sys.IoError { .. } => return 99
+    }
+    let n: u64 = 0
+    for l in out.stdout.lines() {
+        if !l.contains("pid $pid(") { continue }
+        std.sys.Stdio.eprintln("     ${l.trim()}")
+        n += if l.contains("PreventUserIdleSystemSleep named: \"Riffle: Keep Mac Awake\"") { 1 } else { 99 }
+    }
+    n
+}
+
+/// A daemon that answers, and what it says of itself.
+priv fn Rig.start(r: Rig) -> (std.sys.IoChild, str) needs { mac.Sys, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let c = e2e.child(r.riffle, [], "${r.folder}/daemon.log", .Some(r.env.clone()))?
+    let said = ""
+    for _ in 0..50 {
+        mac.sleep_ms(100)
+        said = r.ask("awake")
+        if !said.starts_with("1:") { break }
+    }
+    std.sys.Stdio.eprintln("     daemon ${c.pid()}: ${said.trim()}")
+    (c, said)
+}
+
+/// Whether it ended by itself.
+priv fn ended(move c: std.sys.IoChild) -> bool needs { std.sys.Process } {
+    let gone = c.wait_within(5_000_000_000) ?? .None
+    if gone is .Some(_) { let _ = c.close_exit() ?? .Unknown } else { c.abort() }
+    gone is .Some(_)
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let args = std.os.args()
+    if args.len() != 2 { return 2 }
+    let folder = args[1].clone()
+    provide { mac.Sys, e2e.Post } {
+        if !mac.can_control() {
+            std.sys.Stdio.eprintln("not run: without Accessibility every daemon would show its permissions window")
+            return 3
+        }
+        let config = "$folder/config.toml"
+        let file = "$folder/awake"
+        std.sys.Fs.write_atomic(config, std.bytes.of_str(CONFIG))?
+        // No keyboard. No pictures either: killed while it takes one, an app has macOS ask the user about it.
+        for what in ["no-tap", "no-record"] { std.sys.Fs.write_atomic("$config.$what", [])? }
+        // They end by themselves, whatever happens to this program.
+        let r = Rig { riffle: args[0].clone(), folder: folder.clone(), env: ["RIFFLE_CONFIG=$config", "RIFFLE_TRACE=1", "RIFFLE_SECONDS=40"] }
+        for v in ["HOME", "PATH", "TMPDIR", "USER"] { if std.sys.Env.var(v) is .Some(x) { r.env.push("$v=$x") } }
+
+        r.check("without a daemon there is no answer", r.ask("awake on").starts_with("1: riffle: "))
+        r.check("a bad time is refused", r.ask("awake on --for 0m").starts_with("2: riffle: --for takes a time"))
+
+        let (first, said) = r.start()?
+        let pid = first.pid().to_i32()
+        r.check("off to begin with", said == "off\n" && holds(pid) == 0)
+        r.check("on", r.ask("awake on") == "on, until you turn it off\n" && holds(pid) == 1)
+        r.check("on again is still one hold", r.ask("awake on") == "on, until you turn it off\n" && holds(pid) == 1)
+        r.check("off", r.ask("awake off") == "off\n" && holds(pid) == 0 && !(std.sys.Fs.exists(file) ?? true))
+        r.check("for two hours", r.ask("awake on --for 2h").starts_with("on until ") && r.ask("awake status").starts_with("on until ") && holds(pid) == 1)
+        r.check("on, with no end again", r.ask("awake on") == "on, until you turn it off\n" && holds(pid) == 1)
+        let answer = r.ask("quit")
+        r.check("quit ends it", ended(move first) && answer == "")
+        r.check("and lets go", holds(pid) == 0)
+
+        let (second, said) = r.start()?
+        let pid = second.pid().to_i32()
+        r.check("back after a restart", said == "on, until you turn it off\n" && holds(pid) == 1)
+        let _ = e2e.Post.kill(pid, 9)
+        r.check("killed, it lets go", ended(move second) && holds(pid) == 0)
+
+        let (third, said) = r.start()?
+        let pid = third.pid().to_i32()
+        r.check("back after a kill", said == "on, until you turn it off\n" && holds(pid) == 1)
+        e2e.stop(move third)
+        r.check("a signal lets go, and the wish stays", holds(pid) == 0 && (std.sys.Fs.read_text(file) ?? "") == "on")
+
+        // The command line has no times this short.
+        let now = std.time.wall_ns() / 1_000_000_000
+        std.sys.Fs.write_atomic(file, std.bytes.of_str("until ${now + 6} 3600"))?
+        let (fourth, said) = r.start()?
+        let pid = fourth.pid().to_i32()
+        r.check("a time still running goes on", said.starts_with("on until ") && holds(pid) == 1)
+        mac.sleep_ms(7500)
+        r.check("its end ends it", holds(pid) == 0 && r.ask("awake") == "off\n" && !(std.sys.Fs.exists(file) ?? true))
+        e2e.stop(move fourth)
+
+        for (what, text) in [("a time that is over", "until ${now - 60} 3600"), ("a damaged file", "until tomorrow")] {
+            std.sys.Fs.write_atomic(file, std.bytes.of_str(text))?
+            let (c, said) = r.start()?
+            let pid = c.pid().to_i32()
+            r.check("$what means off", said == "off\n" && holds(pid) == 0)
+            e2e.stop(move c)
+        }
+        std.sys.Stdio.eprintln("${r.failed} failed")
+        if r.failed == 0 { 0 } else { 1 }
+    }
+}
