@@ -1,0 +1,93 @@
+/// "Keep Mac Awake", without the Mac. Times are whole seconds of the calendar's clock, as `mac.now` stands still
+/// while the Mac sleeps.
+namespace awake
+
+/// What the user wants, and what its file says.
+@derive(Copy, Eq, Show)
+pub enum State {
+    Off
+    /// Until it is turned off.
+    On
+    /// Never more than `length` from now: see `State.at`.
+    Until { end: i64, length: i64 }
+}
+
+/// What the menu and the command line can ask for. A `length` is one `is_length` allows.
+@derive(Copy, Eq, Show)
+pub enum Ask { Status, Off, On, For { length: i64 } }
+
+/// A week. Whoever wants more wants no end.
+priv const LONGEST: i64 = 604_800
+
+pub fn is_length(seconds: i64) -> bool { seconds > 0 && seconds <= LONGEST }
+
+/// A plain decimal number that is no more than `max`.
+priv fn number(text: str, max: i64) -> Option<i64> {
+    if text.is_empty() { return .None }
+    let n: i64 = 0
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c < '0' || c > '9' { return .None }
+        n = n * 10 + (c - '0').to_i64()
+        if n > max { return .None }
+    }
+    .Some(n)
+}
+
+/// The seconds in `2h`, `90m` or `1h30m`, if that is a length to stay awake for.
+pub fn parse_length(text: str) -> Option<i64> {
+    let total: i64 = 0
+    let rest = text.clone()
+    for (unit, seconds) in [("h", 3600i64), ("m", 60i64)] {
+        let .Ok(at) = (try rest.find(unit)) else { continue }
+        let .Some(n) = number(rest[0..at].clone(), LONGEST) else { return .None }
+        total += n * seconds
+        rest = rest[at + 1..].clone()
+    }
+    if rest.is_empty() && is_length(total) { .Some(total) } else { .None }
+}
+
+/// `s` once `ask` is carried out.
+pub fn State.after(s: State, ask: Ask, now: i64) -> State {
+    match ask {
+        .Status => s
+        .Off => .Off
+        .On => .On
+        .For { length } => .Until { end: now + length, length }
+    }
+}
+
+/// What is left of `s`: nothing once its end has come. With the clock set back, the end would be further away
+/// than was asked for; then the whole length starts again, so a wrong clock can't keep the Mac awake for years.
+pub fn State.at(s: State, now: i64) -> State {
+    match s {
+        .Until { end, .. } if end <= now => .Off
+        .Until { end, length } if end - length > now => .Until { end: now + length, length }
+        _ => s
+    }
+}
+
+/// For the state file and the socket.
+pub fn State.text(s: State) -> str {
+    match s {
+        .Off => "off"
+        .On => "on"
+        .Until { end, length } => "until $end $length"
+    }
+}
+
+/// `.None` for anything `State.text` doesn't write.
+pub fn parse(text: str) -> Option<State> {
+    let parts = text.trim().split(" ")
+    if parts.len() == 3 && parts[0] == "until" {
+        // The year 9999.
+        let .Some(end) = number(parts[1], 253_402_300_799) else { return .None }
+        let .Some(length) = number(parts[2], LONGEST) else { return .None }
+        return if is_length(length) { .Some(.Until { end, length }) } else { .None }
+    }
+    match text.trim() {
+        "off" => .Some(.Off)
+        "on" => .Some(.On)
+        _ => .None
+    }
+}

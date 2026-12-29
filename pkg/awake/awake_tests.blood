@@ -1,0 +1,50 @@
+namespace awake
+
+test "lengths" {
+    assert parse_length("2h") == .Some(7200) && parse_length("90m") == .Some(5400) && parse_length("1h30m") == .Some(5400)
+    assert parse_length("0h5m") == .Some(300) && parse_length("168h") == .Some(LONGEST)
+    for bad in [
+        "", "h", "m", "2", "0", "0h", "0m", "0h0m", "-1h", "+1h", "1.5h", "2h30", "30m1h", "1h1h", "1m1m", "1hm", "h5m", " 2h", "2 h", "2H", "2d", "90s", "٢h",
+        "169h", "168h1m", "10081m", "99999999999999999999h", "1h99999999999999999999m", "forever",
+    ] { assert parse_length(bad) is .None }
+}
+
+test "a state survives its file" {
+    for s in [State.Off, .On, .Until { end: 1_800_000_000, length: 3600 }] {
+        assert parse(s.text()) == .Some(s) && parse("${s.text()}\n") == .Some(s)
+    }
+}
+
+test "a damaged file says nothing" {
+    let whole = State.Until { end: 1_800_000_000, length: 604_800 }.text()
+    for bad in [
+        "", " ", "ON", "on on", "until", "until 5", "until 1800000000 0", "until 1800000000 604801", "until -5 60", "until x 60", "until  5 60",
+        "until 1800000000 60 7", "until 99999999999999999999 60", "{\"on\":true}",
+    ] { assert parse(bad) is .None }
+    // Cut off anywhere, it is refused or already over.
+    for n in 0..whole.len() {
+        if parse(whole[0..n].clone()) is .Some(s) && s is .Until { length, .. } { assert length < 604_800 }
+    }
+}
+
+test "it ends at its end, however long the Mac slept" {
+    let s = State.Off.after(.For { length: 3600 }, 1000)
+    assert s == .Until { end: 4600, length: 3600 }
+    assert s.at(1000) == s && s.at(4599) == s
+    assert s.at(4600) == .Off && s.at(1_000_000) == .Off
+    assert State.On.at(1_000_000) == .On && State.Off.at(0) == .Off
+}
+
+test "a clock set back never makes it longer than was asked for" {
+    let s = State.Off.after(.For { length: 3600 }, 100_000)
+    assert s.at(99_999) == .Until { end: 103_599, length: 3600 }
+    assert s.at(101_000) == s
+    assert s.at(0) == .Until { end: 3600, length: 3600 }
+    assert s.at(0).at(3600) == .Off
+}
+
+test "asking" {
+    let timed = State.Until { end: 50, length: 40 }
+    assert timed.after(.Status, 20) == timed && timed.after(.On, 20) == .On && timed.after(.Off, 20) == .Off
+    assert State.On.after(.For { length: 60 }, 20) == .Until { end: 80, length: 60 }
+}

@@ -1,0 +1,6 @@
+/// `awake`: whether the Mac is to be kept awake, until when, and how that is written down.
+Package {
+    name: "awake"
+    version: "0.1.0"
+    caps: []
+}
