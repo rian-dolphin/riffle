@@ -68,6 +68,8 @@ ignore = "fullscreen"
 
 ## Keep Mac Awake
 
+Not in the 0.1.1 download yet: until the next release, [build it](#build-and-install) to have it.
+
 In the menu-bar icon's menu: until you turn it off, or for 1, 2, 4 or 8 hours. The item has a check mark while Riffle
 really keeps the Mac awake, and says until when. `riffle awake on --for 1h30m` does the same with any time up to a week.
 
