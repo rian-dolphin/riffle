@@ -4,7 +4,7 @@
 /// - `live tap`: posts F19 presses to a tap that swallows them, and prints touches; three seconds.
 /// - `live hotkeys`: takes and gives back the system's Command-Tab. `live hotkeys crash` dies holding it.
 /// - `live facts`: permissions, layout, secure input.
-namespace mac.live
+namespace tools.live
 
 priv const MS: u64 = 1_000_000
 

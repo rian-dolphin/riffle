@@ -3,7 +3,6 @@
 Package {
     name: "mac"
     version: "0.1.0"
-    entry: "mac.probe.main"
     caps: [.Stdio, .Env, .Clock, .Process, .Scheduler]
     deps: [Dep { name: "model" }]
     ffi: Ffi {

@@ -4,7 +4,7 @@
 ///   windows, and thumbnail timings.
 /// - `probe watch [seconds]`: notices as they arrive.
 /// - `probe soak [rounds]`: repeats every read, for a leak check from outside (`ps -o rss`, `leaks`).
-namespace mac.probe
+namespace tools.probe
 
 priv const MS: u64 = 1_000_000
 

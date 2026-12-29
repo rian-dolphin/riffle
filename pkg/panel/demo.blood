@@ -1,4 +1,4 @@
-/// `panel.demo.main`: shows the switcher with made-up windows, saves a picture of it, and exits.
+/// `tools.demo.main`: shows the switcher with made-up windows, saves a picture of it, and exits.
 ///
 ///     demo STYLE THEME TILES OUT.png [small|large|search|type|rtl|contrast|hover|mouse|drop|preview|menu|quick|bench [long|fresh]]...
 ///     demo permissions OUT.png [MACOS] [LANGUAGE] [controls|limited|records]...
@@ -10,7 +10,7 @@
 namespace panel
 
 /// What the demo needs and the panel doesn't: making pictures and saving them.
-priv extern service Draw {
+pub extern service Draw {
     @objc("dataWithBytes:length:") fn data(c: Obj, @ptr b: [u8], n: u64) -> Obj
     fn provider(d: Obj) -> Obj = "CGDataProviderCreateWithCFData"
     fn rgb() -> Obj = "CGColorSpaceCreateDeviceRGB"
@@ -248,7 +248,7 @@ priv fn demo_permissions(args: Vec<str>) needs { Native, Draw, std.sys.Stdio } {
     save([w], to_appkit(model.Rect { x: r.x, y: r.y, w: r.w, h: r.h }), args.get(1) ?? "permissions.png")
 }
 
-priv fn demo_run(args: Vec<str>) needs { Native, Draw, std.sys.Stdio } {
+pub fn demo_run(args: Vec<str>) needs { Native, Draw, std.sys.Stdio } {
     if args.contains("permissions") { return demo_permissions(args) }
     let look = demo_look(args.get(0) ?? "thumbnails", args.get(1) ?? "dark", if args.contains("small") { .Small } else if args.contains("large") { .Large } else { .Medium })
     look.high_contrast = args.contains("contrast")
@@ -398,11 +398,4 @@ priv fn demo_run(args: Vec<str>) needs { Native, Draw, std.sys.Stdio } {
     a.hide(true)
     spend(mut a, 0.3)
     std.sys.Stdio.eprintln("after hide: visible ${Kit.is_visible(a.window)}")
-}
-
-namespace panel.demo
-
-pub fn main() needs { std.sys.Stdio, std.sys.Env } {
-    let args = std.os.args()
-    provide { panel.Native, panel.Draw } { panel.demo_run(args) }
 }

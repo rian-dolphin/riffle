@@ -1,4 +1,4 @@
-/// What `mac.live` needs from inside the package: things the app itself must never do.
+/// What `tools.live` needs from inside the package: things the app itself must never do.
 namespace mac
 
 /// Posts one press and release of F19, which no keyboard shortcut uses.
