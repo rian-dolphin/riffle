@@ -88,8 +88,9 @@ OS notices -> mac.Notice -> track.Event -> track.reduce -> effects, run after th
 - **Keep Mac Awake** is one `PreventUserIdleSystemSleep` assertion, which macOS ends with the process. What the user wants
   is in the file `awake` beside the socket, there only while it is on: quitting leaves it, and the next start takes the
   assertion again, before and without the permission to control apps. The end is a time of the calendar, looked at once a
-  second and after waking; if the clock is set back, at most the length asked for starts again. The menu and
-  `riffle awake` call it on only while the assertion is held; one that is refused is tried again every second.
+  second; if the clock is set back, at most the length asked for starts again. The menu and `riffle awake` call it on
+  only while the assertion is held. One that is refused (a dash in the menu), or a file that can't be changed, is tried
+  again every second.
 - **The permission to control apps** has a new name and place since macOS 27, and another since 27.3; `model.ControlEra`
   says which applies. Up to 26 a click on Grant brings macOS's prompt, and System Settings only when there can't be one.
   From 27 on it always does both, as the prompt may not come; from 27.3 on, asking is what lists Riffle under "Recently

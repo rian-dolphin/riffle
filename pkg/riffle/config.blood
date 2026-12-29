@@ -43,10 +43,14 @@ priv fn awake_file(p: Paths) -> str { std.path.join(std.path.parent(p.socket) ??
 /// Off if there is no file, or one that makes no sense.
 priv fn load_awake(p: Paths) -> awake.State needs { std.sys.Fs } { awake.parse(std.sys.Fs.read_text(awake_file(p)) ?? "") ?? .Off }
 
+/// To the disk itself, so that a power cut brings neither state back. False when it may not be there.
 priv fn save_awake(p: Paths, s: awake.State) -> bool needs { std.sys.Fs } {
     let path = awake_file(p)
     try {
-        if s != .Off { std.sys.Fs.write_atomic(path, std.bytes.of_str(s.text()))? } else if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? }
+        if s != .Off { std.sys.Fs.write_durable(path, std.bytes.of_str(s.text()), .Stable)? } else {
+            if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? }
+            std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(std.path.parent(path) ?? "."))?
+        }
         true
     } catch { std.sys.IoError { .. } => false }
 }

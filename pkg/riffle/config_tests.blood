@@ -92,6 +92,12 @@ test "staying awake is remembered until it is turned off" {
         assert save_awake(p, .Off)
         std.sys.Fs.write(awake_file(p), [0xFFu8, 0xFE])?
         assert load_awake(p) == .Off
+        std.sys.Fs.remove(awake_file(p))?
+        std.sys.Fs.create_dir(awake_file(p))?
+        assert !save_awake(p, .On)
+        // An empty folder goes like a file does.
+        std.sys.write_text(std.path.join(awake_file(p), "x"), "")?
+        assert !save_awake(p, .Off) && load_awake(p) == .Off
         assert !save_awake(Paths { socket: std.path.join(dir.path(), "gone/sock"), ..p }, .On)
     }
 }

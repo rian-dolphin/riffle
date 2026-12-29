@@ -16,6 +16,8 @@ priv linear struct Daemon {
     opener: Option<std.sys.IoChild>
     updates: Updates
     awake: awake.State
+    /// Its file says the same.
+    awake_saved: bool = true
     /// What makes `awake` true.
     wakefulness: Option<mac.Wakefulness> = .None
     paths: Paths
@@ -597,12 +599,17 @@ priv fn Daemon.poll(mut d: Daemon) needs { World, std.sys.Stdio, std.sys.Fs, std
 }
 
 /// Puts what the user wants in force: at the start, after a change, and when its time is up. It is written down
-/// before the Mac is held awake, so that no way of ending can forget it.
-priv fn Daemon.want_awake(mut d: Daemon, wanted: awake.State) needs { mac.Sys, std.sys.Fs, std.sys.Stdio } {
-    if wanted != d.awake {
+/// before the Mac is held awake, so that no way of ending can forget it; with `save` even if nothing seems to change.
+priv fn Daemon.want_awake(mut d: Daemon, wanted: awake.State, save: bool) needs { mac.Sys, std.sys.Fs, std.sys.Stdio } {
+    let changed = wanted != d.awake
+    if changed {
         d.awake = wanted
-        if !save_awake(d.paths, wanted) { std.sys.Stdio.eprintln("riffle: can't write ${awake_file(d.paths)}") }
         d.log("awake: ${wanted.text()}")
+    }
+    if save || changed || !d.awake_saved {
+        let saved = save_awake(d.paths, wanted)
+        if !saved && d.awake_saved { std.sys.Stdio.eprintln("riffle: can't change ${awake_file(d.paths)}; trying again every second") }
+        d.awake_saved = saved
     }
     match d.wakefulness {
         .None => if wanted != .Off { d.wakefulness = mac.keep_awake("Riffle: Keep Mac Awake") }
@@ -613,11 +620,11 @@ priv fn Daemon.want_awake(mut d: Daemon, wanted: awake.State) needs { mac.Sys, s
     }
 }
 
-priv fn Daemon.follow_awake(mut d: Daemon) needs { mac.Sys, std.sys.Clock, std.sys.Fs, std.sys.Stdio } { d.want_awake(d.awake.at(wall_seconds())) }
+priv fn Daemon.follow_awake(mut d: Daemon) needs { mac.Sys, std.sys.Clock, std.sys.Fs, std.sys.Stdio } { d.want_awake(d.awake.at(wall_seconds()), false) }
 
 priv fn Daemon.ask_awake(mut d: Daemon, ask: awake.Ask) needs { mac.Sys, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
     let now = wall_seconds()
-    d.want_awake(d.awake.after(ask, now).at(now))
+    d.want_awake(d.awake.after(ask, now).at(now), ask != .Status)
 }
 
 /// Has the menu offer a newer release, while the settings want that.
@@ -725,11 +732,7 @@ priv fn Daemon.on_notice(mut d: Daemon, n: mac.Notice) needs { World, std.sys.St
         .Woke | .Unlocked => {
             if d.tap is .Some(t) { t.tap.enable() }
             // The network isn't back yet.
-            if n.news is .Woke {
-                d.updates.not_before = mac.now() + SETTLE_NS
-                // Its time may have come meanwhile.
-                d.next_poll = 0
-            }
+            if n.news is .Woke { d.updates.not_before = mac.now() + SETTLE_NS }
         }
         // Asked to quit twice. One that still answers may be asking about unsaved work: let the user see that.
         .Probed { pid, hangs } => if d.quit_asked.contains(pid) {
@@ -1222,7 +1225,7 @@ priv fn Daemon.on_panel(mut d: Daemon, e: panel.Event) needs { World, std.sys.Cl
         }
         .Icon => {
             let from = mac.now()
-            d.app.open_menu(if d.wakefulness is .None { .Off } else {
+            d.app.open_menu(if d.wakefulness is .None { if d.awake == .Off { .Off } else { .Refused } } else {
                 .On { until: if d.awake is .Until { end, .. } { mac.time_text(end, wall_seconds()) } else { "" } }
             })
             d.log("the menu was open for ${(mac.now() - from) / MS} ms")
@@ -1289,6 +1292,8 @@ priv fn Daemon.on_request(mut d: Daemon, r: ipc.Request) -> ipc.Reply needs { Wo
             d.ask_awake(ask)
             if d.awake != .Off && d.wakefulness is .None {
                 .Failed { message: "macOS doesn't let Riffle keep the Mac awake; it goes on trying" }
+            } else if ask != .Status && !d.awake_saved {
+                .Failed { message: "done, but ${awake_file(d.paths)} can't be changed: a restart of Riffle would undo it. It goes on trying" }
             } else { .Awake { state: d.awake } }
         }
         .Recording { on, pid } => {
