@@ -40,7 +40,7 @@ identity=${SIGN_IDENTITY:--}
 app="$out/Riffle.app"
 
 if [ -z "$binary" ]; then
-	command -v blood >/dev/null 2>&1 || { echo "bundle.sh: blood not found on PATH (need Blood 0.0.26)" >&2; exit 1; }
+	command -v blood >/dev/null 2>&1 || { echo "bundle.sh: blood not found on PATH (need Blood 0.0.28)" >&2; exit 1; }
 	binary="$root/build/riffle"
 	mkdir -p "$root/build"
 	echo "building riffle.main (release) -> $binary"
