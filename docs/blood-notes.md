@@ -76,6 +76,12 @@ It fetches at the toolchain's tag and builds first time (`Dep { name: "ui", sour
   `text_align: .Some(.Left)` draws every line, and CoreText still puts Hebrew and Arabic flush right.
   Fixed upstream after 0.0.26 (our #8089): with the next release, try taking it out.
 
+## A bundle with `LSUIElement` gets no Dock icon for its `ui` windows
+
+Since 0.0.27 `ui` takes its activation policy from the bundle, so `riffle settings` would have no Dock icon, menu bar or place
+in Cmd-Tab. `settings.run` calls `set_dock_icon_visible(true)` once the window is open. An unbundled program doesn't show the
+difference.
+
 ## AppKit from Blood (`pkg/panel`)
 
 - No shim: an `NSPanel` subclass, a view with drag-and-drop methods and a menu target are `objc_allocateClassPair` + `class_addMethod` with `@c_fn`s. `objc.ClassBuilder` can't be used outside the Blood repo: `add_method` needs `std.Unsafe`, which a fetched package may never hold (`service_wiring` in 0.0.23).

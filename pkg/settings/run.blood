@@ -106,6 +106,8 @@ pub fn run(move options: Options, alttab: () -> Option<str>, recording: (bool) -
                 }
             })
         {
+            // `ui` starts a bundle with `LSUIElement`, as Riffle's is, with no Dock icon, menu bar or place in Cmd-Tab.
+            if !opened { let _ = runner.with_window(ui.app.MAIN, { mut w => let _ = w.set_dock_icon_visible(true) }) }
             opened = true
         }
         if !opened && runner.open_error_count() > 0 { 2 } else { 0 }
