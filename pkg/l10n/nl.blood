@@ -139,7 +139,7 @@ priv fn dutch(k: Key) -> str {
         .AccessibilityWhy => "Riffle heeft deze toestemming nodig om vensters voor je naar voren te halen."
         .OverrideWhy => "Riffle gebruikt dit om je toetscombinatie op te merken en vensters naar voren te halen. macOS toont dezelfde waarschuwingen bij elke app die dit nodig heeft."
         .OverrideLimited => "Riffle is beperkt tot enkele apps. Selecteer het in de lijst, klik op − om het te verwijderen en voeg het opnieuw toe:"
-        .OverrideOpen => "Open ‘{permission}’ en klik op +."
+        .OverrideOpen => "Open ‘{permission}’. Staat Riffle al in de lijst, selecteer het dan en klik op − om het te verwijderen. Klik daarna op +."
         .OverridePick => "Kies Riffle onder ‘{recent}’ of in de map Apps."
         .OverrideChoose => "Kies ‘{override}’, niet ‘{choose}’, want dat beperkt Riffle tot gekozen apps."
         .OverrideConfirm => "Klik bij elke waarschuwing op OK, daarna op ‘Sta toe’, en bevestig met Touch ID of je wachtwoord."

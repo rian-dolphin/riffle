@@ -139,7 +139,7 @@ priv fn turkish(k: Key) -> str {
         .AccessibilityWhy => "Riffle’ın pencereleri sizin için öne getirmesi için bu izin gerekir."
         .OverrideWhy => "Riffle bunu kısayolunuzu algılamak ve pencereleri öne getirmek için kullanır. macOS, buna ihtiyaç duyan her uygulama için aynı uyarıları gösterir."
         .OverrideLimited => "Riffle bazı uygulamalarla sınırlı. Listede seçin, − ile kaldırın, ardından yeniden ekleyin:"
-        .OverrideOpen => "“{permission}” bölümünü açın ve + düğmesini tıklayın."
+        .OverrideOpen => "“{permission}” bölümünü açın. Riffle zaten listedeyse seçin ve − düğmesini tıklayarak kaldırın. Ardından + düğmesini tıklayın."
         .OverridePick => "“{recent}” altında veya Uygulamalar klasöründe Riffle’ı seçin."
         .OverrideChoose => "“{choose}” seçeneğini değil, “{override}” seçeneğini belirleyin; diğeri Riffle’ı seçilen uygulamalarla sınırlar."
         .OverrideConfirm => "Her uyarıda Tamam’ı, ardından İzin Ver’i tıklayın ve Touch ID veya parolanızla onaylayın."

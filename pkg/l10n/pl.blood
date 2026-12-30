@@ -139,7 +139,7 @@ priv fn polish(k: Key) -> str {
         .AccessibilityWhy => "Riffle potrzebuje tego uprawnienia, aby przenosić okna na pierwszy plan."
         .OverrideWhy => "Riffle używa tego, aby wykrywać Twój skrót i przenosić okna na pierwszy plan. macOS pokazuje te same ostrzeżenia przy każdej aplikacji, która tego potrzebuje."
         .OverrideLimited => "Riffle ma dostęp tylko do niektórych aplikacji. Zaznacz go na liście, kliknij −, aby go usunąć, i dodaj ponownie:"
-        .OverrideOpen => "Otwórz „{permission}” i kliknij +."
+        .OverrideOpen => "Otwórz „{permission}”. Jeśli Riffle jest już na liście, zaznacz go i kliknij −, aby go usunąć. Potem kliknij +."
         .OverridePick => "Wybierz Riffle w sekcji „{recent}” lub w folderze Aplikacje."
         .OverrideChoose => "Wybierz „{override}”, a nie „{choose}”, co ograniczyłoby Riffle do wybranych aplikacji."
         .OverrideConfirm => "Kliknij OK przy każdym ostrzeżeniu, potem Pozwól, i potwierdź przez Touch ID lub hasłem."

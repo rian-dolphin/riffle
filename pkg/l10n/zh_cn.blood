@@ -139,7 +139,7 @@ priv fn chinese_simplified(k: Key) -> str {
         .AccessibilityWhy => "Riffle 需要此权限才能为你将窗口切换到前台。"
         .OverrideWhy => "Riffle 用此权限来识别你的快捷键，并将窗口切换到前台。对于每个需要此权限的应用，macOS 都会显示同样的警告。"
         .OverrideLimited => "Riffle 目前只能用于部分应用。请在列表中选中它，点按 − 将其移除，然后重新添加："
-        .OverrideOpen => "打开“{permission}”，然后点按 +。"
+        .OverrideOpen => "打开“{permission}”。如果 Riffle 已在列表中，请选中它，点按 − 将其移除。然后点按 +。"
         .OverridePick => "在“{recent}”下或“应用程序”文件夹中选择 Riffle。"
         .OverrideChoose => "选择“{override}”，不要选择“{choose}”，否则 Riffle 只能用于所选的应用。"
         .OverrideConfirm => "在每个警告中点按“好”，再点按“允许”，然后用触控 ID 或密码确认。"

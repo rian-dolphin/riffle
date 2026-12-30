@@ -139,7 +139,7 @@ priv fn portuguese_brazil(k: Key) -> str {
         .AccessibilityWhy => "O Riffle precisa desta permissão para trazer as janelas para a frente."
         .OverrideWhy => "O Riffle usa isto para detectar seu atalho e trazer as janelas para a frente. O macOS mostra os mesmos avisos para todo app que precisa desta permissão."
         .OverrideLimited => "O Riffle está limitado a alguns apps. Selecione-o na lista, clique em − para removê-lo e adicione-o de novo:"
-        .OverrideOpen => "Abra “{permission}” e clique em +."
+        .OverrideOpen => "Abra “{permission}”. Se o Riffle já estiver na lista, selecione-o e clique em − para removê-lo. Depois clique em +."
         .OverridePick => "Escolha o Riffle em “{recent}” ou na pasta Aplicativos."
         .OverrideChoose => "Escolha “{override}”, e não “{choose}”, que limitaria o Riffle aos apps escolhidos."
         .OverrideConfirm => "Clique em OK em cada aviso, depois em Permitir, e confirme com o Touch ID ou sua senha."

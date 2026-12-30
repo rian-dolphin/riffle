@@ -139,7 +139,7 @@ priv fn german(k: Key) -> str {
         .AccessibilityWhy => "Riffle benötigt diese Berechtigung, um Fenster für dich in den Vordergrund zu holen."
         .OverrideWhy => "Riffle erkennt damit deinen Kurzbefehl und holt Fenster in den Vordergrund. macOS zeigt dieselben Warnungen bei jeder App, die diese Berechtigung braucht."
         .OverrideLimited => "Riffle ist auf einige Apps beschränkt. Wähle es in der Liste aus, entferne es mit − und füge es neu hinzu:"
-        .OverrideOpen => "Öffne „{permission}“ und klicke auf +."
+        .OverrideOpen => "Öffne „{permission}“. Falls Riffle bereits in der Liste steht, wähle es aus und entferne es mit −. Klicke dann auf +."
         .OverridePick => "Wähle Riffle unter „{recent}“ oder im Ordner „Programme“."
         .OverrideChoose => "Wähle „{override}“, nicht „{choose}“, denn das würde Riffle auf ausgewählte Apps beschränken."
         .OverrideConfirm => "Klicke bei jeder Warnung auf „OK“, dann auf „Erlauben“, und bestätige mit Touch ID oder deinem Passwort."

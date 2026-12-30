@@ -139,7 +139,7 @@ priv fn swedish(k: Key) -> str {
         .AccessibilityWhy => "Riffle behöver den här behörigheten för att ta fram fönster åt dig."
         .OverrideWhy => "Riffle använder detta för att märka ditt kortkommando och ta fram fönster. macOS visar samma varningar för alla appar som behöver det."
         .OverrideLimited => "Riffle är begränsat till vissa appar. Markera det i listan, klicka på − för att ta bort det och lägg till det igen:"
-        .OverrideOpen => "Öppna ”{permission}” och klicka på +."
+        .OverrideOpen => "Öppna ”{permission}”. Om Riffle redan finns i listan markerar du det och klickar på − för att ta bort det. Klicka sedan på +."
         .OverridePick => "Välj Riffle under ”{recent}” eller i mappen Appar."
         .OverrideChoose => "Välj ”{override}”, inte ”{choose}”, som skulle begränsa Riffle till valda appar."
         .OverrideConfirm => "Klicka på OK vid varje varning, sedan på Tillåt, och bekräfta med Touch ID eller ditt lösenord."

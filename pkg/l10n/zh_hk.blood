@@ -139,7 +139,7 @@ priv fn chinese_hong_kong(k: Key) -> str {
         .AccessibilityWhy => "Riffle 需要此權限才能為你將視窗移到前面。"
         .OverrideWhy => "Riffle 使用此權限來偵測你的快捷鍵，並將視窗移到前面。對於每個需要此權限的 App，macOS 都會顯示相同的警告。"
         .OverrideLimited => "Riffle 目前只能用於部分 App。請在列表中選取它，按一下 − 將其移除，然後重新加入："
-        .OverrideOpen => "打開「{permission}」，然後按一下 +。"
+        .OverrideOpen => "打開「{permission}」。如果 Riffle 已在列表中，請選取它，按一下 − 將其移除。然後按一下 +。"
         .OverridePick => "在「{recent}」下方或「應用程式」檔案夾中選擇 Riffle。"
         .OverrideChoose => "選擇「{override}」，不要選擇「{choose}」，否則 Riffle 只能用於所選的 App。"
         .OverrideConfirm => "在每個警告中按一下「好」，再按一下「允許」，然後使用 Touch ID 或密碼確認。"

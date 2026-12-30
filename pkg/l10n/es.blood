@@ -139,7 +139,7 @@ priv fn spanish(k: Key) -> str {
         .AccessibilityWhy => "Riffle necesita este permiso para traer las ventanas al frente."
         .OverrideWhy => "Riffle lo usa para detectar tu atajo y traer las ventanas al frente. macOS muestra las mismas advertencias con todas las apps que lo necesitan."
         .OverrideLimited => "Riffle está limitado a algunas apps. Selecciónalo en la lista, haz clic en − para quitarlo y añádelo de nuevo:"
-        .OverrideOpen => "Abre “{permission}” y haz clic en +."
+        .OverrideOpen => "Abre “{permission}”. Si Riffle ya está en la lista, selecciónalo y haz clic en − para quitarlo. Luego haz clic en +."
         .OverridePick => "Elige Riffle en “{recent}” o en la carpeta Aplicaciones."
         .OverrideChoose => "Elige “{override}”, no “{choose}”, que limitaría Riffle a las apps elegidas."
         .OverrideConfirm => "Haz clic en Aceptar en cada advertencia, luego en Permitir, y confirma con Touch ID o tu contraseña."

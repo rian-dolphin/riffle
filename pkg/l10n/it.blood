@@ -139,7 +139,7 @@ priv fn italian(k: Key) -> str {
         .AccessibilityWhy => "Riffle ha bisogno di questo permesso per portare le finestre in primo piano."
         .OverrideWhy => "Riffle lo usa per rilevare la tua abbreviazione e portare le finestre in primo piano. macOS mostra gli stessi avvisi per ogni app che ne ha bisogno."
         .OverrideLimited => "Riffle è limitato ad alcune app. Selezionalo nell’elenco, fai clic su − per rimuoverlo, poi aggiungilo di nuovo:"
-        .OverrideOpen => "Apri “{permission}” e fai clic su +."
+        .OverrideOpen => "Apri “{permission}”. Se Riffle è già nell’elenco, selezionalo e fai clic su − per rimuoverlo. Poi fai clic su +."
         .OverridePick => "Scegli Riffle in “{recent}” o nella cartella Applicazioni."
         .OverrideChoose => "Scegli “{override}”, non “{choose}”, che limiterebbe Riffle alle app scelte."
         .OverrideConfirm => "Fai clic su OK a ogni avviso, poi su Consenti, e conferma con Touch ID o la tua password."

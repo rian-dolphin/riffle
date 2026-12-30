@@ -267,7 +267,7 @@ priv fn english(k: Key) -> str {
         .AccessibilityWhy => "Riffle requires this permission to focus windows for you."
         .OverrideWhy => "Riffle uses this to notice your shortcut and to bring windows to the front. macOS shows the same warnings for every app that needs it."
         .OverrideLimited => "Riffle is limited to some apps. Select it in the list, click − to remove it, then add it again:"
-        .OverrideOpen => "Open “{permission}” and click +."
+        .OverrideOpen => "Open “{permission}”. If Riffle is already listed, select it and click − to remove it. Then click +."
         .OverridePick => "Pick Riffle under “{recent}” or in the Applications folder."
         .OverrideChoose => "Choose “{override}”, not “{choose}”, which would limit Riffle to the apps you pick."
         .OverrideConfirm => "Click OK on each warning, then Allow, and confirm with Touch ID or your password."
