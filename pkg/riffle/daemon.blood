@@ -397,11 +397,15 @@ priv fn Daemon.apply_prefs(mut d: Daemon) needs { World, std.sys.Stdio, std.sys.
 }
 
 /// Only the installed app starts at login, never a bare binary or a test.
-priv fn Daemon.follow_login_item(d: Daemon) needs { mac.Sys } {
+priv fn Daemon.follow_login_item(d: Daemon) needs { mac.Sys, std.sys.Stdio } {
     if d.paths.is_test || !d.own_exe.contains(".app/Contents/MacOS/") { return }
     let wanted = d.prefs.general.start_at_login
     let now = mac.login_item()
-    if (wanted && now is .Off) || (!wanted && now is .On) { let _ = mac.set_login_item(wanted) }
+    if (wanted && now is .Off | .Unknown) || (!wanted && now is .On) {
+        let ok = mac.set_login_item(wanted)
+        d.log("login item: $now, now ${mac.login_item()}")
+        if !ok { std.sys.Stdio.eprintln("riffle: macOS doesn't change the login item") }
+    }
 }
 
 /// Whether a shortcut is the system's own Command-Tab, or its reverse with Shift. With any other modifier

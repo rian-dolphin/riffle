@@ -116,11 +116,11 @@ pub fn ask_record() -> bool needs { Sys } {
 }
 
 @derive(Copy, Eq, Show)
-pub enum LoginItem { Off, On, NeedsApproval, NoBundle }
+pub enum LoginItem { Off, On, NeedsApproval, Unknown }
 
-/// Only an app bundle can be a login item; a bare executable answers `NoBundle`.
+/// `.Unknown` for an app that never was a login item, and for a bare executable, which can't be one.
 pub fn login_item() -> LoginItem needs { Sys } {
-    pooled() { match Sys.service_status(Sys.main_service(Sys.service_class())) { 0 => .Off, 1 => .On, 2 => .NeedsApproval, _ => .NoBundle } }
+    pooled() { match Sys.service_status(Sys.main_service(Sys.service_class())) { 0 => .Off, 1 => .On, 2 => .NeedsApproval, _ => .Unknown } }
 }
 
 /// Whether macOS accepted the change.
