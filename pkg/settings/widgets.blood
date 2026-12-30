@@ -1,10 +1,8 @@
 /// The controls, drawn to look like the Mac's.
 namespace settings
 
-/// The alignment is spelled out because `ui` otherwise makes mirrored text `.Right`, and then draws
-/// only the first line of text that wraps. Right-to-left paragraphs still come out flush right.
 priv fn text_style(mut v: ui.View<Msg>, color: ui.Color, size: f32, face: u8) -> ui.StyleId {
-    v.style(ui.Style { color: .Some(color), font: ui.Font.sized(size, face), text_align: .Some(.Left) })
+    v.style(ui.Style { color: .Some(color), font: ui.Font.sized(size, face) })
 }
 
 fn label(mut v: ui.View<Msg>, key: str, text: str, color: ui.Color, size: f32 = 13.0, face: u8 = 0) {

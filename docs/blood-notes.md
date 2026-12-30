@@ -1,6 +1,6 @@
 # Blood on macOS: what works
 
-Measured with Blood 0.0.23 on macOS 26.6, arm64; what we work around was still so in 0.0.26. No C or Objective-C shim has been needed.
+Measured with Blood 0.0.23 on macOS 26.6, arm64; what we work around was still so in 0.0.28. No C or Objective-C shim has been needed.
 
 ## Calling the OS
 
@@ -47,7 +47,7 @@ WindowServer notifications (`News.WindowOrderedIn`, `SpaceChanged`, ...) reach u
 
 ## A value of a `std.Copy` type parameter isn't copied when it is kept
 
-In `fn pick<T: std.Copy>(all: Vec<T>, mut out: T)`, `for c in all { out = c }` is refused with `unsupported ownership: a value that is kept ... must be owned`. So are `out = x`, `out = all[i]` and `list.push(c)`; `let y = c` and `return c` are fine. Write `out = c.clone()` (seen in 0.0.23 to 0.0.26).
+In `fn pick<T: std.Copy>(all: Vec<T>, mut out: T)`, `for c in all { out = c }` is refused with `unsupported ownership: a value that is kept ... must be owned`. So are `out = x` and `out = all[i]`; `let y = c`, `return c` and, since 0.0.28 at the latest, `list.push(c)` are fine. Write `out = c.clone()` (seen in 0.0.23 to 0.0.28).
 
 ## A package that others depend on has no programs
 
@@ -70,11 +70,6 @@ It fetches at the toolchain's tag and builds first time (`Dep { name: "ui", sour
 - `ui.InputEvent` has no hardware key code (the `HostEvent` does), only the character, so a shortcut recorder has to map characters back to keys with `UCKeyTranslate`.
 - Cmd chords owned by the menu bar (Q, W, H, M) never reach the app.
 - `ui.kit.slider` takes `ui.tokens` colors (its dark accent is red), so it doesn't fit a Mac-looking window.
-- `blood build -o DIR` where `DIR` is an existing directory fails with only `native link failed ... errno 21`.
-- Right-to-left: a text leaf under `direction: .RightToLeft` is given `text_align: .Right`, and wrapped text
-  aligned that way draws only its first line (the box still has room for all of them). Setting
-  `text_align: .Some(.Left)` draws every line, and CoreText still puts Hebrew and Arabic flush right.
-  Fixed upstream after 0.0.26 (our #8089): with the next release, try taking it out.
 
 ## A bundle with `LSUIElement` gets no Dock icon for its `ui` windows
 
