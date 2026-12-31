@@ -2,7 +2,7 @@
 /// `main` that ships.
 Package {
     name: "riffle"
-    version: "0.1.1"
+    version: "0.1.2"
     entry: "riffle.main"
     deps: [
         Dep { name: "model" }

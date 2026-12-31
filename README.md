@@ -68,8 +68,6 @@ ignore = "fullscreen"
 
 ## Keep Mac Awake
 
-Not in the 0.1.1 download yet: until the next release, [build it](#build-and-install) to have it.
-
 In the menu-bar icon's menu: until you turn it off, or for 1, 2, 4 or 8 hours. The item has a check mark while Riffle
 really keeps the Mac awake, and says until when. `riffle awake on --for 1h30m` does the same with any time up to a week.
 
@@ -85,6 +83,9 @@ It does **not** keep the Mac awake or running when:
 - macOS restarts to install an update.
 
 ### With the lid shut
+
+Tried on an M1 MacBook Pro with macOS 27.3, on and off the charger and through a restart. Not tried yet: another display
+connected, and a battery or a heat that really pauses it.
 
 **Shutting the lid puts the Mac to sleep, also while Keep Mac Awake is on**, unless you choose Stay Awake With the Lid Shut
 in the same menu, or run `riffle awake lid on`. The menu says which it is: a check mark means that macOS really has sleep
@@ -147,9 +148,8 @@ riffle quit                     stop the switcher
 
 ## Download
 
-This is an early preview, tested on one Mac. You need an Apple Silicon Mac with macOS 15 or later.
-Riffle is developed and tested on macOS 26.6.
-<!-- TODO: finalize once the macOS 27.3 trial is done, e.g. "... and has been tried on 27.3." Until then, the 27.x steps below are untested. -->
+This is an early preview, tested on two Macs. You need an Apple Silicon Mac with macOS 15 or later.
+Riffle is developed and tested on macOS 26.6, and has been tried on 27.3. Nobody has tried it on 27.0 to 27.2.
 
 1. Download `Riffle-<version>.zip` from the [latest release](https://github.com/rian-dolphin/riffle/releases/latest)
    and unzip it.
@@ -247,7 +247,7 @@ permissions of the old one don't carry over, even though System Settings still s
    Removing Riffle from both lists in System Settings with the minus button should do the same, but we haven't
    tested that.
 
-   **macOS 27.3 and later** (untested): in System Settings > Privacy & Security > System & App Protection Override,
+   **macOS 27.3 and later:** in System Settings > Privacy & Security > System & App Protection Override,
    select Riffle and remove it with the minus button. For thumbnails, also run the `ScreenCapture` command above.
 3. Open the new version. Do the Open Anyway step again, then [grant the permissions](#first-run-and-permissions)
    again; on 27.3 and later that means adding Riffle with **+** and going through the warnings once more.
